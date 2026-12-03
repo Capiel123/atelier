@@ -896,6 +896,9 @@ function migrate(raw) {
   s.cfg.sectionsCollapsed = s.cfg.sectionsCollapsed || {commitment:false, work:false, personal:false, done:true};
   if (s.cfg.sectionsCollapsed.done === undefined) s.cfg.sectionsCollapsed.done = true;
   s.tasks.forEach(t => {
+    if (t.id != null && typeof t.id !== 'string') t.id = String(t.id);
+    if (t.day === undefined) t.day = null;
+    else if (typeof t.day === 'string' && t.day !== '' && !isNaN(+t.day)) t.day = +t.day;
     if (t.time === undefined) t.time = '';
     if (t.section === undefined) t.section = '';
   });
@@ -1115,16 +1118,19 @@ function dismissNoticeStore(id, scope) {
    Valores: 'min' | 'compact' | 'full'. Fora de S: sem sync/backup/migrate/undo. */
 const DAY_HEAD_KEY = 'atelier_dayhead_v1';
 const DAY_HEAD_MODES = ['min', 'compact', 'full'];
+let _dayHeadModeMem = null;
 function getDayHeadMode() {
   try {
     const v = localStorage.getItem(DAY_HEAD_KEY);
-    if (DAY_HEAD_MODES.includes(v)) return v;
+    if (DAY_HEAD_MODES.includes(v)) { _dayHeadModeMem = v; return v; }
+    if (v != null) return 'compact';
   } catch (e) {}
-  return 'compact';
+  return DAY_HEAD_MODES.includes(_dayHeadModeMem) ? _dayHeadModeMem : 'compact';
 }
 function setDayHeadMode(mode) {
   if (!DAY_HEAD_MODES.includes(mode)) return false;
-  try {localStorage.setItem(DAY_HEAD_KEY, mode); return true;} catch (e) {return false;}
+  _dayHeadModeMem = mode;
+  try {localStorage.setItem(DAY_HEAD_KEY, mode); return true;} catch (e) {return true;}
 }
 /* v105 — preferências locais do cabeçalho: energia recolhida e ferramentas. */
 const ENERGY_COLLAPSED_KEY = 'atelier_energy_collapsed_v1';

@@ -6,7 +6,25 @@
 
 /* --- AÇÕES QUE MUTAM S (disparam snapshot para Ctrl+Z) --- */
 // 💡 Se criar uma nova ação que altere S, adicione o nome aqui — senão o undo não pega.
-const MUTATING_ACTIONS = new Set(['tog','stog','log','del','sdel','subUp','subDown','cp','clrDone','focusCompleteYes','focusDone','padd','paddCourse','evalAdd','evalDel','pdel','gadd','gdel','skillAdd','skillArch','skillRestore','cAdd','cDel','cArchive','cmdAdd','cmdAddFull','cmdDel','cmdUp','cmdDown','setTaskColor','setnext','moveUp','moveDown','setEnergy','postpone','moveToDay','qaJob','jobAddFull','jobAreaAdd','jobAreaDel','jobSubareaAdd','jobSubareaDel','jobPlatformAdd','jobPlatformDel','jobStage','jobApply','jobFollowUp','jobOpenApply','jobBulkAdd','jobCreateTask','jobDel','reviewJobFollowUp','reviewJobSnooze','reviewComplete','reviewArchive','reviewArchiveProj','reviewContactDone','reviewContactSnooze','reviewSavePriority','contactSend','contactReceive','contactSnooze','contactUnsnooze','contactClearWaiting','contactLog','contactOrbitFav','contactCycleInvest','snoozeApply','toggleTagFilter','clearTagFilter','setTheme','clearCustomAccent','logoRemove','focusDurAdd','focusDurRem','clientAdd','clientDel','pcomplete','puncomplete','histReopen','histCopy','histDel','workLogSave','pgadd','pgtog','pgdel','pgup','pgdown','areaAdd','areaArch','trashRestore','trashDelete','trashEmpty','contactConvert','jobConvert','contactsCompact','closeFocusStop','closeFocusConfirm','focusStopAndStartHere','toggleSection','resetXp','aiTaskSave','showClearedDone','completeActiveTask']);
+const MUTATING_ACTIONS = new Set(['tog','stog','log','del','sdel','subUp','subDown','cp','clrDone','focusCompleteYes','focusDone','padd','paddCourse','evalAdd','evalDel','pdel','gadd','gdel','skillAdd','skillArch','skillRestore','cAdd','cDel','cArchive','cmdAdd','cmdAddFull','cmdDel','cmdUp','cmdDown','setTaskColor','setnext','moveUp','moveDown','setEnergy','postpone','moveToDay','qa','bulk','qaJob','jobAddFull','jobAreaAdd','jobAreaDel','jobSubareaAdd','jobSubareaDel','jobPlatformAdd','jobPlatformDel','jobStage','jobApply','jobFollowUp','jobOpenApply','jobBulkAdd','jobCreateTask','jobDel','reviewJobFollowUp','reviewJobSnooze','reviewComplete','reviewArchive','reviewArchiveProj','reviewContactDone','reviewContactSnooze','reviewSavePriority','contactSend','contactReceive','contactSnooze','contactUnsnooze','contactClearWaiting','contactLog','contactOrbitFav','contactCycleInvest','snoozeApply','toggleTagFilter','clearTagFilter','setTheme','clearCustomAccent','logoRemove','focusDurAdd','focusDurRem','clientAdd','clientDel','pcomplete','puncomplete','histReopen','histCopy','histDel','workLogSave','pgadd','pgtog','pgdel','pgup','pgdown','areaAdd','areaArch','trashRestore','trashDelete','trashEmpty','contactConvert','jobConvert','contactsCompact','closeFocusStop','closeFocusConfirm','focusStopAndStartHere','toggleSection','resetXp','aiTaskSave','showClearedDone','completeActiveTask']);
+
+/* Proteção contra perda de clique em botões [data-a] quando um input/edit
+   em foco dispara blur/change/focusout com render() entre pointerdown e click. */
+let _pointerActionDown = false;
+let _pointerActionTimer = null;
+let _deferredBlurRender = false;
+function markPointerAction(ev) {
+  const actEl = ev && ev.target && ev.target.closest && ev.target.closest('[data-a]');
+  if (!actEl || ['INPUT','SELECT','TEXTAREA'].includes(actEl.tagName)) return;
+  _pointerActionDown = true;
+  clearTimeout(_pointerActionTimer);
+  _pointerActionTimer = setTimeout(() => {
+    _pointerActionDown = false;
+    if (_deferredBlurRender && typeof render === 'function') { _deferredBlurRender = false; render(); }
+  }, 500);
+}
+document.addEventListener('pointerdown', markPointerAction, true);
+document.addEventListener('mousedown', markPointerAction, true);
 
 /* v179 — guarda de idempotência contra duplo disparo imediato no mobile
    (duplo toque em + / Agendar para / Enter + click em teclados IME). */
@@ -84,6 +102,14 @@ document.addEventListener('toggle', ev => {
 
 /* --- CLIQUE (grande roteador de ações) --- */
 document.addEventListener('click', ev => {
+  _pointerActionDown = false;
+  clearTimeout(_pointerActionTimer);
+  const hadDeferredBlurRender = _deferredBlurRender;
+  _deferredBlurRender = false;
+  const finishDeferred = () => {
+    if (hadDeferredBlurRender && typeof render === 'function') render();
+    else if (typeof flushPendingSyncRender === 'function') flushPendingSyncRender();
+  };
   // Fechar overlays ao clicar fora deles
   if (ev.target.id === 'aiTaskModal') {closeAiTaskSheet(); return;}
   if (ev.target.classList.contains('shortcuts-modal')) {
@@ -112,7 +138,8 @@ document.addEventListener('click', ev => {
   const t = id && T(id); const c = id && S.contacts.find(x => x.id === id);
 
   // Card da Fila: alterna só quando o clique não é em controle interno nem no corpo expandido
-  if (a === 'toggleQueueCard' && ev.target.closest('.queue-body, input, textarea, select, button, a, label, summary, [contenteditable="true"]')) return;
+  if (a === 'toggleQueueCard' && ev.target.closest('.queue-body, input, textarea, select, button, a, label, summary, [contenteditable="true"]')) { finishDeferred(); return; }
+  if (a === 'tog' && btn.closest('.card')?.classList.contains('task-completing')) return;
   if (a === 'qa') {
     const qaEl = $('#qa');
     const qaRaw = qaEl ? qaEl.value.trim() : '';
@@ -592,35 +619,31 @@ document.addEventListener('click', ev => {
       // `t.done` é o estado persistente: concluída de semanas anteriores continua
       // concluída e o toque REABRE (não "conclui de novo"). Métricas usam isDoneThisWeek.
       if (!isDone(t)) {
+        const taskId = t.id;
         const card = btn.closest('.card');
         const isReduced = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const completeTask = () => {
-          // v98 (K24): concluir a tarefa ativa encerra o timer (registra o segmento).
-          if (S.timer && S.timer.taskId === t.id) stopTimer();
-          t.done = true; t.doneAt = Date.now(); touch(t);
-          if (!isPersonalSection(t)) {
-            const xp = taskBaseXp(t);
-            toast('+' + xp + ' XP');
-          } else {
-            toast('Concluída (sem XP)');
-          }
-          awardTaskXp(t);
-          if (t.next) t.next = false;
-          if (focusTaskId === t.id) closeFocus();
-          save();
-          render();
-        };
-
-        if (card && !isReduced) {
+        const hadTimerOnTask = !!(S.timer && S.timer.taskId === t.id);
+        // Persiste imediatamente antes da animação para não perder a conclusão em sync/render/troca de aba.
+        t.done = true; t.doneAt = Date.now(); t.next = false; touch(t);
+        if (!isPersonalSection(t)) {
+          const xp = taskBaseXp(t);
+          toast('+' + xp + ' XP');
+        } else {
+          toast('Concluída (sem XP)');
+        }
+        awardTaskXp(t);
+        if (S.timer && S.timer.taskId === t.id) stopTimer();
+        if (focusTaskId === taskId) closeFocus();
+        save();
+        if (card && !isReduced && !hadTimerOnTask) {
           card.classList.add('task-completing');
           btn.classList.add('checked');
           btn.textContent = '✓';
-          setTimeout(completeTask, 300);
-          return;
-        } else {
-          completeTask();
+          setTimeout(() => { render(); }, 300);
           return;
         }
+        render();
+        return;
       } else {
         // v161: doneAt guarda o carimbo da mudança de estado (reabertura), não null.
         // O merge só reabre uma conclusão quando este marcador é mais novo.
@@ -859,6 +882,19 @@ document.addEventListener('click', ev => {
       toast('Projeto criado: ' + proj.n);
       break;
     }
+    case 'jobExportJson': {
+      const payload = exportJobsPayload(alive(S.applications));
+      const json = JSON.stringify(payload, null, 2);
+      const filename = 'atelier-vagas-' + iso(new Date()) + '.json';
+      if (downloadJSON(filename, json)) toast(payload.vagas.length + ' vaga(s) exportada(s) em JSON');
+      else { copyTxt(json); toast('JSON das vagas copiado'); }
+      return;
+    }
+    case 'jobImportJson': {
+      const inp = document.getElementById('jobImportFile');
+      if (inp) inp.click();
+      return;
+    }
     case 'jobDel': if (!confirm('Excluir vaga? Ela vai para o lixo.')) return; softDelete('applications', id); break;
     case 'reviewJobFollowUp': {const app = S.applications.find(x => x.id === id); if (app) recordJobInteraction(app); break;}
     case 'reviewJobSnooze': {const app = S.applications.find(x => x.id === id); if (app) {const d = new Date(); d.setDate(d.getDate()+7); app.nextFollowUp = iso(d); touch(app);} break;}
@@ -1028,7 +1064,7 @@ document.addEventListener('click', ev => {
     case 'cmdDel': S.commands = S.commands.filter(x => x.id !== id); break;
     case 'cmdUp': case 'cmdDown': {const sorted = [...S.commands].sort((a,b) => (a.order||0)-(b.order||0)); const idx = sorted.findIndex(x => x.id === id); const nidx = idx + (a === 'cmdUp' ? -1 : 1); if (idx < 0 || nidx < 0 || nidx >= sorted.length) break; [sorted[idx], sorted[nidx]] = [sorted[nidx], sorted[idx]]; sorted.forEach((x, ix) => x.order = ix); S.commands = sorted; break;}
     case 'reviewToggle': {const check = btn.dataset.check; S.cfg.reviewChecks = S.cfg.reviewChecks || {}; const wIso = iso(weekStart()); if (!S.cfg.reviewChecks[wIso]) S.cfg.reviewChecks[wIso] = {}; S.cfg.reviewChecks[wIso][check] = !S.cfg.reviewChecks[wIso][check]; break;}
-    case 'reviewComplete': {const tt = T(id); if (tt) {tt.done = true; tt.doneAt = Date.now(); touch(tt); awardTaskXp(tt);} break;}
+    case 'reviewComplete': {const tt = T(id); if (tt) {tt.done = true; tt.doneAt = Date.now(); tt.next = false; touch(tt); awardTaskXp(tt); if (S.timer && S.timer.taskId === tt.id) stopTimer();} break;}
     case 'reviewArchive': if (window.__sync && window.__sync.markDeleted) window.__sync.markDeleted('tasks', id); S.tasks = S.tasks.filter(x => x.id !== id); break;
     case 'reviewArchiveProj': {const p = S.projects.find(x => x.id === id); if (p) {p.archived = true; touch(p);} break;}
     case 'reviewContactDone': {if (c) logInteraction(c, 'out'); break;}
@@ -1122,7 +1158,7 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'imp': doImport(V('imp')); return;
-    default: return;
+    default: finishDeferred(); return;
   }
   save(); render();
   if (keyboardNav || fromSide || fromFlyout) focusNavActive(btn.dataset.t);
@@ -1158,6 +1194,30 @@ document.addEventListener('change', ev => {
     const file = el.files[0]; if (!file) return;
     const reader = new FileReader();
     reader.onload = () => { doImport(reader.result); el.value = ''; };
+    reader.onerror = () => { toast('Erro ao ler arquivo', true); el.value = ''; };
+    reader.readAsText(file);
+    return;
+  }
+  if (el.id === 'jobImportFile') {
+    const file = el.files[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        snapshot();
+        const res = importJobsPayload(parsed);
+        if (!res.ok) { undoStack.pop(); toast(res.error || 'JSON de vagas inválido', true); el.value = ''; return; }
+        save(); render();
+        const parts = [];
+        if (res.added) parts.push(res.added + ' importada' + (res.added > 1 ? 's' : ''));
+        if (res.updated) parts.push(res.updated + ' atualizada' + (res.updated > 1 ? 's' : ''));
+        if (res.skipped) parts.push(res.skipped + ' já existente' + (res.skipped > 1 ? 's' : ''));
+        toast(parts.length ? parts.join(' · ') : 'Nenhuma vaga válida no arquivo');
+      } catch (err) {
+        toast('JSON inválido: ' + err.message, true);
+      }
+      el.value = '';
+    };
     reader.onerror = () => { toast('Erro ao ler arquivo', true); el.value = ''; };
     reader.readAsText(file);
     return;
@@ -1291,7 +1351,9 @@ document.addEventListener('change', ev => {
   }
   if (col === 'contacts' && key === 'tagsStr') {obj.tags = tagList(v);} else {obj[key] = v;}
   touch(obj);
-  save(); render();
+  save();
+  if (_pointerActionDown) _deferredBlurRender = true;
+  else render();
 });
 
 /* --- INPUT (busca/filtros com debounce) --- */
@@ -1344,10 +1406,12 @@ document.addEventListener('keydown', ev => {
     return;
   }
   if (el.id === 'qa' && el.value.trim() && isDuplicateSubmit('qa:' + dv(el.dataset.d) + ':' + el.value.trim().toLowerCase(), 600)) { ev.preventDefault(); return; }
+  const preQaSnap = (el.id === 'qa' && el.value.trim()) ? JSON.stringify(S) : null;
   if (el.id === 'qa') {
     const t = el.value.trim() ? addQuick(dv(el.dataset.d), el.value) : null;
     ev.preventDefault();
     if (!t) return;                       // nada criado (ex.: só tokens) — mantém o texto
+    if (preQaSnap) { undoStack.push(preQaSnap); if (undoStack.length > 30) undoStack.shift(); }
     el.value = ''; save(); render();
     const next = document.getElementById('qa');
     if (next) next.focus();                // continua no campo (e mantém o teclado no mobile)
@@ -1548,7 +1612,7 @@ document.addEventListener('keydown', ev => {
       return;
     }
   }
-  if (ev.key === 'n' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {ev.preventDefault(); if (tab === 'week' && (!showQuickAdd || getDayHeadMode() !== 'full')) { showQuickAdd = true; setDayHeadMode('full'); render(); } focusQuickAdd(); return;}
+  if ((ev.key === 'n' || ev.key === 'N') && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {ev.preventDefault(); if (focusTaskId && document.getElementById('focusOverlay')) return; if (tab !== 'week' && tab !== 'q' && tab !== 'jobs') { goToTab('week'); showQuickAdd = true; setDayHeadMode('full'); render(); } if (tab === 'week' && !document.getElementById('qa') && showQuickAdd && getDayHeadMode() === 'full') render(); if (tab === 'week' && (!showQuickAdd || getDayHeadMode() !== 'full')) { showQuickAdd = true; setDayHeadMode('full'); render(); } focusQuickAdd(); return;}
   if (ev.key === 'f' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
     ev.preventDefault();
     // v94: não roubar o foco enquanto o usuário edita subtarefa/detalhes
@@ -1749,11 +1813,12 @@ function commitInlineEdit(input) {
   // "Próxima"; um render mantém a tela coerente (o input inline já foi removido).
   if (changed && typeof render === 'function') {
     if (typeof _pendingSyncRender !== 'undefined') _pendingSyncRender = false;
-    render();
+    if (_pointerActionDown) _deferredBlurRender = true;
+    else render();
     return;
   }
 
-  if (typeof flushPendingSyncRender === 'function' && flushPendingSyncRender()) return;
+  if (!_pointerActionDown && typeof flushPendingSyncRender === 'function' && flushPendingSyncRender()) return;
 
   if (trigger && typeof trigger.focus === 'function') {
     try { trigger.focus({preventScroll: true}); } catch (e) {}
@@ -1786,7 +1851,7 @@ document.addEventListener('blur', ev => {
    campo de edição (microtask garante que o próximo foco já esteja resolvido). */
 document.addEventListener('focusout', () => {
   if (typeof flushPendingSyncRender !== 'function') return;
-  Promise.resolve().then(() => { flushPendingSyncRender(); });
+  Promise.resolve().then(() => { if (!_pointerActionDown) flushPendingSyncRender(); });
 }, true);
 
 /* --- EDIÇÃO INLINE: Enter confirma, Esc cancela --- */

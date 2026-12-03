@@ -281,6 +281,7 @@ function openDuplicatesSheet() {
 
 /* --- BUSCA GLOBAL (overlay) --- */
 function openSearch() {
+  if (document.getElementById('searchModal')) { document.getElementById('searchInput')?.focus(); return; }
   const el = document.createElement('div');
   el.id = 'searchModal';
   el.className = 'search-modal';
@@ -1211,6 +1212,7 @@ try {
 
 /* --- RENDER MESTRE --- */
 function render() {
+  _pendingSyncRender = false;
   // v158 — trocar de tela devolve o acordeão ao grupo da rota.
   if (tab !== sideTogglesTab) { resetSideGroupToggles(); sideTogglesTab = tab; }
   // v159 — qualquer render invalida o flyout do rail.
@@ -2034,6 +2036,9 @@ function viewJobs() {
       </div>
     </details>
     ${jobFiltersToggle}
+    <button type="button" data-a="jobImportJson" title="Importar vagas de um arquivo JSON">Importar JSON</button>
+    <button type="button" data-a="jobExportJson" title="Exportar vagas em JSON">Exportar JSON</button>
+    <input type="file" id="jobImportFile" accept=".json,application/json" hidden>
     </div>
     <div class="job-filters${showJobFilters ? ' open' : ''}" id="jobFilters">
     <div class="filter-bar job-filter-bar"><span class="filter-ico" aria-hidden="true">${ico('search')}</span><input id="jobSearch" placeholder="Buscar…" value="${esc(jobFilter.text)}"><select id="jobFilterStage"><option value="active" ${jobFilter.stage==='active'?'selected':''}>Ativas</option><option value="all" ${jobFilter.stage==='all'?'selected':''}>Todas</option>${JOB_STAGES.map(s => `<option value="${s.id}" ${jobFilter.stage===s.id?'selected':''}>${s.n}</option>`).join('')}</select><select id="jobFilterPriority"><option value="all" ${jobFilter.priority!=='high'?'selected':''}>Prioridade</option><option value="high" ${jobFilter.priority==='high'?'selected':''}>Alta</option></select><select id="jobFilterPlatform"><option value="">Plataforma</option>${jobPlatformFilterOptions().map(p => `<option value="${esc(p)}" ${jobFilter.platform===p?'selected':''}>${esc(p)}</option>`).join('')}</select><select id="jobFilterArea"><option value="">Área</option>${jobAreaFilterOptions().map(a => `<option value="${esc(a)}" ${jobFilter.area===a?'selected':''}>${esc(a)}</option>`).join('')}</select></div>

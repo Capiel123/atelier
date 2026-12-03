@@ -18,10 +18,11 @@ function levelOf(xp) {return levelInfo(xp).lv;}
 function levelProgress(xp) {return levelInfo(xp).progress;}
 function globalXp() { return (num(S.xpPool)) + S.skills.reduce((a,s) => a + num(s.xp), 0); }
 function taskBaseXp(t) {
-  const base = [30, 20, 10][t.pr] + Math.round((t.est || 0) / 10);
+  const prIdx = [0, 1, 2].includes(Number(t && t.pr)) ? Number(t.pr) : 1;
+  const base = [30, 20, 10][prIdx] + Math.round(((t && t.est) || 0) / 10);
   const cutoff = Date.now() - 30 * 86400000;
-  const norm = (t.t || '').toLowerCase().trim();
-  const repeated = S.tasks.some(other => other.id !== t.id && other.done && other.doneAt && other.doneAt >= cutoff && (other.t || '').toLowerCase().trim() === norm);
+  const norm = ((t && t.t) || '').toLowerCase().trim();
+  const repeated = S.tasks.some(other => other.id !== (t && t.id) && other.done && other.doneAt && other.doneAt >= cutoff && (other.t || '').toLowerCase().trim() === norm);
   return Math.round(base * (repeated ? 0.5 : 1));
 }
 function subXp(sb, task) {
@@ -404,6 +405,7 @@ function jobStageFromToken(tok) {
 function cleanJobUrl(raw) {
   let u = String(raw || '').trim().replace(/[),.;]+$/, '');
   if (!u) return '';
+  if (/^mailto:[^\s@]+@[^\s@]+\.[^\s@]+/i.test(u)) return u.split('?')[0].trim();
   if (/^www\./i.test(u)) u = 'https://' + u;
   if (!/^https?:\/\//i.test(u)) return '';
   try {
@@ -431,7 +433,7 @@ function parseJobInput(s) {
   const warnings = [];
   let url = '', ticket = 0, priority = 1, platform = '', area = '', stage = '';
 
-  const urlMatch = rest.match(/(https?:\/\/|www\.)[^\s|]+/i);
+  const urlMatch = rest.match(/(https?:\/\/|www\.|mailto:)[^\s|]+/i);
   if (urlMatch) {
     const cleaned = cleanJobUrl(urlMatch[0]);
     if (cleaned) { url = cleaned; rest = rest.replace(urlMatch[0], ' '); }
@@ -481,7 +483,12 @@ function jobFeedbackText(r) {
   return bits.join(' · ') + warn;
 }
 /* Identidade para detectar duplicata: URL normalizada ou (cliente + cargo). */
-function jobUrlKey(u) {return String(u || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[?#].*$/, '').replace(/\/+$/, '');}
+function jobUrlKey(u) {
+  const c = cleanJobUrl(u);
+  if (!c) return '';
+  if (/^mailto:/i.test(c)) return c.toLowerCase();
+  return c.toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/#.*$/, '').replace(/\/+$/, '');
+}
 function jobDupeKey(j) {
   if (!j) return '';
   const u = jobUrlKey(j.url);
@@ -489,9 +496,148 @@ function jobDupeKey(j) {
   return 'n:' + normLoose(j.client) + '|' + normLoose(j.role);
 }
 function findDupeJob(job, pool) {
-  const key = jobDupeKey(job);
-  if (!key || key === 'n:|') return null;
-  return (pool || alive(S.applications)).find(a => jobDupeKey(a) === key) || null;
+  const list = pool || alive(S.applications);
+  const uKey = jobUrlKey(job && job.url);
+  if (uKey) {
+    const byUrl = list.find(a => jobUrlKey(a.url) === uKey);
+    if (byUrl) return byUrl;
+  }
+  const cKey = normLoose(job && job.client);
+  const rKey = normLoose(job && job.role);
+  if (!cKey && !rKey) return null;
+  const nKey = cKey + '|' + rKey;
+  return list.find(a => {
+    const aKey = normLoose(a.client) + '|' + normLoose(a.role);
+    if (aKey !== nKey) return false;
+    const au = jobUrlKey(a.url);
+    return !uKey || !au || au === uKey;
+  }) || null;
+}
+function inferJobPlatformFromUrl(u) {
+  const s = String(u || '').toLowerCase();
+  if (!s) return '';
+  if (s.startsWith('mailto:')) return 'E-mail';
+  const hints = [
+    ['linkedin', 'LinkedIn'], ['gupy', 'Gupy'], ['indeed', 'Indeed'],
+    ['catho', 'Catho'], ['trabalhabrasil', 'Trabalha Brasil'],
+    ['discord', 'Discord'], ['twitter.com', 'Twitter/X'], ['x.com', 'Twitter/X'],
+    ['instagram', 'Instagram'], ['ytjobs', 'YTJobs']
+  ];
+  for (const [needle, label] of hints) {
+    if (s.includes(needle)) {
+      const matched = jobPlatforms().find(p => normLoose(p) === normLoose(label));
+      return matched || label;
+    }
+  }
+  return '';
+}
+function jobPriorityValue(v) {
+  if (v === 0 || v === '0') return 0;
+  if (v === 2 || v === '2') return 2;
+  const k = normLoose(v);
+  if (k.startsWith('alt') || k === 'high') return 0;
+  if (k.startsWith('baix') || k === 'low') return 2;
+  return 1;
+}
+function exportJobsPayload(apps) {
+  const list = (apps || alive(S.applications)).filter(a => a && !a.deletedAt);
+  const prioNames = ['alta', 'media', 'baixa'];
+  return {
+    format: 'atelier-vagas',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    vagas: list.map(a => ({
+      cliente: a.client || '',
+      vaga: a.role || '',
+      link: a.url || '',
+      plataforma: a.platform || '',
+      area: a.area || '',
+      subarea: a.subarea || '',
+      expectativa_ganho: Number(a.ticket) || 0,
+      prioridade: prioNames[a.priority] || 'media',
+      estagio: a.stage || 'prospect',
+      contato: a.contactName || '',
+      contato_info: a.contactInfo || '',
+      notas: a.notes || '',
+      followup: a.nextFollowUp || '',
+      encontrada_em: a.foundAt || a.createdAt || null,
+      aplicada_em: a.appliedAt || null,
+      primeira_resposta_em: a.firstResponseAt || null
+    }))
+  };
+}
+function importJobsPayload(payload) {
+  const arr = Array.isArray(payload) ? payload
+    : (payload && Array.isArray(payload.vagas)) ? payload.vagas
+    : (payload && Array.isArray(payload.jobs)) ? payload.jobs
+    : (payload && Array.isArray(payload.applications)) ? payload.applications : null;
+  if (!arr) return {ok: false, error: 'JSON deve ser uma lista ou ter o campo "vagas"'};
+  let added = 0, updated = 0, skipped = 0, invalid = 0;
+  const pool = alive(S.applications);
+  arr.forEach(raw => {
+    if (!raw || typeof raw !== 'object') { invalid++; return; }
+    const url = cleanJobUrl(raw.link || raw.url || '');
+    const client = String(raw.cliente ?? raw.empresa ?? raw.client ?? '').trim();
+    const role = String(raw.vaga ?? raw.cargo ?? raw.role ?? '').trim();
+    if (!client && !role && !url) { invalid++; return; }
+    const rawPlat = String(raw.plataforma ?? raw.platform ?? '').trim();
+    const platMatch = rawPlat ? jobPlatforms().find(p => normLoose(p) === normLoose(rawPlat)) : null;
+    const platform = platMatch || rawPlat || inferJobPlatformFromUrl(url);
+    const rawArea = String(raw.area ?? raw.categoria ?? '').trim();
+    const areaMatch = rawArea ? jobAreas().find(a => normLoose(a) === normLoose(rawArea)) : null;
+    const area = areaMatch || rawArea;
+    const rawSub = String(raw.subarea ?? '').trim();
+    const subMatch = rawSub ? jobSubareas().find(s => normLoose(s) === normLoose(rawSub)) : null;
+    const subarea = subMatch || rawSub;
+    const ticket = Math.max(0, Math.round(Number(raw.expectativa_ganho ?? raw.ticket ?? 0) || 0));
+    const priority = jobPriorityValue(raw.prioridade ?? raw.priority);
+    const stageRaw = raw.estagio ?? raw.stage ?? '';
+    const stage = (stageRaw && jobStageFromToken(stageRaw)) || 'prospect';
+    const contactName = String(raw.contato ?? raw.contactName ?? '').trim();
+    let contactInfo = String(raw.contato_info ?? raw.contactInfo ?? raw.email ?? '').trim();
+    if (!contactInfo && /^mailto:/i.test(url)) contactInfo = url.replace(/^mailto:/i, '').split('?')[0].trim();
+    const descParts = [raw.notas ?? raw.notes, raw.descricao ?? raw.description].map(x => String(x || '').trim()).filter(Boolean);
+    const notes = [...new Set(descParts)].join('\n\n');
+    const nextFollowUp = isIsoDate(String(raw.followup ?? raw.nextFollowUp ?? '')) ? String(raw.followup ?? raw.nextFollowUp) : '';
+    const appliedAt = Number(raw.aplicada_em ?? raw.appliedAt) || null;
+    const firstResponseAt = Number(raw.primeira_resposta_em ?? raw.firstResponseAt) || null;
+    const foundAt = Number(raw.encontrada_em ?? raw.foundAt) || Date.now();
+    const candidate = mkJob({
+      client: client || role || 'Cliente não informado',
+      role, url, platform, area, subarea, ticket, priority,
+      contactName, contactInfo, notes, stage, nextFollowUp,
+      foundAt,
+      appliedAt: appliedAt || (stage === 'applied' ? Date.now() : null),
+      firstResponseAt: firstResponseAt || (['screening','interview','challenge','offer','negotiation','accepted','rejected'].includes(stage) ? Date.now() : null),
+      stageHistory: [{stage, at: Date.now()}]
+    });
+    if (stage !== 'prospect' && !candidate.nextFollowUp) updateJobNextFollowUp(candidate);
+    const existing = findDupeJob(candidate, pool);
+    if (existing) {
+      let changed = false;
+      [['url', url], ['platform', platform], ['area', area], ['subarea', subarea], ['contactName', contactName], ['contactInfo', contactInfo], ['notes', notes], ['nextFollowUp', nextFollowUp]].forEach(([k, val]) => {
+        if (!existing[k] && val) { existing[k] = val; changed = true; }
+      });
+      if (!existing.ticket && ticket > 0) { existing.ticket = ticket; changed = true; }
+      if (stage !== 'prospect' && existing.stage === 'prospect') {
+        existing.stage = stage;
+        existing.stageHistory = existing.stageHistory || [];
+        existing.stageHistory.push({stage, at: Date.now()});
+        existing.lastInteractionAt = Date.now();
+        if (!existing.appliedAt && candidate.appliedAt) existing.appliedAt = candidate.appliedAt;
+        if (!existing.firstResponseAt && candidate.firstResponseAt) existing.firstResponseAt = candidate.firstResponseAt;
+        if (!existing.nextFollowUp) updateJobNextFollowUp(existing);
+        changed = true;
+      }
+      if (changed) { touch(existing); updated++; }
+      else skipped++;
+      return;
+    }
+    S.applications.push(candidate);
+    pool.push(candidate);
+    added++;
+  });
+  return {ok: true, added, updated, skipped, invalid};
 }
 /* Lote: uma vaga por linha. Devolve o status de cada linha para a prévia.
    Marca duplicata contra o que já existe e também contra uma linha anterior do mesmo lote. */
@@ -1113,7 +1259,7 @@ function beep(kind) {
 }
 
 /* --- HELPERS DE TAREFA --- */
-const T = id => S.tasks.find(t => t.id === id);
+const T = id => S.tasks.find(t => String(t.id) === String(id));
 const dayTasks = d => S.tasks.filter(t => t.day === d).sort((a,b) => (a.order||0) - (b.order||0));
 const V = id => (document.getElementById(id) || {}).value ?? '';
 const selOptions = (arr, cur) => arr.map(([v,l]) => `<option value="${esc(v)}"${String(v)===String(cur)?' selected':''}>${esc(l)}</option>`).join('');
