@@ -439,20 +439,34 @@
     localStorage.removeItem(SEEDID_KEY);      // reavalia o seed para a nova conta
     state.owner = newUid;
     state.hydrated = false;
-    // Troca de conta: desvincula a sessão de timer local (não vaza para a nova conta).
-    // O pull inicial da nova conta reaplicará a sessão remota correspondente.
-    if (typeof S !== 'undefined' && S) { S.timer = null; S.timerStoppedAt = Date.now(); if (typeof save === 'function') save(); }
+    // v186: o aparelho passa a valer pela conta NOVA. O estado local era da conta
+    // anterior (que continua na nuvem dela); volta ao seed para o pull inicial
+    // substituir pelo remoto da conta nova, sem misturar os dois universos.
+    try {
+      var keepTheme = (typeof S !== 'undefined' && S && S.cfg && S.cfg.theme) || 'obsidian';
+      var keepAccent = (typeof S !== 'undefined' && S && S.cfg) ? S.cfg.accentColor : null;
+      if (typeof seed === 'function') S = seed();
+      if (S && S.cfg) { S.cfg.theme = keepTheme; S.cfg.accentColor = keepAccent; }
+      if (typeof applyTheme === 'function') applyTheme();
+      if (typeof save === 'function') save();
+      if (typeof render === 'function') render();
+    } catch (e) {}
   }
   // Resolve o dono da fila. Retorna { owner, blocked }.
-  // Regra: outbox vazia → adota o novo UID; outbox pendente → pausa (preserva a fila).
+  // Regra (v186): UID diferente → adota na hora (fila da conta anterior é
+  // descartada); blocked fica sempre false para os chamadores existentes.
   function resolveOwner(user) {
     var owner = localStorage.getItem(OWNER_KEY) || null;
     if (!owner) { localStorage.setItem(OWNER_KEY, user.id); state.owner = user.id; return { owner: user.id, blocked: false }; }
     if (owner === user.id) { state.owner = owner; return { owner: owner, blocked: false }; }
     var store = readJSON(OUTBOX_KEY, { seq: 0, ops: [] });
-    if (!store.ops.length) { adoptAccount(user.id); return { owner: user.id, blocked: false }; }
-    state.owner = owner;
-    return { owner: owner, blocked: true };
+    // v186: troca de conta adota na hora, sem travar esperando ação manual. A fila
+    // pendente era da conta anterior: enviá-la com o login novo poluia a conta
+    // errada no servidor. Descarta só a fila (o estado local volta ao seed no
+    // adoptAccount e o pull inicial traz a conta nova por inteiro).
+    if (store.ops.length) { localStorage.removeItem(OUTBOX_KEY); state.pending = 0; }
+    adoptAccount(user.id);
+    return { owner: user.id, blocked: false };
   }
   // Destrava a sincronização para a conta atual: descarta a fila pendente da conta
   // anterior e os metadados de sync por-conta. NÃO toca em S nem nos dados remotos.
@@ -851,7 +865,7 @@
     return { changed: false, id: row.id };
   }
 
-  function fetchRows(client, user, table, cursor) {
+  function fetchRows(client, user, table, cursor, offset) {
     // v89: só ordena por `id` nas tabelas que têm essa coluna — user_settings e
     // active_timer são singleton por user_id e o PostgREST rejeitava a ordenação
     // ("column user_settings.id does not exist"), derrubando o pull inteiro.
@@ -860,6 +874,7 @@
     if (hasId) q = q.order('id', { ascending: true });
     q = q.limit(500);
     if (cursor) q = q.gte('updated_at', cursor);
+    if (offset) q = q.range(offset, offset + 499);
     return new Promise(function (resolve, reject) {
       var timer = setTimeout(function () { reject({ message: 'timeout no pull de ' + table }); }, 20000);
       Promise.resolve(q).then(function (r) {
@@ -899,7 +914,14 @@
       var pristine = isPristineSeed();
       for (var ti = 0; ti < ORDER.length; ti++) {
         var table = ORDER[ti];
-        var rows = await fetchRows(client, user, table, null);
+        // v186: pagina por offset até esgotar (antes o teto de 500 linhas por
+        // tabela truncava silenciosamente contas maiores no aparelho novo).
+        var rows = [];
+        for (var off0 = 0; ; off0 += 500) {
+          var pg0 = await fetchRows(client, user, table, null, off0);
+          rows = rows.concat(pg0);
+          if (pg0.length < 500) break;
+        }
         if (table === 'user_settings') { if (rows.length) applyUserSettings(rows[0]); continue; }
         if (table === 'active_timer') { if (rows.length) applyTimerRow(rows[0]); continue; }
         var key = S_KEYS[table];
@@ -931,8 +953,11 @@
       var tb = ORDER[t2];
       var cursor = cursorFor(cursors, user.id, tb);
       var maxUpd = cursor;
-      while (true) {
-        var page = await fetchRows(client, user, tb, cursor);
+      // v186: pagina por offset dentro do filtro do cursor (antes, avançar o
+      // cursor para o updated_at da última linha da página perdia as linhas
+      // restantes com o mesmo updated_at quando a página enchia).
+      for (var off2 = 0; ; off2 += 500) {
+        var page = await fetchRows(client, user, tb, cursor, off2);
         if (!page.length) break;
         for (var pi = 0; pi < page.length; pi++) {
           var r = page[pi];
@@ -943,10 +968,8 @@
           if (x.changed) changedList.push({ table: tb, id: x.id });
         }
         var last = page[page.length - 1].updated_at;
-        var advanced = !!last && last !== cursor;
-        if (last) { cursor = last; maxUpd = last; }
+        if (last && (!maxUpd || last > maxUpd)) maxUpd = last;
         if (page.length < 500) break;
-        if (!advanced) break; // página inteira no mesmo instante: não avança (evita loop)
       }
       if (maxUpd) setCursor(cursors, user.id, tb, maxUpd);
     }
@@ -1201,6 +1224,18 @@
     // adota baseline e enfileira o que for necessário (sem rede)
     withLock(enqueueAll);
     scheduleFlush(800);
+    // v186: sincronização automática contínua enquanto o app está aberto e
+    // visível (antes só puxava ao abrir/voltar ao foco ou ao salvar). Sem
+    // login ou offline, não faz nada.
+    if (!state.autoTimer && typeof setInterval === 'function') {
+      state.autoTimer = setInterval(function () {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        if (!authUser()) return;
+        scheduleFlush(150);
+      }, 60000);
+      if (state.autoTimer && typeof state.autoTimer === 'object' && state.autoTimer.unref) state.autoTimer.unref();
+    }
     emitStatus();
   }
 
