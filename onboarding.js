@@ -8,7 +8,7 @@
 
   var KEY = 'atelier_onboarding_v1';
   var STEPS = ['login', 'intro', 'theme'];
-  var state = { step: 0, overlay: null, force: false, loginStatus: '', selectedTheme: null, busy: false, showAllThemes: false };
+  var state = { step: 0, overlay: null, force: false, loginStatus: '', loginMode: 'login', selectedTheme: null, busy: false, showAllThemes: false };
   // Oito famílias editoriais (THEME_FAMILIES, estado.js). A ordem das chaves é
   // a ordem dos cards e o primeiro tema de cada família é a entrada; o restante
   // fica em "Ver mais".
@@ -90,13 +90,39 @@
   function stepHTML(step, ctx) {
     ctx = ctx || {};
     if (step === 'login') {
-      return '<div class="ob-step"><h2>Entrar no Ateliê</h2>' +
-        '<p class="msg">Entre com um link enviado por e-mail. Você também pode continuar sem conta e usar o app localmente.</p>' +
-        '<div class="form" style="margin-top:10px"><label class="full">E-mail<input id="obEmail" type="email" autocomplete="email" placeholder="seu@email.com"></label></div>' +
+      var mode = ctx.loginMode || 'login';
+      var isReset = mode === 'reset';
+      var isSignup = mode === 'signup';
+      var fields = '<div class="form" style="margin-top:10px"><label class="full">E-mail<input id="obEmail" type="email" autocomplete="email" inputmode="email" placeholder="seu@email.com"></label>' +
+        (isReset ? '' :
+          '<label class="full">Senha<input id="obPassword" type="password" autocomplete="' + (isSignup ? 'new-password' : 'current-password') + '" placeholder="mínimo 6 caracteres"></label>' +
+          (isSignup ? '<label class="full">Confirmar senha<input id="obPassword2" type="password" autocomplete="new-password" placeholder="repita a senha"></label>' : '')) +
+        '</div>';
+      var actions;
+      if (isReset) {
+        actions = '<div class="acts"><button type="button" data-ob="reset">Enviar link de recuperação</button>' +
+          '<button type="button" data-ob="back-login">Voltar</button></div>';
+      } else if (isSignup) {
+        actions = '<div class="acts"><button type="button" data-ob="signup">Criar conta</button>' +
+          '<button type="button" data-ob="back-login">Voltar</button>' +
+          '<button type="button" data-ob="skip-login">Continuar sem conta</button></div>';
+      } else {
+        actions = '<div class="acts"><button type="button" data-ob="login">Entrar</button>' +
+          '<button type="button" data-ob="signup-mode">Criar conta</button>' +
+          '<button type="button" data-ob="reset-mode">Esqueci a senha</button>' +
+          '<button type="button" data-ob="skip-login">Continuar sem conta</button></div>' +
+          '<details style="margin-top:10px"><summary>Entrar com link por e-mail</summary>' +
+          '<div class="acts"><button type="button" data-ob="send">Enviar link de acesso</button></div></details>';
+      }
+      return '<div class="ob-step"><h2>' + (isReset ? 'Recuperar senha' : isSignup ? 'Criar conta' : 'Entrar no Ateliê') + '</h2>' +
+        '<p class="msg">' + (isReset
+          ? 'Informe o e-mail da conta para receber um link de recuperação.'
+          : isSignup
+            ? 'Crie sua conta com e-mail e senha. Você também pode continuar sem conta.'
+            : 'Entre com e-mail e senha. Você também pode continuar sem conta e usar o app localmente.') + '</p>' +
+        fields +
         (ctx.loginStatus ? '<div class="msg">' + esc(ctx.loginStatus) + '</div>' : '') +
-        '<div class="acts"><button type="button" data-ob="send">Enviar link de acesso</button>' +
-        '<button type="button" data-ob="check">Já entrei</button>' +
-        '<button type="button" data-ob="skip-login">Continuar sem conta</button></div></div>';
+        actions + '</div>';
     }
     if (step === 'intro') {
       return '<div class="ob-step ob-intro"><img src="./icon-192.png" alt="Ateliê" class="ob-logo">' +
@@ -132,6 +158,7 @@
     var el = document.createElement('div');
     el.className = 'ob-overlay';
     el.addEventListener('click', onClick);
+    el.addEventListener('keydown', onKeydown);
     document.body.appendChild(el);
     state.overlay = el;
     render();
@@ -161,32 +188,91 @@
     render();
   }
 
-  function sendLink() {
-    var input = state.overlay ? state.overlay.querySelector('#obEmail') : null;
-    var email = input ? String(input.value || '').trim() : '';
-    if (!email) { state.loginStatus = 'Informe seu e-mail.'; render(); return; }
-    if (typeof authSendMagicLink !== 'function') { state.loginStatus = 'Autenticação indisponível.'; render(); return; }
-    state.loginStatus = 'Enviando link…'; render();
-    Promise.resolve(authSendMagicLink(email)).then(function () {
+  function field(id) {
+    var el = state.overlay ? state.overlay.querySelector('#' + id) : null;
+    return el ? String(el.value || '') : '';
+  }
+
+  function runAuth(fn, busyLabel) {
+    if (state.busy) return;
+    state.busy = true;
+    state.loginStatus = busyLabel || 'Aguarde…';
+    render();
+    Promise.resolve(fn()).then(function (res) {
+      state.busy = false;
       var a = authState();
-      state.loginStatus = (a && a.status === 'sent')
-        ? 'Link enviado. Abra o e-mail e clique no link para entrar.'
-        : ((a && a.message) || 'Não foi possível enviar agora. Tente novamente.');
+      if (res && res.ok && a && a.status === 'signed_in') {
+        state.loginStatus = '';
+        state.step = 1;
+        render();
+        return;
+      }
+      state.loginStatus = (res && res.message) || (a && a.message) || (res && res.ok ? 'Pronto.' : 'Não foi possível agora. Tente novamente.');
       render();
     }).catch(function () {
-      state.loginStatus = 'Falha ao enviar. Tente novamente.';
+      state.busy = false;
+      state.loginStatus = 'Não foi possível agora. Tente novamente.';
       render();
     });
   }
 
-  function onClick(ev) {
-    var themeBtn = ev.target.closest ? ev.target.closest('[data-ob-theme]') : null;
+  function sendLink() {
+    var email = field('obEmail').trim();
+    if (!email) { state.loginStatus = 'Informe seu e-mail.'; render(); return; }
+    if (typeof authSendMagicLink !== 'function') { state.loginStatus = 'Autenticação indisponível.'; render(); return; }
+    runAuth(function () { return authSendMagicLink(email); }, 'Enviando link…');
+  }
+
+  function loginWithPassword() {
+    var email = field('obEmail').trim();
+    var pass = field('obPassword');
+    if (typeof authPasswordLogin !== 'function') { state.loginStatus = 'Autenticação indisponível.'; render(); return; }
+    runAuth(function () { return authPasswordLogin(email, pass); }, 'Entrando…');
+  }
+
+  function createAccount() {
+    var email = field('obEmail').trim();
+    var pass = field('obPassword');
+    var pass2 = field('obPassword2');
+    if (typeof authSignup !== 'function') { state.loginStatus = 'Autenticação indisponível.'; render(); return; }
+    runAuth(function () { return authSignup(email, pass, pass2); }, 'Criando conta…');
+  }
+
+  function requestReset() {
+    var email = field('obEmail').trim();
+    if (typeof authResetPassword !== 'function') { state.loginStatus = 'Autenticação indisponível.'; render(); return; }
+    runAuth(function () { return authResetPassword(email); }, 'Enviando…');
+  }
+
+  function setLoginMode(mode) {
+    state.loginMode = mode || 'login';
+    state.loginStatus = '';
+    render();
+  }
+
+  function onKeydown(ev) {
+    if (!ev || ev.key !== 'Enter') return;
+    var id = ev.target && ev.target.id;
+    if (id !== 'obEmail' && id !== 'obPassword' && id !== 'obPassword2') return;
+    ev.preventDefault();
+    if (state.loginMode === 'signup') createAccount();
+    else if (state.loginMode === 'reset') requestReset();
+    else loginWithPassword();
+  }
+
+  function onClick(ev) {    var themeBtn = ev.target.closest ? ev.target.closest('[data-ob-theme]') : null;
     if (themeBtn) { applyThemeChoice(themeBtn.dataset.obTheme); return; }
     var btn = ev.target.closest ? ev.target.closest('[data-ob]') : null;
     if (!btn) return;
     var act = btn.dataset.ob;
     if (act === 'skip-all') { finish({ skipped: true }); return; }
     if (act === 'send') { sendLink(); return; }
+    if (act === 'login') { loginWithPassword(); return; }
+    if (act === 'signup') { createAccount(); return; }
+    if (act === 'reset') { requestReset(); return; }
+    if (act === 'signup-mode') { setLoginMode('signup'); return; }
+    if (act === 'reset-mode') { setLoginMode('reset'); return; }
+    if (act === 'back-login') { setLoginMode('login'); return; }
     if (act === 'check') {
       var a = authState();
       if (a && a.status === 'signed_in') { state.step = 1; render(); }

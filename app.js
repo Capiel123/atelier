@@ -324,6 +324,38 @@ document.addEventListener('click', ev => {
       else toast('Autenticação indisponível', true);
       return;
     }
+    case 'authMode': {
+      if (window.__auth && typeof window.__auth.setMode === 'function') window.__auth.setMode(btn.dataset.mode || 'login');
+      return;
+    }
+    case 'authLogin': {
+      const email = ((document.getElementById('authEmail') || {}).value || '').trim();
+      const pass = ((document.getElementById('authPassword') || {}).value || '');
+      if (typeof authPasswordLogin === 'function') authPasswordLogin(email, pass);
+      else toast('Autenticação indisponível', true);
+      return;
+    }
+    case 'authSignup': {
+      const email = ((document.getElementById('authEmail') || {}).value || '').trim();
+      const pass = ((document.getElementById('authPassword') || {}).value || '');
+      const pass2 = ((document.getElementById('authPassword2') || {}).value || '');
+      if (typeof authSignup === 'function') authSignup(email, pass, pass2);
+      else toast('Autenticação indisponível', true);
+      return;
+    }
+    case 'authReset': {
+      const email = ((document.getElementById('authEmail') || {}).value || '').trim();
+      if (typeof authResetPassword === 'function') authResetPassword(email);
+      else toast('Autenticação indisponível', true);
+      return;
+    }
+    case 'authUpdatePassword': {
+      const pass = ((document.getElementById('authPassword') || {}).value || '');
+      const pass2 = ((document.getElementById('authPassword2') || {}).value || '');
+      if (typeof authUpdatePassword === 'function') authUpdatePassword(pass, pass2);
+      else toast('Autenticação indisponível', true);
+      return;
+    }
     case 'authLogout': {
       if (typeof authLogout === 'function') authLogout();
       else toast('Autenticação indisponível', true);
