@@ -104,7 +104,11 @@
         setState({ status: 'recovery', mode: 'recovery', message: 'Crie uma nova senha para concluir a recuperação.' });
         if (typeof render === 'function') render();
       } else if (recovery) {
-        setState({ status: 'error', message: 'Este link de recuperação expirou ou já foi usado. Peça um novo link.' });
+        // Sem sessão o link venceu (1h) ou já foi usado: mostra o aviso na
+        // aba Config, senão a pessoa cai na Semana e nunca vê o motivo.
+        try { if (typeof tab === 'string') tab = 'config'; } catch (e) {}
+        setState({ status: 'error', message: 'Este link de recuperação expirou ou já foi usado. Peça um novo link em Esqueci a senha.' });
+        if (typeof render === 'function') render();
       }
       if (!state.subscribed) {
         state.subscribed = true;
@@ -134,6 +138,9 @@
       return 'Muitas tentativas. Aguarde alguns minutos.';
     }
     if (m.indexOf('unable to validate email') >= 0 || m.indexOf('invalid email') >= 0) return 'E-mail inválido.';
+    if (m.indexOf('error sending') >= 0 || m.indexOf('unable to send') >= 0 || m.indexOf('gomail') >= 0 || m.indexOf('could not send email') >= 0) {
+      return 'O e-mail de envio falhou agora. Aguarde alguns minutos e tente novamente.';
+    }
     if (m.indexOf('network') >= 0 || m.indexOf('fetch') >= 0) return 'Falha de rede. Tente novamente.';
     return 'Não foi possível concluir agora. Tente novamente.';
   }

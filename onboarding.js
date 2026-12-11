@@ -310,6 +310,12 @@
   if (typeof document !== 'undefined') {
     var start = function () {
       if (!shouldShow()) return;
+      // Link de recuperação na URL: não abrir a apresentação por cima do
+      // formulário de nova senha (a aba Config é quem mostra o formulário).
+      try {
+        var loc = String(location.hash || '') + String(location.search || '');
+        if (/(^|[#&?])type=recovery(&|$)/.test(loc)) return;
+      } catch (e) {}
       whenAuthReady(function () {
         if (shouldShow()) setTimeout(function () { open(); }, 300);
       });
