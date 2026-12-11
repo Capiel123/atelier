@@ -265,8 +265,19 @@
       var reopenStamp = num(notDoneSide.doneAt, 0); // 0 = pendente que nunca foi reaberto
       // v161: compara o carimbo da mudança de estado, não o updatedAt da edição.
       var keepDone = doneStamp >= reopenStamp;
+      /* ETAPA 1.1: conclusão RECENTE sem xpClaimed não é confiável — todo caminho
+         local de concluir (tog, foco, revisão) chama awardTaskXp, que marca claimed
+         antes de salvar. done=true+claimed=false de hoje é artefato de merge/import;
+         ele NÃO pode transformar a cópia pendente em concluída. Conclusões antigas
+         sem claimed (legado pré-XP) seguem a regra v161 normal pelos carimbos. */
+      var recentUnclaimed = doneSide.done && !doneSide.xpClaimed && doneStamp > 0 && doneStamp <= Date.now() && (Date.now() - doneStamp) < 3 * 86400000;
+      if (keepDone && recentUnclaimed) {
+        keepDone = false;
+        merged.doneAt = Math.max(reopenStamp, doneStamp) || null;
+      } else {
+        merged.doneAt = keepDone ? doneSide.doneAt : notDoneSide.doneAt;
+      }
       merged.done = keepDone;
-      merged.doneAt = keepDone ? doneSide.doneAt : notDoneSide.doneAt;
     } else if (ld && rd) {
       merged.doneAt = Math.max(num(local.doneAt, 0), num(remote.doneAt, 0));
     } else {
@@ -317,7 +328,7 @@
 
   // mergeEntity(table, localEntityOrNull, remoteRow) → { action:'set'|'delete'|'keep', entity } 
   // 'set' → substitui local por entity; 'delete' → remove local; 'keep' → mantém local.
-  function mergeEntity(table, local, remoteRow) {
+  function mergeEntity(table, local, remoteRow, opts) {
     // tombstone (deleted_at não nulo) apenas em tabelas com deleted_at
     var hasDeleted = ['tasks','projects','clients','contacts','applications','skills','goals'].indexOf(table) >= 0;
     if (hasDeleted && remoteRow.deleted_at != null) {
@@ -334,6 +345,13 @@
       if (!local) return { action: 'set', entity: remote };
       var dd = decide(local.updatedAt || 0, 0, remote.updatedAt || 0, remoteRow.updated_at);
       merged = (dd >= 0) ? local : remote;
+      /* ETAPA 1.1: XP de skill é monotônico no merge — uma cópia velha de outro
+         aparelho nunca derruba o XP já ganho (era o 1817 -> 1804). Único jeito
+         de baixar é o reset explícito do usuário, sinalizado via opts. */
+      if (table === 'skills' && !(opts && opts.allowXpDecrease)) {
+        merged = Object.assign({}, merged);
+        merged.xp = Math.max(num(local.xp, 0), num(remote.xp, 0));
+      }
     }
     return { action: 'set', entity: merged };
   }

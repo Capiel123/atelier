@@ -209,8 +209,8 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'day': day = +i; if (S && S.cfg && S.cfg.sectionsCollapsed) S.cfg.sectionsCollapsed.done = true; break;
-    case 'weekPrev': weekOffset = (weekOffset || 0) - 1; break;
-    case 'weekNext': weekOffset = (weekOffset || 0) + 1; break;
+    case 'weekPrev': weekOffset = (weekOffset || 0) - 1; day = 0; break;
+    case 'weekNext': weekOffset = (weekOffset || 0) + 1; day = 0; break;
     case 'weekToday': weekOffset = 0; day = todayI(); break;
     case 'showShortcuts': showShortcutsHelp(); return;
     case 'closeShortcuts': document.getElementById('shortcutsModal')?.remove(); return;
@@ -255,7 +255,7 @@ document.addEventListener('click', ev => {
     case 'logoRemove': S.cfg.logo = null; save(); applyLogo(); render(); toast('Logo removida'); return;
     case 'focusDurAdd': {const v = +V('focusDurAdd'); if (!v || v < 1) return; if (!S.cfg.focusDurations) S.cfg.focusDurations = []; if (!S.cfg.focusDurations.includes(v)) S.cfg.focusDurations.push(v); S.cfg.focusDurations.sort((a,b)=>a-b); break;}
     case 'focusDurRem': {const m = +btn.dataset.m; S.cfg.focusDurations = (S.cfg.focusDurations||[]).filter(x => x !== m); if (S.cfg.defaultFocus === m) S.cfg.defaultFocus = S.cfg.focusDurations[0] || 25; break;}
-    case 'resetXp': {if (!confirm('Resetar XP de todas as habilidades e o pool? Isso não recupera níveis perdidos.')) return; S.xpPool = 0; S.skills.forEach(sk => {sk.xp = 0; touch(sk);}); S.tasks.forEach(t => {t.xpClaimed = false; (t.subs||[]).forEach(sb => {sb.xpClaimed = false;});}); toast('XP zerado'); break;}
+    case 'resetXp': {if (!confirm('Resetar XP de todas as habilidades e o pool? Isso não recupera níveis perdidos.')) return; S.xpPool = 0; S.cfg.xpResetAt = Date.now(); S.skills.forEach(sk => {sk.xp = 0; touch(sk);}); S.tasks.forEach(t => {t.xpClaimed = false; (t.subs||[]).forEach(sb => {sb.xpClaimed = false;});}); toast('XP zerado'); break;}
     case 'areaAdd': {
       const n = V('newAreaName'); if (!n) return;
       const color = V('newAreaColor') || '#d4a84b';

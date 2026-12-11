@@ -954,6 +954,22 @@ function dupGroupKey(t) {
   var scope = (t && t.proj) ? 'p:' + t.proj : 'a:' + String((t && t.area) || '').trim().toLowerCase();
   return base + '|' + scope;
 }
+/* ETAPA 1.1: quem é a cópia "manter" de um grupo. Concluída COM histórico/XP
+   (done + xpClaimed) tem prioridade absoluta: ela nunca é sugerida para apagar.
+   Sem nenhuma concluída, fica a mais antiga (createdAt). */
+function dupKeeperIndex(group) {
+  var best = -1;
+  (group || []).forEach(function (t, i) {
+    if (!t || !t.done || !t.xpClaimed) return;
+    if (best < 0) { best = i; return; }
+    var bt = group[best];
+    if ((Number(t.doneAt) || Infinity) < (Number(bt.doneAt) || Infinity)) best = i;
+  });
+  if (best >= 0) return best;
+  var oldest = Infinity;
+  (group || []).forEach(function (t, i) { var c = Number(t && t.createdAt) || Infinity; if (c < oldest) { oldest = c; best = i; } });
+  return best;
+}
 function findDuplicateGroups(tasks) {
   var map = {}, order = [];
   (tasks || []).forEach(function (t) {
@@ -1526,7 +1542,7 @@ function shouldShowBackupReminder() {
   const now = Date.now();
   if (S.cfg.backupReminderDismissedAt && now - S.cfg.backupReminderDismissedAt < 24 * 3600000) return false;
   const info = syncSummaryForBackup();
-  if (!S.cfg.lastBackupAt) return !info.synced && S.tasks.length > 5;
+  if (!S.cfg.lastBackupAt) return S.tasks.length > 5; // texto do banner distingue local × conta sincronizada
   return now - S.cfg.lastBackupAt > (info.synced ? 30 : 7) * 86400000;
 }
 

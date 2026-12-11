@@ -774,7 +774,23 @@ function migrate(raw) {
   s.applications = Array.isArray(s.applications) ? s.applications : [];
   s.clients = Array.isArray(s.clients) ? s.clients : [];
   // v179: deduplica entidades por id (mantém a cópia com updatedAt mais recente).
-  const dedupeById = arr => {
+  /* ETAPA 1.1: duplicata de MESMO id nunca descarta histórico em silêncio.
+     Tarefas: a cópia concluída+XP não pode sumir quando uma pendente mais nova
+     vence (era assim que XP/histórico se perdiam); logs/subs unidos por id.
+     Skills: xp é monotônico (max) — nunca regride numa deduplicação. */
+  const mergeDupTask = (kept, other) => {
+    const doneClaimed = other.done && other.xpClaimed;
+    if (doneClaimed && !kept.xpClaimed) { kept.done = true; kept.doneAt = other.doneAt || kept.doneAt; kept.xpClaimed = true; }
+    const byId = (a, b) => { const m = new Map(); (a || []).forEach(x => { if (x && x.id) m.set(x.id, x); }); (b || []).forEach(x => { if (x && x.id && !m.has(x.id)) m.set(x.id, x); }); return [...m.values()]; };
+    kept.logs = byId(kept.logs, other.logs);
+    const subMap = new Map();
+    (kept.subs || []).forEach(x => { if (x && x.id) subMap.set(x.id, x); });
+    (other.subs || []).forEach(x => { if (!x || !x.id) return; const cur = subMap.get(x.id); if (!cur || (x.d && !cur.d)) subMap.set(x.id, x); });
+    kept.subs = [...subMap.values()];
+    kept.updatedAt = Math.max(Number(kept.updatedAt) || 0, Number(other.updatedAt) || 0);
+    return kept;
+  };
+  const dedupeById = (arr, mergeDup) => {
     const map = new Map();
     const out = [];
     for (const item of arr) {
@@ -784,13 +800,19 @@ function migrate(raw) {
       if (!prev) { map.set(item.id, item); out.push(item); }
       else if ((Number(item.updatedAt) || 0) > (Number(prev.updatedAt) || 0)) {
         const idx = out.indexOf(prev);
-        if (idx >= 0) out[idx] = item;
-        map.set(item.id, item);
+        const kept = mergeDup ? mergeDup(item, prev) : item;
+        if (idx >= 0) out[idx] = kept;
+        map.set(item.id, kept);
+      } else if (mergeDup) {
+        const kept = mergeDup(prev, item);
+        map.set(item.id, kept);
       }
     }
     return out;
   };
-  ['tasks','projects','clients','contacts','applications','skills','goals'].forEach(k => { s[k] = dedupeById(s[k]); });
+  s.tasks = dedupeById(s.tasks, mergeDupTask);
+  s.skills = dedupeById(s.skills, (kept, other) => { kept.xp = Math.max(num(kept.xp), num(other.xp)); return kept; });
+  ['projects','clients','contacts','applications','goals'].forEach(k => { s[k] = dedupeById(s[k]); });
   s.commands = s.commands || defaultCommands();
   s.labels = Array.isArray(s.labels) && s.labels.length ? s.labels : defaultLabels();
   // v173 — acrescenta os labels contextuais novos sem remover os antigos
@@ -934,6 +956,7 @@ function migrate(raw) {
   s.cfg.primaryCurrency = s.cfg.primaryCurrency || 'BRL';
   s.cfg.eurRate = s.cfg.eurRate || 5.6;
   s.cfg.lastBackupAt = s.cfg.lastBackupAt ?? null;
+  s.cfg.xpResetAt = num(s.cfg.xpResetAt); // ETAPA 1.1: carimbo do reset explícito de XP
   s.cfg.backupReminderDismissedAt = s.cfg.backupReminderDismissedAt ?? 0;
   s.cfg.focusNoStop = s.cfg.focusNoStop ?? false;
   s.cfg.focusSwitchHidden = s.cfg.focusSwitchHidden ?? false;
@@ -978,6 +1001,20 @@ function migrate(raw) {
     // sem mexer em updatedAt — a migração não inventa edição do usuário.
     if (isIsoDate(t.scheduled_date)) t.day = isoWeekdayOf(parseIsoLocal(t.scheduled_date));
     else { t.scheduled_date = taskDate(t); if (isIsoDate(t.scheduled_date)) t.day = isoWeekdayOf(parseIsoLocal(t.scheduled_date)); }
+    // ETAPA 1.1 (reparo): "+7d" da versão antiga só trocava o dia da semana, então
+    // a tarefa adiavaada caía nesta semana (passado) em vez da seguinte. Se está
+    // pendente, já passou, e a data não é posterior ao último adiamento, anda-se
+    // de 7 em 7 dias até passar do adiamento (07/12 +1x -> 14/12). Idempotente:
+    // depois do reparo a data é posterior ao lastPostponedAt e nada mais muda.
+    if (!t.done && (t.postponedCount || 0) > 0 && t.lastPostponedAt && isIsoDate(t.scheduled_date)) {
+      const lpDate = iso(new Date(t.lastPostponedAt));
+      const todayIso = iso(new Date());
+      if (t.scheduled_date <= lpDate && t.scheduled_date < todayIso) {
+        let nd = t.scheduled_date; let guard = 0;
+        while (nd <= lpDate && guard++ < 80) nd = addDaysIso(nd, 7);
+        if (nd !== t.scheduled_date) { t.scheduled_date = nd; t.day = isoWeekdayOf(parseIsoLocal(nd)); }
+      }
+    }
     if (t.time === undefined) t.time = '';
     if (t.section === undefined) t.section = '';
   });

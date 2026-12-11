@@ -160,7 +160,7 @@
   }
 
   /* ---------------- flush ---------------- */
-  async function doFlush(client, user) {
+  async function doFlush(client, user, force) {
     if (typeof S === 'undefined' || !S) return;
     var store = readJSON(OUTBOX_KEY, { seq: 0, ops: [] });
     var seen = readJSON(SEEN_KEY, null) || {};
@@ -168,13 +168,18 @@
     if (!store.ops.length) { setStatus('synced'); return; }
 
     var now = Date.now();
-    var due = store.ops.filter(function (o) { return !o.nextAttemptAt || o.nextAttemptAt <= now; }).sort(sortOps);
+    /* force (botão "Tentar agora"/"Enviar agora"): ignora o backoff das ops. */
+    var due = store.ops.filter(function (o) { return force || !o.nextAttemptAt || o.nextAttemptAt <= now; }).sort(sortOps);
     if (!due.length) { setStatus('pending'); return; }
 
     var byTable = {};
     due.forEach(function (o) { (byTable[o.table] = byTable[o.table] || []).push(o); });
 
     setStatus('sending');
+    /* ETAPA 1.1: o estado final do flush é decidido ao sair do loop (antes o
+       status ficava preso em 'sending' para sempre e o contador divergia). */
+    var flushError = null;
+    var anySuccess = false;
     for (var t = 0; t < ORDER.length; t++) {
       var table = ORDER[t];
       var ops = byTable[table];
@@ -268,19 +273,20 @@
       var onConflict = (table === 'user_settings' || table === 'active_timer') ? 'user_id' : 'user_id,id';
       var batch = await tryUpsert(client, table, items.map(function (i) { return i.row; }), onConflict);
 
-      if (!batch.error) { markItemsDone(store, seen, items); continue; }
+      if (!batch.error) { markItemsDone(store, seen, items); anySuccess = true; continue; }
 
       if (isDataError(batch.error)) {
         // fallback linha a linha para isolar o registro problemático
         for (var i = 0; i < items.length; i++) {
           var one = await tryUpsert(client, table, [items[i].row], onConflict);
-          if (!one.error) { markItemsDone(store, seen, [items[i]]); }
-          else if (table === 'work_logs' && one.error.code === '23505') { await reconcileWorkLog23505(client, user, items[i].row, store, seen, items[i].op); }
-          else { markFailed(store, items[i].op, one.error); }
+          if (!one.error) { markItemsDone(store, seen, [items[i]]); anySuccess = true; }
+          else if (table === 'work_logs' && one.error.code === '23505') { await reconcileWorkLog23505(client, user, items[i].row, store, seen, items[i].op); anySuccess = true; }
+          else { markFailed(store, items[i].op, one.error); flushError = String((one.error && one.error.message) || one.error || 'erro ao enviar'); }
         }
       } else {
         // falha transiente (rede/auth/rate): mantém tudo e para
         ops.forEach(function (o) { markFailed(store, o, batch.error); });
+        flushError = String((batch.error && batch.error.message) || batch.error || 'falha de rede');
         break;
       }
     }
@@ -292,7 +298,7 @@
         else if (typeof render === 'function') render();
       } catch (e) {}
     }
-    state.lastFlushAt = Date.now();
+    if (anySuccess) state.lastFlushAt = Date.now();
     // v179: preserva ops mais novas gravadas na outbox durante um await lento.
     var freshOutbox = readJSON(OUTBOX_KEY, { seq: 0, ops: [] });
     if (freshOutbox && Array.isArray(freshOutbox.ops)) {
@@ -304,9 +310,12 @@
         }
       });
     }
-    if (!writeJSON(OUTBOX_KEY, store)) setStatus('error', 'Falha ao gravar a fila');
+    var wroteOutbox = writeJSON(OUTBOX_KEY, store);
     writeJSON(SEEN_KEY, seen);
     state.pending = store.ops.length;
+    if (!wroteOutbox) setStatus('error', 'Falha ao gravar a fila');
+    else if (store.ops.length) { if (flushError) setStatus('error', flushError); else setStatus('pending'); }
+    else setStatus('synced');
     renderSync();
     scheduleRetry();
   }
@@ -608,7 +617,7 @@
     });
   }
 
-  async function flushOnce() {
+  async function flushOnce(force) {
     if (state.inFlight) return;
     var user = authUser();
     if (!user) { setStatus('paused'); return; }
@@ -621,7 +630,7 @@
     // pode preceder o pull; o próximo syncCycle puxa e então envia.
     if (!state.hydrated) { setStatus('pending'); scheduleFlush(1500); return; }
     state.inFlight = true;
-    try { await doFlush(client, user); }
+    try { await doFlush(client, user, force); }
     catch (e) { setStatus('error', String(e && e.message || e)); }
     finally { state.inFlight = false; }
   }
@@ -763,11 +772,23 @@
     var store = readJSON(OUTBOX_KEY, { seq: 0, ops: [] });
     var hasPendingSettings = store.ops.some(function (o) { return o.table === 'user_settings'; });
     var localCu = numVal((typeof S !== 'undefined' && S) ? S.lastModified : 0, 0);
+    /* ETAPA 1.1: xpPool é monotônico no merge (um settings velho de outro aparelho
+       não zera XP ganho aqui). Só um reset explícito mais novo (cfg.xpResetAt)
+       pode baixar o pool. */
+    function poolFromSettings() {
+      var remotePool = numVal(data.xpPool, 0);
+      var remoteResetAt = numVal((data.cfg || {}).xpResetAt, 0);
+      var localResetAt = numVal(S && S.cfg ? S.cfg.xpResetAt : 0, 0);
+      if (remoteResetAt > localResetAt) { if (S && S.cfg) S.cfg.xpResetAt = remoteResetAt; return remotePool; }
+      return Math.max(numVal(S ? S.xpPool : 0, 0), remotePool);
+    }
     if ((last && cu <= last) || (hasPendingSettings && localCu >= cu)) {
       var pCh = mergePomodorosFromSettings(data);
       var fCh = mergeOrbitFavoritesFromSettings(data);
       var cCh = mergeClearedDoneFromSettings(data);
-      return !!(pCh || fCh || cCh);
+      var poolCh = false;
+      if (S) { var np = poolFromSettings(); if (np !== numVal(S.xpPool, 0)) { S.xpPool = np; poolCh = true; } }
+      return !!(pCh || fCh || cCh || poolCh);
     }
     var prevFavs = (S.cfg && Array.isArray(S.cfg.orbitFavorites)) ? S.cfg.orbitFavorites.slice() : [];
     var prevFavMeta = (S.cfg && S.cfg.orbitFavMeta && typeof S.cfg.orbitFavMeta === 'object') ? Object.assign({}, S.cfg.orbitFavMeta) : {};
@@ -780,7 +801,8 @@
     // preferências visuais são LOCAIS: não sobrescrever com o valor remoto
     var localTheme = (S.cfg && S.cfg.theme) || 'obsidian';
     var localAccent = (S.cfg && S.cfg.accentColor != null) ? S.cfg.accentColor : null;
-    S.cfg = cfg; S.energy = data.energy || {}; S.xpPool = numVal(data.xpPool, 0);
+    var newPool = poolFromSettings();
+    S.cfg = cfg; S.energy = data.energy || {}; S.xpPool = newPool;
     S.commands = Array.isArray(data.commands) ? data.commands : [];
     // Fase 4: S.pomodoros viaja no blob de user_settings (JSONB), sem tabela nova.
     mergePomodorosFromSettings(data);
@@ -852,7 +874,10 @@
       for (var j = list.length - 1; j > idx; j--) { if (list[j].id === row.id) list.splice(j, 1); }
     }
     var local = idx >= 0 ? list[idx] : null;
-    var res = window.__merge.mergeEntity(table, local, row);
+    /* ETAPA 1.1: XP monotônico no merge, exceto quando a linha veio DEPOIS de um
+       reset explícito (cfg.xpResetAt) — aí o zero do reset é respeitado. */
+    var allowDec = (table === 'skills' && S && S.cfg && numVal(S.cfg.xpResetAt, 0) > 0 && numVal(row.client_updated_at, 0) >= numVal(S.cfg.xpResetAt, 0));
+    var res = window.__merge.mergeEntity(table, local, row, allowDec ? { allowXpDecrease: true } : null);
     if (res.action === 'delete') { if (idx >= 0) { list.splice(idx, 1); return { changed: true, id: row.id }; } return { changed: false, id: row.id }; }
     if (res.action === 'set') {
       // v92: só conta como mudança se o conteúdo realmente mudou. Sem isso, o pull
@@ -1037,11 +1062,11 @@
 
   // v179: sempre materializa pendências locais na outbox antes de puxar/enviar,
   // eliminando a corrida entre scheduleEnqueue (80ms) e online/visibility (50–100ms).
-  async function syncCycle() {
+  async function syncCycle(force) {
     if (state.enqTimer) { clearTimeout(state.enqTimer); state.enqTimer = null; }
     if (!guardStateLoss() && readJSON(SEEN_KEY, null) !== null) enqueueAll();
     var ok = await pullOnce();
-    if (ok) await flushOnce();
+    if (ok) await flushOnce(force);
   }
 
   function forceFullSync() {
@@ -1138,12 +1163,18 @@
       return best;
     } catch (e) { return null; }
   }
+  /* ETAPA 1.1: a contagem exibida vem SEMPRE da outbox (fonte da verdade),
+     nunca de state.pending memorizado — era a divergência entre painel, pill e banner. */
+  function freshPending() {
+    try { var s = readJSON(OUTBOX_KEY, { ops: [] }); return (s && Array.isArray(s.ops)) ? s.ops.length : state.pending; }
+    catch (e) { return state.pending; }
+  }
   function statusSnapshot() {
     var lastSyncAt = Math.max(state.lastFlushAt || 0, state.lastPullAt || 0) || null;
     return {
       status: state.status,
       stateLabel: STATE_LABELS[state.status] || 'pendente',
-      pending: state.pending,
+      pending: freshPending(),
       lastError: state.lastError,
       errorSince: state.errorSince,
       lastFlushAt: state.lastFlushAt,
@@ -1188,7 +1219,7 @@
 
   function statusHTML() {
     var user = authUser();
-    var p = state.pending;
+    var p = freshPending();
     if (!user) return '<div class="msg">Entre na Conta para sincronizar as alterações locais.</div>';
     var st = state.status;
     // Erros/pausas continuam visíveis mesmo offline; o offline vence apenas
@@ -1266,7 +1297,7 @@
     onSave: onSave,
     onAuth: onAuth,
     flushNow: function () { return withLock(flushOnce); },
-    syncNow: function () { return withLock(syncCycle); },
+    syncNow: function () { return withLock(function () { return syncCycle(true); }); },
     markDeleted: markDeleted,
     resetStateBaseline: resetStateBaseline,
     fetchDeleted: fetchDeleted,
@@ -1290,7 +1321,7 @@
       versionOf: versionOf, rowFor: rowFor, markDeleted: markDeleted, fetchRows: fetchRows, resetStateBaseline: resetStateBaseline,
       fetchRemoteVersions: fetchRemoteVersions, REMOTE_VERSION_CHUNK: REMOTE_VERSION_CHUNK,
       resolveOwner: resolveOwner, adoptAccount: adoptAccount, clearSyncQueue: clearSyncQueue, resetLocalData: resetLocalData,
-      STATE_LABELS: STATE_LABELS, nextRetryAt: nextRetryAt, formatStamp: formatStamp
+      STATE_LABELS: STATE_LABELS, nextRetryAt: nextRetryAt, formatStamp: formatStamp, freshPending: freshPending
     }
   };
   window.syncFlushNow = function () { return window.__sync.syncNow(); };

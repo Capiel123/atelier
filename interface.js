@@ -257,17 +257,30 @@ function openDuplicatesSheet() {
   if (!groups.length) {
     body = '<div class="msg">Nenhuma tarefa duplicada encontrada (mesmo título, projeto/área).</div>';
   } else {
+    /* ETAPA 1.1: a "manter" é a concluída COM histórico/XP quando existe; cópia
+       concluída nunca vem marcada por padrão. Só pendentes extras vêm marcadas. */
+    const keeperOf = g => (typeof dupKeeperIndex === 'function') ? dupKeeperIndex(g) : 0;
     const list = groups.map(g => {
       const sorted = g.slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-      return `<div style="border-bottom:1px solid var(--bd);padding:8px 0">
-        <div style="font-weight:600;margin-bottom:4px">${esc(sorted[0].t)}</div>
-        ${sorted.map((t, i) => `<label style="display:flex;gap:8px;align-items:flex-start;padding:3px 0">
-          <input type="checkbox" data-dupe="${esc(t.id)}" ${i === 0 ? '' : 'checked'} style="margin-top:2px">
-          <span style="flex:1;font-size:12.5px;color:var(--mu)">${esc(taskDayLabel(t))} · ${esc(areaLabel(t.area))} · ${t.done ? 'concluída (Histórico)' : 'pendente'}${i === 0 ? ' · <b style="color:var(--ok)">mais antiga (manter)</b>' : ''}</span>
-        </label>`).join('')}
+      const ki = keeperOf(sorted);
+      const keeper = sorted[ki];
+      const keeperNote = keeper && keeper.done && keeper.xpClaimed ? 'concluída com histórico/XP (manter)' : 'mais antiga (manter)';
+      return `<div style="border-bottom:1px solid var(--bd);padding:8px 0" data-testid="dupes-group">
+        <div style="font-weight:600;margin-bottom:4px">${esc(sorted[0].t)} <span style="color:var(--mu);font-weight:400;font-size:12px">· ${sorted.length} cópias</span></div>
+        ${sorted.map((t, i) => {
+          const isKeeper = i === ki;
+          const precheck = !isKeeper && !t.done;
+          const stateTxt = t.done ? ('concluída (Histórico' + (t.xpClaimed ? ' · XP ganho' : '') + ')') : 'pendente';
+          const note = isKeeper ? ` · <b style="color:var(--ok)">${keeperNote}</b>` : (t.done ? ' · <b>não marcada por padrão</b> (tem histórico)' : '');
+          return `<label style="display:flex;gap:8px;align-items:flex-start;padding:3px 0">
+          <input type="checkbox" data-dupe="${esc(t.id)}" ${precheck ? 'checked' : ''} style="margin-top:2px">
+          <span style="flex:1;font-size:12.5px;color:var(--mu)">${esc(taskDayLabel(t))} · ${esc(areaLabel(t.area))} · ${stateTxt}${note}</span>
+        </label>`;
+        }).join('')}
       </div>`;
     }).join('');
-    body = `<div class="msg" data-testid="dupes-dryrun">Modo revisão (dry-run): nada foi excluído ainda. Marque as cópias que deseja excluir (as mais antigas ficam desmarcadas). Elas vão para o lixo.</div>${list}`;
+    const totalCopies = groups.reduce((a, g) => a + g.length, 0);
+    body = `<div class="msg" data-testid="dupes-dryrun">Modo revisão (dry-run): nada foi excluído ainda. <b>${groups.length} grupo${groups.length===1?'':'s'} · ${totalCopies} tarefas.</b> A cópia mantida é a concluída com histórico/XP quando existe; cópias concluídas nunca vêm marcadas. Só o que estiver marcado vai para o lixo. Esc fecha.</div>${list}`;
   }
   el.innerHTML = `<div class="shortcuts-content" data-testid="dupes-modal" style="max-width:560px">
     <h3 style="margin-top:0">Verificar duplicadas</h3>
@@ -278,6 +291,12 @@ function openDuplicatesSheet() {
     </div>
   </div>`;
   document.body.appendChild(el);
+  /* ETAPA 1.1: Escape fecha o modal de duplicadas (e se limpa sozinho depois). */
+  const onEsc = e => {
+    if (!document.contains(el)) { document.removeEventListener('keydown', onEsc, true); return; }
+    if (e.key === 'Escape') { e.preventDefault(); el.remove(); document.removeEventListener('keydown', onEsc, true); }
+  };
+  document.addEventListener('keydown', onEsc, true);
 }
 
 /* --- BUSCA GLOBAL (overlay) --- */
@@ -422,9 +441,10 @@ function renderBackupBanner() {
   const days = never ? 0 : Math.floor((Date.now() - S.cfg.lastBackupAt) / 86400000);
   const _bInfo = (typeof syncSummaryForBackup === 'function') ? syncSummaryForBackup() : {synced:false, logged:false};
   const lastBackupTxt = S.cfg.lastBackupAt ? new Date(S.cfg.lastBackupAt).toLocaleString('pt-BR') : 'nunca';
+  const syncTxt = _bInfo.synced ? 'sincronização sincronizada' : (_bInfo.logged ? 'sincronização pendente (' + (_bInfo.pending || 0) + ')' : 'sem conta conectada');
   const text = never
-    ? (_bInfo.synced ? 'Conta sincronizada na nuvem, mas você ainda não fez backup local. Baixe um JSON como cópia offline.' : 'Você ainda não fez backup. Seus dados vivem só neste navegador.')
-    : `Último backup local: ${days} dia${days!==1?'s':''} atrás (${lastBackupTxt}).` + (_bInfo.synced ? ' Os dados também estão sincronizados na nuvem.' : '');
+    ? (_bInfo.logged ? 'Backup local nunca feito; conta conectada, ' + syncTxt + '. Baixe um JSON como cópia offline.' : 'Você ainda não fez backup. Seus dados vivem só neste navegador.')
+    : `Último backup local: ${days} dia${days!==1?'s':''} atrás (${lastBackupTxt}).` + (_bInfo.logged ? ' Conta conectada, ' + syncTxt + '.' : '');
   el.innerHTML = `<div class="backup-banner" data-testid="backup-banner"><span>${text}</span><button data-a="dl" data-testid="backup-download">Baixar JSON</button><button data-a="dismissBackup" title="Ocultar por 24h" aria-label="Ocultar aviso de backup por 24 horas">✕</button></div>`;
 }
 
@@ -1393,7 +1413,7 @@ function viewWeek() {
     <div class="day-head-bar">${bar(allProg.pct, '', '')}</div>
     <div class="day-head-extra">
       ${weekNav}
-      <div class="days">${DAYS.map((d,i) => {const a = dayTasks(i).filter(t => inWeekScope(t)); return `<button class="${i===day?'on':''}" data-a="day" data-i="${i}">${d}${i===todayI()?'<i></i>':''}<small>${a.filter(t=>isDoneThisWeek(t)).length}/${a.length}</small></button>`;}).join('')}</div>
+      <div class="days">${DAYS.map((d,i) => {const a = dayTasks(i).filter(t => inWeekScope(t)); const dNum = weekDateForDay(i).getDate(); return `<button class="${i===day?'on':''}" data-testid="day-btn" aria-label="${DAYS_FULL[i]} ${dNum}" data-a="day" data-i="${i}">${d} ${dNum}${i===todayI() && weekOffset===0?'<i></i>':''}<small>${a.filter(t=>isDoneThisWeek(t)).length}/${a.length}</small></button>`;}).join('')}</div>
       ${nextCard}
       ${quickAddHtml}
       <div class="day-head-toggles">
