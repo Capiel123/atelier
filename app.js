@@ -209,6 +209,9 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'day': day = +i; if (S && S.cfg && S.cfg.sectionsCollapsed) S.cfg.sectionsCollapsed.done = true; break;
+    case 'weekPrev': weekOffset = (weekOffset || 0) - 1; break;
+    case 'weekNext': weekOffset = (weekOffset || 0) + 1; break;
+    case 'weekToday': weekOffset = 0; day = todayI(); break;
     case 'showShortcuts': showShortcutsHelp(); return;
     case 'closeShortcuts': document.getElementById('shortcutsModal')?.remove(); return;
     case 'moreOpen': showMoreSheet(); return;
@@ -470,6 +473,7 @@ document.addEventListener('click', ev => {
       const tt = T(id);
       if (tt) {
         tt.day = +i;
+        setTaskDate(tt, isoForWeekday(+i, viewRefDate()));
         tt.order = dayTasks(tt.day).length;
         touch(tt);
         save(); render();
@@ -633,7 +637,7 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'histReopen': {const tt = T(id); if (tt && tt.done) {tt.done = false; tt.doneAt = Date.now(); touch(tt); toast('Tarefa reaberta');} break;}
-    case 'histCopy': {const tt = T(id); if (!tt) return; const copy = {...tt, id: uid(), done: false, doneAt: null, xpClaimed: false, next: false, order: 0, spent: 0, logs: [], skills: Array.isArray(tt.skills)?[...tt.skills]:[], labels: Array.isArray(tt.labels)?[...tt.labels]:[], subs: (tt.subs||[]).filter(sb => !sb.deletedAt).map(sb => ({...sb, id: uid(), d:false, xpClaimed:false, logs:[], deletedAt:null})), day: todayI(), createdAt: Date.now(), updatedAt: Date.now(), postponedCount: 0}; S.tasks.push(copy); toast('Copiada para hoje'); break;}
+    case 'histCopy': {const tt = T(id); if (!tt) return; const copy = {...tt, id: uid(), done: false, doneAt: null, xpClaimed: false, next: false, order: 0, spent: 0, logs: [], skills: Array.isArray(tt.skills)?[...tt.skills]:[], labels: Array.isArray(tt.labels)?[...tt.labels]:[], subs: (tt.subs||[]).filter(sb => !sb.deletedAt).map(sb => ({...sb, id: uid(), d:false, xpClaimed:false, logs:[], deletedAt:null})), day: todayI(), scheduled_date: iso(new Date()), createdAt: Date.now(), updatedAt: Date.now(), postponedCount: 0}; S.tasks.push(copy); toast('Copiada para hoje'); break;}
     case 'histDel': if (!confirm('Excluir tarefa permanentemente do histórico?')) return; if (window.__sync && window.__sync.markDeleted) window.__sync.markDeleted('tasks', id); S.tasks = S.tasks.filter(x => x.id !== id); if (focusTaskId === id) { focusTaskId = null; document.getElementById('focusOverlay')?.remove(); } break;
     case 'earnFilter': earningsFilter = btn.dataset.v; render(); return;
     case 'histFilter': historyFilter = btn.dataset.v; render(); return;
@@ -724,7 +728,7 @@ document.addEventListener('click', ev => {
     case 'setnext': if (!t) break; if (t.next) {t.next = false; touch(t);} else {S.tasks.forEach(x => {if (x.next) {x.next = false; touch(x);}}); t.next = true; touch(t); toast('⭐');} break;
     case 'moveUp': case 'moveDown': if (!t) break; reorderTask(t, a === 'moveUp' ? -1 : 1); return;
     case 'setTaskColor': if (!t) break; t.color = btn.dataset.color || ''; touch(t); break;
-    case 'cp': {if (!t) break; if (isDuplicateSubmit('cp:' + id + ':' + i, 500)) return; const copy = {...t, id: uid(), done:false, doneAt:null, xpClaimed:false, next:false, order:0, spent:0, logs:[], skills: Array.isArray(t.skills)?[...t.skills]:[], labels: Array.isArray(t.labels)?[...t.labels]:[], subs: (t.subs||[]).filter(sb => !sb.deletedAt).map(sb => ({...sb, id: uid(), d:false, xpClaimed:false, logs:[], deletedAt:null})), day: i === 'q' ? null : +i, createdAt: Date.now(), updatedAt: Date.now(), postponedCount: 0}; copy.order = dayTasks(copy.day).length; S.tasks.push(copy); toast(tab === 'q' ? (i === 'q' ? 'Duplicada na Fila' : 'Duplicada para ' + DAYS[+i] + ' · original na Fila') : 'Copiada'); break;}
+    case 'cp': {if (!t) break; if (isDuplicateSubmit('cp:' + id + ':' + i, 500)) return; const copy = {...t, id: uid(), done:false, doneAt:null, xpClaimed:false, next:false, order:0, spent:0, logs:[], skills: Array.isArray(t.skills)?[...t.skills]:[], labels: Array.isArray(t.labels)?[...t.labels]:[], subs: (t.subs||[]).filter(sb => !sb.deletedAt).map(sb => ({...sb, id: uid(), d:false, xpClaimed:false, logs:[], deletedAt:null})), day: i === 'q' ? null : +i, scheduled_date: i === 'q' ? '' : isoForWeekday(+i, viewRefDate()), createdAt: Date.now(), updatedAt: Date.now(), postponedCount: 0}; copy.order = dayTasks(copy.day).length; S.tasks.push(copy); toast(tab === 'q' ? (i === 'q' ? 'Duplicada na Fila' : 'Duplicada para ' + DAYS[+i] + ' · original na Fila') : 'Copiada'); break;}
     case 'del': if (!t) break; if (S.timer && S.timer.taskId === id) stopTimer(); if (window.__sync && window.__sync.markDeleted) window.__sync.markDeleted('tasks', id); S.trash = S.trash || []; S.trash.unshift({id: uid(), task: t, deletedAt: Date.now()}); S.tasks = S.tasks.filter(x => x.id !== id); if (focusTaskId === id) { focusTaskId = null; document.getElementById('focusOverlay')?.remove(); } break;
     case 'sdel': {
       if (!t) break;
@@ -1270,7 +1274,7 @@ document.addEventListener('change', ev => {
   if (el.id && el.id.startsWith('contactStatusFilter_')) {const type = el.id.replace('contactStatusFilter_',''); contactFilterState[type].status = el.value; render(); return;}
   if (el.id && el.id.startsWith('contactPriorityFilter_')) {const type = el.id.replace('contactPriorityFilter_',''); contactFilterState[type].priority = el.value; render(); return;}
   if (el.id && el.id.startsWith('contactSortFilter_')) {const type = el.id.replace('contactSortFilter_',''); contactFilterState[type].sort = el.value; render(); return;}
-  if (el.dataset.a === 'postpone') {const t = T(el.dataset.id); if (t && el.value) postponeTask(t, el.value); el.value = ''; return;}
+  if (el.dataset.a === 'postpone') {const t = T(el.dataset.id); if (t && el.value) { if (el.value === 'custom') { const ans = (typeof window !== 'undefined' && window.prompt) ? window.prompt('Adiar para qual data? (dd/mm/aaaa)') : null; if (ans) { const isoD = parsePtBrDate(ans); if (isoD) postponeTask(t, 'date:' + isoD); else toast('Data inválida: use dd/mm/aaaa (ex.: 14/12/2026)', true); } } else postponeTask(t, el.value); } el.value = ''; return;}
   if (el.dataset.a === 'jobStage') {const app = S.applications.find(x => x.id === el.dataset.id); if (app && el.value) {snapshot(); changeJobStage(app, el.value); save(); render();} el.value = ''; return;}
   if (el.dataset.a === 'focusSwitch') {const nextId = el.value; el.value = ''; if (!nextId) return; if (S.timer) switchTimerTask(nextId); else {focusTaskId = nextId; renderFocus();} return;}
   if (el.dataset.a === 'focusSub') {
@@ -1382,7 +1386,18 @@ document.addEventListener('change', ev => {
     const pr = S.projects.find(x => x.id === v);
     if (pr && (pr.archived || pr.completedAt || pr.deletedAt)) {toast('Projeto concluído ou arquivado não pode ser associado', true); render(); return;}
   }
-  if (col === 'contacts' && key === 'tagsStr') {obj.tags = tagList(v);} else {obj[key] = v;}
+  /* ETAPA 1: campos da data real / prazo pt-BR (não são colunas cruas). */
+  if (col === 'tasks' && key === 'day') { setTaskDate(obj, v == null ? null : isoForWeekday(+v, viewRefDate())); }
+  else if (col === 'tasks' && key === 'scheduled_date') {
+    if (v && !isIsoDate(v)) { toast('Data inválida.', true); render(); return; }
+    setTaskDate(obj, v || null);
+  }
+  else if (col === 'tasks' && key === 'due_ptbr') {
+    const raw = String(v == null ? '' : v).trim();
+    if (!raw) obj.due = '';
+    else { const isoD = parsePtBrDate(raw); if (!isoD) { toast('Prazo inválido: use dd/mm/aaaa (ex.: 14/12/2026)', true); render(); return; } obj.due = isoD; }
+  }
+  else if (col === 'contacts' && key === 'tagsStr') {obj.tags = tagList(v);} else {obj[key] = v;}
   touch(obj);
   save();
   if (_pointerActionDown) _deferredBlurRender = true;
@@ -1392,6 +1407,11 @@ document.addEventListener('change', ev => {
 /* --- INPUT (busca/filtros com debounce) --- */
 let searchDebounce = null;
 document.addEventListener('input', ev => {
+  if (ev.target.matches && ev.target.matches('[data-ptbr-date]')) {
+    const masked = maskPtBrDateInput(ev.target.value);
+    if (masked !== ev.target.value) { const pos = ev.target.selectionStart; ev.target.value = masked; try { ev.target.setSelectionRange(pos, pos); } catch (e) {} }
+    return;
+  }
   if (ev.target.id === 'searchInput') {
     const q = ev.target.value;
     clearTimeout(searchDebounce);
@@ -1939,6 +1959,8 @@ function doImport(text) {
     if (!wasBlocked) backupLocal();
     const migrated = migrate(parsed);
     if (!migrated) throw new Error('Estrutura inválida');
+    /* ETAPA 1: importar SUBSTITUI tudo — confirmação explícita antes. */
+    if (typeof confirm === 'function' && !confirm('Importar este backup e SUBSTITUIR os dados atuais?\n\nUm snapshot dos dados atuais fica salvo e pode ser restaurado.')) return;
     recoveryBlocked = false; recoveryNotice = null;
     S = migrated;
     // v97 (K20): importar troca S — re-baseline o sync para não gerar tombstones.

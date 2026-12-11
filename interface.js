@@ -252,9 +252,10 @@ function openDuplicatesSheet() {
   const el = document.createElement('div');
   el.id = 'dupesModal';
   el.className = 'shortcuts-modal';
+  el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Verificar duplicadas'); el.setAttribute('data-testid', 'dupes-modal');
   let body;
   if (!groups.length) {
-    body = '<div class="msg">Nenhuma tarefa duplicada encontrada (mesmo título).</div>';
+    body = '<div class="msg">Nenhuma tarefa duplicada encontrada (mesmo título, projeto/área).</div>';
   } else {
     const list = groups.map(g => {
       const sorted = g.slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
@@ -262,18 +263,18 @@ function openDuplicatesSheet() {
         <div style="font-weight:600;margin-bottom:4px">${esc(sorted[0].t)}</div>
         ${sorted.map((t, i) => `<label style="display:flex;gap:8px;align-items:flex-start;padding:3px 0">
           <input type="checkbox" data-dupe="${esc(t.id)}" ${i === 0 ? '' : 'checked'} style="margin-top:2px">
-          <span style="flex:1;font-size:12.5px;color:var(--mu)">${t.day == null ? 'Fila' : esc(DAYS[t.day] || '')} · ${esc(t.area || '')} · ${t.done ? 'concluída' : 'pendente'}${i === 0 ? ' · <b style="color:var(--ok)">mais antiga (manter)</b>' : ''}</span>
+          <span style="flex:1;font-size:12.5px;color:var(--mu)">${esc(taskDayLabel(t))} · ${esc(areaLabel(t.area))} · ${t.done ? 'concluída (Histórico)' : 'pendente'}${i === 0 ? ' · <b style="color:var(--ok)">mais antiga (manter)</b>' : ''}</span>
         </label>`).join('')}
       </div>`;
     }).join('');
-    body = `<div class="msg">Marque as cópias que deseja excluir (as mais antigas ficam desmarcadas). Elas vão para o lixo.</div>${list}`;
+    body = `<div class="msg" data-testid="dupes-dryrun">Modo revisão (dry-run): nada foi excluído ainda. Marque as cópias que deseja excluir (as mais antigas ficam desmarcadas). Elas vão para o lixo.</div>${list}`;
   }
-  el.innerHTML = `<div class="shortcuts-content" style="max-width:560px">
+  el.innerHTML = `<div class="shortcuts-content" data-testid="dupes-modal" style="max-width:560px">
     <h3 style="margin-top:0">Verificar duplicadas</h3>
     ${body}
     <div class="acts" style="margin-top:12px">
-      <button data-a="dupesApply" ${groups.length ? '' : 'disabled'}>Excluir selecionadas</button>
-      <button data-a="closeDupes">Fechar</button>
+      <button data-a="dupesApply" data-testid="dupes-apply" ${groups.length ? '' : 'disabled'}>Excluir selecionadas</button>
+      <button data-a="closeDupes" data-testid="dupes-close">Fechar</button>
     </div>
   </div>`;
   document.body.appendChild(el);
@@ -419,8 +420,12 @@ function renderBackupBanner() {
   if (!shouldShowBackupReminder()) {el.innerHTML = ''; return;}
   const never = !S.cfg.lastBackupAt;
   const days = never ? 0 : Math.floor((Date.now() - S.cfg.lastBackupAt) / 86400000);
-  const text = never ? 'Você ainda não fez backup. Seus dados vivem só neste navegador.' : `Último backup: ${days} dia${days!==1?'s':''} atrás.`;
-  el.innerHTML = `<div class="backup-banner"><span>${text}</span><button data-a="dl">Baixar JSON</button><button data-a="dismissBackup" title="Ocultar por 24h">✕</button></div>`;
+  const _bInfo = (typeof syncSummaryForBackup === 'function') ? syncSummaryForBackup() : {synced:false, logged:false};
+  const lastBackupTxt = S.cfg.lastBackupAt ? new Date(S.cfg.lastBackupAt).toLocaleString('pt-BR') : 'nunca';
+  const text = never
+    ? (_bInfo.synced ? 'Conta sincronizada na nuvem, mas você ainda não fez backup local. Baixe um JSON como cópia offline.' : 'Você ainda não fez backup. Seus dados vivem só neste navegador.')
+    : `Último backup local: ${days} dia${days!==1?'s':''} atrás (${lastBackupTxt}).` + (_bInfo.synced ? ' Os dados também estão sincronizados na nuvem.' : '');
+  el.innerHTML = `<div class="backup-banner" data-testid="backup-banner"><span>${text}</span><button data-a="dl" data-testid="backup-download">Baixar JSON</button><button data-a="dismissBackup" title="Ocultar por 24h" aria-label="Ocultar aviso de backup por 24 horas">✕</button></div>`;
 }
 
 /* --- AVISOS INFORMATIVOS (componente reutilizável) ---
@@ -1294,11 +1299,28 @@ function prMark(pr) {
 }
 
 /* --- DATA REAL DO DIA SELECIONADO (0=Seg … 6=Dom) --- */
-function weekDateForDay(dayIndex, refDate = new Date()) {
-  const monday = weekStart(refDate);
+function weekDateForDay(dayIndex, refDate) {
+  const ref = refDate instanceof Date ? refDate : (typeof viewRefDate === 'function' ? viewRefDate() : new Date());
+  const monday = weekStart(ref);
   const target = new Date(monday);
   target.setDate(target.getDate() + (Number(dayIndex) || 0));
   return target;
+}
+/* Rótulo do dia de uma tarefa pela DATA REAL (fallback p/ o modelo antigo). */
+function taskDayLabel(t) {
+  if (typeof taskDate === 'function') {
+    const d = taskDate(t);
+    if (d) return fmtPtBrDate(d) + ' · ' + DAYS_FULL[isoWeekdayOf(parseIsoLocal(d))];
+    return 'Fila';
+  }
+  return (t && t.day != null) ? DAYS[t.day] : 'Fila';
+}
+/* Texto do aviso de backup conforme o estado real (local × sincronizado). */
+function backupContextText() {
+  const i = (typeof syncSummaryForBackup === 'function') ? syncSummaryForBackup() : {logged:false, synced:false, pending:0, lastSyncAt:0};
+  if (i.synced) return 'Conta sincronizada na nuvem' + (i.lastSyncAt ? ' (último envio ' + new Date(i.lastSyncAt).toLocaleString('pt-BR') + ')' : '') + '. O backup em JSON é uma cópia offline.';
+  if (i.logged) return 'Dados em localStorage e sincronização pendente (' + i.pending + ' alteração(ões)). Faça backup.';
+  return 'Dados em localStorage neste navegador (sem conta). Faça backups regulares.';
 }
 
 /* =========================================================
@@ -1344,6 +1366,15 @@ function viewWeek() {
   const prevDay = (day + 6) % 7;
   const nextDay = (day + 1) % 7;
   const prInds = prCounts.map((n, i) => `<span class="pr-ind" title="${PR[i]}" style="${n===0?'opacity:.35':''}">${prMark(i)}${n}</span>`).join('');
+  const _wStart = weekStart((typeof viewRefDate === 'function') ? viewRefDate() : new Date());
+  const _wEnd = new Date(_wStart); _wEnd.setDate(_wEnd.getDate() + 6);
+  const weekRangeLabel = fmtPtBrDate(iso(_wStart)).slice(0,5) + ' a ' + fmtPtBrDate(iso(_wEnd)) + (weekOffset === 0 ? ' · esta semana' : weekOffset < 0 ? ' · ' + (-weekOffset) + ' sem. anterior' + (-weekOffset > 1 ? 'es' : '') : ' · +' + weekOffset + ' sem.');
+  const weekNav = `<nav class="week-nav" aria-label="Navegar entre semanas">
+    <button data-a="weekPrev" data-testid="week-prev" aria-label="Semana anterior">← Anterior</button>
+    <span data-testid="week-range" aria-live="polite">${weekRangeLabel}</span>
+    <button data-a="weekToday" data-testid="week-today" aria-label="Voltar para esta semana" ${weekOffset===0?'disabled':''}>Hoje</button>
+    <button data-a="weekNext" data-testid="week-next" aria-label="Próxima semana">Próxima →</button>
+  </nav>`;
   const dayHead = `<section class="day-head" data-mode="${dhMode}" role="group" aria-label="Cabeçalho do dia">
     <div class="day-head-row">
       <button class="day-head-arrow day-head-arrow--prev" data-a="day" data-i="${prevDay}" aria-label="Dia anterior" title="Dia anterior">${ico('chevron-down','ico--prev')}</button>
@@ -1361,6 +1392,7 @@ function viewWeek() {
     <div class="day-head-lvl"><span class="lvl-ind">Nv ${lvlInfo.lv} · ${Math.round(gxp)} XP</span></div>
     <div class="day-head-bar">${bar(allProg.pct, '', '')}</div>
     <div class="day-head-extra">
+      ${weekNav}
       <div class="days">${DAYS.map((d,i) => {const a = dayTasks(i).filter(t => inWeekScope(t)); return `<button class="${i===day?'on':''}" data-a="day" data-i="${i}">${d}${i===todayI()?'<i></i>':''}<small>${a.filter(t=>isDoneThisWeek(t)).length}/${a.length}</small></button>`;}).join('')}</div>
       ${nextCard}
       ${quickAddHtml}
@@ -1503,6 +1535,27 @@ function renderFilteredTasks() {
   const compact = getTaskCompactMode();
   const sectionsCollapsed = S.cfg.sectionsCollapsed || {};
 
+  /* ETAPA 1: atrasadas = pendentes com data real ANTES de hoje. Aparecem como
+     grupo próprio no topo quando a tela mostra Hoje (semana corrente) —
+     separadas das tarefas de hoje, sem sumir da vista. */
+  const _todayIso = iso(new Date());
+  let overdueTasks = [];
+  if (typeof weekOffset === 'number' && weekOffset === 0 && day === todayI() && typeof taskDate === 'function') {
+    overdueTasks = S.tasks.filter(t => !isDone(t) && !t.deletedAt && taskDate(t) && taskDate(t) < _todayIso);
+    if (filterState.text) { const q = filterState.text.toLowerCase(); overdueTasks = overdueTasks.filter(t => t.t.toLowerCase().includes(q) || (t.desc||'').toLowerCase().includes(q)); }
+    if (filterState.type) overdueTasks = overdueTasks.filter(t => t.type === filterState.type);
+    if (filterState.area) overdueTasks = overdueTasks.filter(t => t.area === filterState.area);
+    if (filterState.proj) overdueTasks = overdueTasks.filter(t => t.proj === filterState.proj);
+    if (filterState.labels.length) overdueTasks = overdueTasks.filter(t => filterState.labels.every(lid => (t.labels||[]).includes(lid)));
+    overdueTasks.sort((a,b) => taskDate(a).localeCompare(taskDate(b)) || (a.order||0) - (b.order||0));
+  }
+  const overdueHtml = overdueTasks.length ? `<div class="overdue-group" data-testid="overdue-group">
+    <div class="section-header overdue-head" role="heading" aria-level="3">
+      <div class="section-header-title"><b class="section-title">Atrasadas</b><span class="section-header-meta">${overdueTasks.length} pendente${overdueTasks.length===1?'':'s'} de dias anteriores</span></div>
+    </div>
+    ${overdueTasks.map(t => isTaskCompact(t.id) ? cardTaskCompact(t, S.cfg.autoPriority ? computeTaskScore(t, ctx) : null) : cardTask(t, S.cfg.autoPriority ? computeTaskScore(t, ctx) : null)).join('')}
+  </div>` : '';
+
   const sectionsHtml = SECTION_ORDER.map(section => {
     const allItems = plan.filter(t => taskSection(t) === section);
     if (!allItems.length) return '';
@@ -1576,9 +1629,9 @@ function renderFilteredTasks() {
       ${doneCardsHtml}`;
   }
 
-  const bodyHtml = sectionsHtml + doneSectionHtml;
+  const bodyHtml = overdueHtml + sectionsHtml + doneSectionHtml;
   if (!bodyHtml) {
-    return (hasFilter
+    return overdueHtml + (hasFilter
       ? '<div class="msg">Nada com esses filtros.</div>'
       : `<div class="msg empty-motif">${motif()}<span>Nada planejado para esta semana.</span></div>`) + hiddenNote + olderDoneNote;
   }
@@ -1692,12 +1745,12 @@ function cardTaskCompact(t, score) {
   const doneNow = isDone(t);
   return `<div class="card compact ${doneNow?'done':''} ${t.next?'next-card-in':''} ${isSelected?'selected':''} ${runningThis?'timer-on':''}" style="--c:${borderColor}" data-card="${t.id}" data-a="expandTask" data-id="${t.id}">
     <div class="row" style="align-items:center; width:100%;">
-      <button class="chk" data-a="tog" data-id="${t.id}">${doneNow?'✓':''}</button>
+      <button class="chk" data-a="tog" data-id="${t.id}" data-testid="task-toggle" aria-label="${doneNow?'Reabrir tarefa':'Concluir tarefa'}" aria-pressed="${doneNow}" title="${doneNow?'Reabrir':'Concluir'}">${doneNow?'✓':''}</button>
       <div class="ti">
         <div class="compact-tt">${t.time?`<span style="color:var(--wr)">${ico('clock')} ${esc(t.time)} </span>`:''}${esc(t.t)}</div>
         <div class="compact-meta">
           ${prMark(t.pr)}
-          <span><span data-live-spent="${t.id}">${fmtMin(spent)}</span>${t.est?'/'+fmtMin(t.est):''}</span>
+          <span><span data-live-spent="${t.id}">${fmtMin(spent)}</span>${t.est?'/'+fmtMin(t.est):''}</span>${(typeof dueStatus==='function' && dueStatus(t)) ? `<span class="tag due-badge due-${dueStatus(t).k}" data-testid="due-badge">${esc(dueStatus(t).label)}</span>` : ''}
           ${subsTotal?`<span>· ${subsDone}/${subsTotal} sub</span>`:''}
           ${isQuick?`<span style="color:var(--mu)">${ico('bolt')}</span>`:''}
           ${t.next?`<span style="color:var(--ac)">${ico('star', 'ico--on')}</span>`:''}
@@ -1723,6 +1776,7 @@ function cardTask(t, score) {
   const k = f => `tasks:${t.id}:${f}`;
   const isSelected = selectedTaskId === t.id;
   const doneNow = isDone(t);
+  const dueInfo = (typeof dueStatus === 'function') ? dueStatus(t) : null;
   // Estado 2 (comprimido): subs recolhidas pelo cabeçalho "Fases"; o card
   // continua expandido (barra de ações visível), mas sem a lista e sem detalhes.
   const subsCollapsedNow = subsTotal > 0 && subsCollapsed.has(t.id);
@@ -1733,11 +1787,11 @@ function cardTask(t, score) {
 
   return `<div class="card ${doneNow?'done':''} ${t.next?'next-card-in':''} ${isSelected?'selected':''} ${timerOnTask?'timer-on':''}" style="--c:${borderColor}" data-card="${t.id}">
     <div class="row task-header" data-a="expandTask" data-id="${t.id}">
-      <button class="chk" data-a="tog" data-id="${t.id}">${doneNow?'✓':''}</button>
+      <button class="chk" data-a="tog" data-id="${t.id}" data-testid="task-toggle" aria-label="${doneNow?'Reabrir tarefa':'Concluir tarefa'}" aria-pressed="${doneNow}" title="${doneNow?'Reabrir':'Concluir'}">${doneNow?'✓':''}</button>
       <div class="ti" data-a="expandTask" data-id="${t.id}" style="cursor:pointer;">
         <div class="tt">${type ? `<span class="type-icon ${type.id}" title="${esc(taskTypeOption(type))}" aria-hidden="true">${ico(TASK_TYPE_ICON[type.id] || 'flag')}</span>` : ''}<span class="tt-title-text">${esc(t.t)}</span><button type="button" class="tt-edit" data-a="editInline" data-kind="title" data-id="${t.id}" title="Editar título" aria-label="Editar título">${ico('edit')}</button>${isQuick ? `<span class="quick-ind">${ico('bolt')}</span>` : ''}${t.time ? `<span class="tag" style="color:var(--wr)">${ico('clock')} ${esc(t.time)}</span>` : ''}</div>
         ${t.desc ? `<div class="tdesc">${esc(t.desc)}</div>` : ''}
-        <div class="meta">${prMark(t.pr)}${PR[t.pr]}<span class="tag tag-area" style="--c:${areaColor(t.area)}">${esc(areaLabel(t.area))}</span>${flagsHtml ? `<span class="task-flags task-flags--inline">${flagsHtml}</span>` : ''}${skillObjs.map(s => `<span class="tag tag-skill" style="--c:${themeColor(s.color)}">${esc(s.n)}</span>`).join('')}${proj ? `<span class="tag">${esc(proj.n)}</span>` : ''}${t.due ? `<span class="tag">prazo ${fmtDate(t.due)}</span>` : ''}${t.next ? `<span class="tag" style="color:var(--ac)">${ico('star', 'ico--on')}</span>` : ''}${labels.slice(0,4).map(l => `<span class="label-pill" style="--lc:${themeColor(l.color)}">${esc(l.n)}</span>`).join('')}${labels.length>4 ? `<span class="label-pill">+${labels.length-4}</span>` : ''}</div>
+        <div class="meta">${prMark(t.pr)}${PR[t.pr]}<span class="tag tag-area" style="--c:${areaColor(t.area)}">${esc(areaLabel(t.area))}</span>${flagsHtml ? `<span class="task-flags task-flags--inline">${flagsHtml}</span>` : ''}${skillObjs.map(s => `<span class="tag tag-skill" style="--c:${themeColor(s.color)}">${esc(s.n)}</span>`).join('')}${proj ? `<span class="tag">${esc(proj.n)}</span>` : ''}${dueInfo ? `<span class="tag due-badge due-${dueInfo.k}" data-testid="due-badge">${esc(dueInfo.label)}</span>` : ''}${t.next ? `<span class="tag" style="color:var(--ac)">${ico('star', 'ico--on')}</span>` : ''}${labels.slice(0,4).map(l => `<span class="label-pill" style="--lc:${themeColor(l.color)}">${esc(l.n)}</span>`).join('')}${labels.length>4 ? `<span class="label-pill">+${labels.length-4}</span>` : ''}</div>
       </div>
       <div class="tm" data-a="expandTask" data-id="${t.id}" style="cursor:pointer;">
         <div class="tm-time"><b data-live-spent="${t.id}">${fmtMin(spent)}</b><span class="tm-sep">/</span><button type="button" class="tm-est" data-a="editInline" data-kind="est" data-id="${t.id}" title="Editar tempo estimado" aria-label="Editar tempo estimado">${t.est ? fmtMin(t.est) : '—'}</button><button type="button" class="tm-chev" data-a="collapseCard" data-id="${t.id}" title="Recolher tarefa" aria-label="Recolher tarefa">${ico('chevron-up')}</button></div>
@@ -1760,7 +1814,7 @@ function cardTask(t, score) {
           <span class="time-stepper-value" title="Gasto / estimado"><span data-live-spent="${t.id}">${fmtMin(spent)}</span>${t.est?'/'+fmtMin(t.est):''}</span>
           <button data-a="log" data-id="${t.id}" data-m="5" title="Mais 5 minutos">+5m</button>
         </div>
-        <select class="postpone-sel" data-a="postpone" data-id="${t.id}" aria-label="Adiar tarefa"><option value="">→ adiar</option><option value="1">amanhã</option><option value="7">+7d</option><option value="queue">fila</option></select>
+        <select class="postpone-sel" data-a="postpone" data-id="${t.id}" data-testid="task-postpone" aria-label="Adiar tarefa"><option value="">→ adiar</option><option value="1">amanhã</option><option value="7">+7d</option><option value="custom">data específica…</option><option value="queue">fila</option></select>
       </div>
       <details class="act-menu copy-menu">
         <summary title="Copiar para dia" aria-label="Copiar para dia">${ico('copy')}</summary>
@@ -1770,7 +1824,7 @@ function cardTask(t, score) {
         </div>
       </details>
       <button data-a="setnext" data-id="${t.id}" title="Próxima tarefa" aria-label="Próxima tarefa">${ico('star', t.next ? 'ico--on' : '')}</button>
-      <button data-a="del" data-id="${t.id}" class="act-del" title="Excluir tarefa" aria-label="Excluir tarefa">${ico('trash')}</button>
+      <button data-a="del" data-id="${t.id}" class="act-del" data-testid="task-delete" title="Excluir tarefa" aria-label="Excluir tarefa">${ico('trash')}</button>
       <details class="act-menu task-more-menu">
         <summary title="Mais ações" aria-label="Mais ações">${ico('more')}</summary>
         <div class="act-menu-panel">
@@ -1789,7 +1843,7 @@ function cardTask(t, score) {
 
     ${subsCollapsedNow ? '' : `<details data-eid="${t.id}" ${openEdits.has(t.id)?'open':''}>
       <summary>Editar detalhes</summary>
-      <div class="form"><label>Prioridade<select data-p="${esc(k('pr'))}">${selOptions(PR.map((x,i)=>[i,x]), t.pr)}</select></label><label class="full" title="Energia e tipo de esforço; entra no score automático">Demanda<select data-p="${esc(k('type'))}">${selOptions([['','—'],...TASK_TYPES.map(x=>[x.id,taskTypeOption(x)])], t.type)}</select></label><label>Área<select data-p="${esc(k('area'))}">${selOptions(taskAreaOptions(t), t.area)}</select></label><label>Projeto<select data-p="${esc(k('proj'))}">${selOptions(taskProjectOptions(t), t.proj)}</select></label><label>Estimativa<input type="number" data-p="${esc(k('est'))}" value="${t.est||0}"></label><label>Hora (compromisso)<input type="time" data-p="${esc(k('time'))}" value="${esc(t.time||'')}"></label><label>Seção<select data-p="${esc(k('section'))}">${selOptions([['','Auto'],['work','Trabalho'],['commitment','Compromisso'],['personal','Pessoal']], t.section||'')}</select></label><label>Dia<select data-p="${esc(k('day'))}">${selOptions([['','Fila'],...DAYS.map((d,i)=>[i,d])], t.day??'')}</select></label><label>Prazo<input type="date" data-p="${esc(k('due'))}" value="${esc(t.due||'')}"></label><label class="full">Habilidades${pillPicker(alive(S.skills).filter(s=>!s.archived), t.skills||[], 'skill', t.id)}</label><label class="full" title="Contexto e filtros; não define a energia da tarefa">Labels${pillPicker(S.labels, t.labels||[], 'label', t.id)}</label><div class="full form-hint">Demanda = energia/esforço. Labels = contexto e filtros.</div><label class="full">Título${inp(k('t'), t.t)}</label><label class="full">Descrição<textarea data-p="${esc(k('desc'))}" rows="2">${esc(t.desc||'')}</textarea></label><label class="full">Cor<div class="color-picker-row"><div class="color-dot ${!t.color?'selected':''}" style="background:transparent;border:1px dashed var(--bd)" data-a="setTaskColor" data-id="${t.id}" data-color="">⊘</div>${COLOR_PALETTE.map(p => `<div class="color-dot ${t.color===p.c?'selected':''}" style="background:${p.c}" title="${p.n}" data-a="setTaskColor" data-id="${t.id}" data-color="${p.c}"></div>`).join('')}</div></label></div>
+      <div class="form"><label>Prioridade<select data-p="${esc(k('pr'))}">${selOptions(PR.map((x,i)=>[i,x]), t.pr)}</select></label><label class="full" title="Energia e tipo de esforço; entra no score automático">Demanda<select data-p="${esc(k('type'))}">${selOptions([['','—'],...TASK_TYPES.map(x=>[x.id,taskTypeOption(x)])], t.type)}</select></label><label>Área<select data-p="${esc(k('area'))}">${selOptions(taskAreaOptions(t), t.area)}</select></label><label>Projeto<select data-p="${esc(k('proj'))}">${selOptions(taskProjectOptions(t), t.proj)}</select></label><label>Estimativa<input type="number" data-p="${esc(k('est'))}" value="${t.est||0}"></label><label>Hora (compromisso)<input type="time" data-p="${esc(k('time'))}" value="${esc(t.time||'')}"></label><label>Seção<select data-p="${esc(k('section'))}">${selOptions([['','Auto'],['work','Trabalho'],['commitment','Compromisso'],['personal','Pessoal']], t.section||'')}</select></label><label>Data<input type="date" data-testid="task-date" data-p="${esc(k('scheduled_date'))}" value="${esc((typeof taskDate==='function' ? taskDate(t) : '') || '')}" aria-label="Data da tarefa (vazio = Fila)"><span class="form-hint">vazio = Fila</span></label><label>Prazo (dd/mm/aaaa)<input data-ptbr-date data-testid="task-due" data-p="${esc(k('due_ptbr'))}" inputmode="numeric" autocomplete="off" placeholder="dd/mm/aaaa" value="${esc((typeof fmtPtBrDate==='function') ? fmtPtBrDate(t.due||'') : fmtDate(t.due||''))}" aria-label="Prazo em dd/mm/aaaa"></label><label class="full">Habilidades${pillPicker(alive(S.skills).filter(s=>!s.archived), t.skills||[], 'skill', t.id)}</label><label class="full" title="Contexto e filtros; não define a energia da tarefa">Labels${pillPicker(S.labels, t.labels||[], 'label', t.id)}</label><div class="full form-hint">Demanda = energia/esforço. Labels = contexto e filtros.</div><label class="full">Título${inp(k('t'), t.t)}</label><label class="full">Descrição<textarea data-p="${esc(k('desc'))}" rows="2">${esc(t.desc||'')}</textarea></label><label class="full">Cor<div class="color-picker-row"><div class="color-dot ${!t.color?'selected':''}" style="background:transparent;border:1px dashed var(--bd)" data-a="setTaskColor" data-id="${t.id}" data-color="">⊘</div>${COLOR_PALETTE.map(p => `<div class="color-dot ${t.color===p.c?'selected':''}" style="background:${p.c}" title="${p.n}" data-a="setTaskColor" data-id="${t.id}" data-color="${p.c}"></div>`).join('')}</div></label></div>
     </details>
       ${aiContextDetailsHtml(t)}`}
   </div>`;
@@ -2451,7 +2505,7 @@ function historyEntryHTML(entry, dayStr, logsByTask) {
   const xpAwarded = t.xpClaimed && !isPersonalSection(t) ? taskBaseXp(t) : 0;
   const logs = (logsByTask[t.id] || []).sort((a,b) => (b.ts || 0) - (a.ts || 0));
   const logsHtml = logs.map(l => `<div class="history-log">${ico('edit')} ${esc(l.text)}${l.date && l.date !== dayStr ? ` <span class="history-log-date">· ${fmtDate(l.date)}</span>` : ''}</div>`).join('');
-  return `<div class="history-row"><div class="history-content"><div class="history-title">${esc(t.t)}</div><div class="history-meta"><span class="tag">${esc(areaLabel(t.area))}</span>${taskMinutes(t)>0?`<span class="tag">${ico('timer')} ${fmtMin(taskMinutes(t))}</span>`:''}${xpAwarded?`<span class="tag" style="color:var(--ac)">+${xpAwarded} XP</span>`:''}${isPersonalSection(t)?`<span class="tag" style="opacity:.6">sem XP</span>`:''}</div>${logsHtml}${subBreakdown}</div><div class="history-actions"><button data-a="openWorkLog" data-id="${t.id}" title="Registrar/editar resumo" aria-label="Registrar/editar resumo">${ico('edit')}</button><button data-a="histReopen" data-id="${t.id}" title="Reabrir" aria-label="Reabrir">${ico('repeat')}</button><button data-a="histCopy" data-id="${t.id}" title="Copiar para hoje" aria-label="Copiar para hoje">${ico('copy')}</button><button data-a="histDel" data-id="${t.id}" title="Excluir" aria-label="Excluir">${ico('x')}</button></div></div>`;
+  return `<div class="history-row"><div class="history-content"><div class="history-title">${esc(t.t)}</div><div class="history-meta"><span class="tag">${esc(areaLabel(t.area))}</span>${taskMinutes(t)>0?`<span class="tag">${ico('timer')} ${fmtMin(taskMinutes(t))}</span>`:''}${xpAwarded?`<span class="tag" style="color:var(--ac)">+${xpAwarded} XP</span>`:''}${isPersonalSection(t)?`<span class="tag" style="opacity:.6">sem XP</span>`:''}</div>${logsHtml}${subBreakdown}</div><div class="history-actions"><button data-a="openWorkLog" data-id="${t.id}" title="Registrar/editar resumo" aria-label="Registrar/editar resumo">${ico('edit')}</button><button data-a="histReopen" data-id="${t.id}" data-testid="history-reopen" title="Reabrir" aria-label="Reabrir">${ico('repeat')}</button><button data-a="histCopy" data-id="${t.id}" data-testid="history-copy" title="Copiar para hoje" aria-label="Copiar para hoje">${ico('copy')}</button><button data-a="histDel" data-id="${t.id}" data-testid="history-delete" title="Excluir" aria-label="Excluir">${ico('x')}</button></div></div>`;
 }
 
 function events() {
@@ -2926,7 +2980,7 @@ function viewConfig() {
   const themeCards = Object.entries(THEMES).map(([id, t]) => {
     const axis = `${t.mode === 'light' ? 'CLARO' : 'ESCURO'}${t.look ? ' · ' + t.look.toUpperCase() : ''}`;
     const art = themeArtVars({...t, ac: customAccent && id === currentTheme ? customAccent : t.ac});
-    return `<button class="theme-card ${id === currentTheme ? 'on' : ''}" data-a="setTheme" data-id="${id}" style="${art}"><div class="theme-swatch" style="background:${t.bg};border-bottom:1px solid ${t.bd}"><span class="ts-aa" aria-hidden="true">Aa</span><span class="ts-dot" style="background:${customAccent && id === currentTheme ? customAccent : t.ac};color:${customAccent && id === currentTheme ? customAccent : t.ac}"></span><span class="ts-bar" style="background:${themeBarGradient(t)}"></span><span class="ts-dot" style="background:${t.bu};color:${t.bu}"></span></div><div class="theme-info"><div class="theme-name">${esc(t.n)}</div><div class="theme-desc">${esc(t.desc)}</div><div class="theme-axis" style="font-size:8.5px;line-height:1.2;color:var(--mu);margin-top:2px;letter-spacing:.03em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(axis)}</div></div></button>`;
+    return `<button class="theme-card ${id === currentTheme ? 'on' : ''}" data-a="setTheme" data-id="${id}" data-testid="theme-option" aria-label="Tema ${esc(t.n)}" style="${art}"><div class="theme-swatch" style="background:${t.bg};border-bottom:1px solid ${t.bd}"><span class="ts-aa" aria-hidden="true">Aa</span><span class="ts-dot" style="background:${customAccent && id === currentTheme ? customAccent : t.ac};color:${customAccent && id === currentTheme ? customAccent : t.ac}"></span><span class="ts-bar" style="background:${themeBarGradient(t)}"></span><span class="ts-dot" style="background:${t.bu};color:${t.bu}"></span></div><div class="theme-info"><div class="theme-name">${esc(t.n)}</div><div class="theme-desc">${esc(t.desc)}</div><div class="theme-axis" style="font-size:8.5px;line-height:1.2;color:var(--mu);margin-top:2px;letter-spacing:.03em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(axis)}</div></div></button>`;
   }).join('');
   const customRow = `<div class="custom-accent-row"><span style="font-size:12px;color:var(--mu)">Accent customizado:</span><input type="color" value="${esc(customAccent || THEMES[currentTheme].ac)}" data-a="setCustomAccent"><button data-a="clearCustomAccent" ${customAccent ? '' : 'disabled'}>${customAccent ? 'Remover custom' : 'Usar padrão do tema'}</button>${customAccent ? `<span style="font-size:11px;color:var(--mu)">Ativo: ${esc(customAccent)}</span>` : ''}</div>`;
   // v102 (Etapa 2): paleta por tema — toggle local + amostra dos 9 papéis.
@@ -2968,7 +3022,7 @@ function viewConfig() {
       <div class="msg" style="font-size:11.5px">Mantém as <b>${MAX_INTERACTIONS}</b> mais recentes (e todas dos últimos ${INTERACTION_KEEP_DAYS} dias); o excedente vira contador. Datas, notas recentes e “Enviei/Recebi” continuam. <b>Baixe um backup antes.</b></div>
     </div>
 
-    <div class="section-group"><h3 style="margin-top:0">Backup</h3><div class="msg">Último backup: ${S.cfg.lastBackupAt ? new Date(S.cfg.lastBackupAt).toLocaleString('pt-BR') : 'nunca'}</div><div class="warn" style="background:color-mix(in srgb,var(--wr) 15%,var(--s1));border:1px solid var(--wr);border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0"><b style="color:var(--wr)">Dados em localStorage.</b> Faça backups regulares.</div><textarea id="exp" rows="5" readonly>${esc(jsonStr)}</textarea><div class="acts"><button data-a="dl">Baixar JSON</button><button data-a="cpj">Copiar JSON</button></div></div>
+    <div class="section-group"><h3 style="margin-top:0">Backup</h3><div class="msg">Último backup: ${S.cfg.lastBackupAt ? new Date(S.cfg.lastBackupAt).toLocaleString('pt-BR') : 'nunca'}</div><div class="warn" data-testid="backup-context" style="background:color-mix(in srgb,var(--wr) 15%,var(--s1));border:1px solid var(--wr);border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0">${esc(backupContextText())}</div><textarea id="exp" rows="5" readonly>${esc(jsonStr)}</textarea><div class="acts"><button data-a="dl">Baixar JSON</button><button data-a="cpj">Copiar JSON</button></div></div>
 
     <div class="section-group"><h3 style="margin-top:0">Importar</h3><div class="form"><label class="full">Selecionar arquivo JSON<input type="file" id="importFileInput" accept=".json,application/json"></label></div><textarea id="imp" rows="4" placeholder="Ou cole o JSON do backup aqui" style="margin-top:8px"></textarea><div class="acts"><button data-a="imp">Importar texto colado</button></div><div class="msg">Snapshot do estado atual é salvo antes de substituir.</div></div>
 

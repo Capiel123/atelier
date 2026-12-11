@@ -325,17 +325,18 @@
   }
 
   function emailField(value) {
-    return '<label class="full">E-mail<input id="authEmail" type="email" autocomplete="email" inputmode="email" placeholder="seu@email.com" value="' + esc(value || '') + '"></label>';
+    return '<label class="full">E-mail<input id="authEmail" data-testid="auth-email" aria-label="E-mail" type="email" autocomplete="email" inputmode="email" placeholder="seu@email.com" value="' + esc(value || '') + '"></label>';
   }
 
   function passwordField(id, label, autocomplete) {
-    return '<label class="full">' + esc(label) + '<input id="' + id + '" type="password" autocomplete="' + autocomplete + '" placeholder="mínimo ' + MIN_PASSWORD + ' caracteres"></label>';
+    var testId = (id === 'authPassword2') ? 'auth-password-confirm' : 'auth-password';
+    return '<label class="full">' + esc(label) + '<input id="' + id + '" data-testid="' + testId + '" aria-label="' + esc(label) + '" type="password" autocomplete="' + autocomplete + '" placeholder="mínimo ' + MIN_PASSWORD + ' caracteres"></label>';
   }
 
   function modeTabs(s) {
     var tab = function (mode, label) {
       var on = s.mode === mode;
-      return '<button type="button" class="' + (on ? 'primary' : 'secondary') + '" data-a="authMode" data-mode="' + mode + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(label) + '</button>';
+      return '<button type="button" class="' + (on ? 'primary' : 'secondary') + '" data-a="authMode" data-mode="' + mode + '" data-testid="auth-tab-' + mode + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(label) + '</button>';
     };
     return '<div class="acts" style="margin-top:8px">' + tab('login', 'Entrar') + tab('signup', 'Criar conta') + '</div>';
   }
@@ -343,22 +344,22 @@
   function loginHTML(s) {
     return emailField('') +
       passwordField('authPassword', 'Senha', 'current-password') +
-      '<div class="acts" style="margin-top:6px"><button type="button" data-a="authLogin">Entrar</button></div>' +
-      '<div class="acts" style="margin-top:2px"><button type="button" class="secondary" data-a="authMode" data-mode="reset">Esqueci a senha</button></div>';
+      '<div class="acts" style="margin-top:6px"><button type="button" data-a="authLogin" data-testid="auth-login">Entrar</button></div>' +
+      '<div class="acts" style="margin-top:2px"><button type="button" class="secondary" data-a="authMode" data-mode="reset" data-testid="auth-reset-mode">Esqueci a senha</button></div>';
   }
 
   function signupHTML(s) {
     return emailField('') +
       passwordField('authPassword', 'Senha', 'new-password') +
       passwordField('authPassword2', 'Confirmar senha', 'new-password') +
-      '<div class="acts" style="margin-top:6px"><button type="button" data-a="authSignup">Criar conta</button></div>';
+      '<div class="acts" style="margin-top:6px"><button type="button" data-a="authSignup" data-testid="auth-signup">Criar conta</button></div>';
   }
 
   function resetHTML(s) {
     return '<div class="msg">Informe o e-mail da conta. Enviaremos um link para você criar uma nova senha.</div>' +
       emailField('') +
-      '<div class="acts" style="margin-top:6px"><button type="button" data-a="authReset">Enviar link de recuperação</button>' +
-      '<button type="button" class="secondary" data-a="authMode" data-mode="login">Voltar</button></div>';
+      '<div class="acts" style="margin-top:6px"><button type="button" data-a="authReset" data-testid="auth-reset-send">Enviar link de recuperação</button>' +
+      '<button type="button" class="secondary" data-a="authMode" data-mode="login" data-testid="auth-back-login">Voltar</button></div>';
   }
 
   function newPasswordHTML(s) {
@@ -368,7 +369,7 @@
       : 'Defina uma senha para esta conta. Depois você poderá entrar sem depender do link por e-mail.') + '</div>' +
       passwordField('authPassword', 'Nova senha', 'new-password') +
       passwordField('authPassword2', 'Confirmar nova senha', 'new-password') +
-      '<div class="acts" style="margin-top:6px"><button type="button" data-a="authUpdatePassword">Salvar senha</button>' +
+      '<div class="acts" style="margin-top:6px"><button type="button" data-a="authUpdatePassword" data-testid="auth-update-password">Salvar senha</button>' +
       (recovery ? '' : '<button type="button" class="secondary" data-a="authMode" data-mode="login">Cancelar</button>') + '</div>';
   }
 
@@ -382,8 +383,8 @@
       return section(
         '<div class="msg">Conectado como <b>' + email + '</b>.</div>' +
         messageHTML(s) +
-        '<div class="acts" style="margin-top:6px"><button type="button" data-a="authMode" data-mode="setpassword">Definir senha</button>' +
-        '<button type="button" data-a="authLogout">Sair</button></div>' +
+        '<div class="acts" style="margin-top:6px"><button type="button" data-a="authMode" data-mode="setpassword" data-testid="auth-set-password">Definir senha</button>' +
+        '<button type="button" data-a="authLogout" data-testid="auth-logout">Sair</button></div>' +
         '<div class="msg">Sair encerra apenas a sessão. Suas tarefas, projetos e configurações locais permanecem.</div>'
       );
     }
@@ -405,7 +406,7 @@
       '<div class="form" style="margin-top:8px">' + inner + '</div>' +
       '<details style="margin-top:10px"><summary>Entrar com link por e-mail</summary>' +
       '<div class="msg">Alternativa sem senha: enviamos um link de acesso para o e-mail informado acima.</div>' +
-      '<div class="acts"><button type="button" data-a="authSendLink"' + (sending ? ' disabled' : '') + '>Enviar link de acesso</button></div></details>' +
+      '<div class="acts"><button type="button" data-a="authSendLink" data-testid="auth-magic-link"' + (sending ? ' disabled' : '') + '>Enviar link de acesso</button></div></details>' +
       '<div class="msg">Você pode continuar usando o Ateliê offline e sem login; a conta é usada na sincronização.</div>'
     );
   }

@@ -169,7 +169,7 @@ function projectsByClient(cid) {return alive(S.projects).filter(p => p.kind !== 
 function clientName(p) {if (p.clientId) {const c = clientById(p.clientId); if (c) return c.n;} return p.client || '(sem cliente)';}
 /* --- DISCIPLINAS (E1) ---
    Cálculo puro de notas; não gera HTML e não depende de S. O card da E3 formata
-   o retorno. `p.study` é o objeto descrito em docs/ui/PLANO-DISCIPLINAS.md §3. */
+   o retorno. `p.study` é o objeto descrito em docs/_refs/ui/PLANO-DISCIPLINAS.md §3. */
 function studyEvalPoints(ev) {
   if (!ev || typeof ev !== 'object') return 0;
   const w = Math.max(0, num(ev.w));
@@ -241,7 +241,7 @@ function studyStatus(p, today) {
   };
 }
 
-/* --- CALENDÁRIO DE PRAZOS (E4 — docs/ui/CALENDARIO-PRAZOS.md) ---
+/* --- CALENDÁRIO DE PRAZOS (E4 — docs/_refs/ui/CALENDARIO-PRAZOS.md) ---
    Função pura: devolve [{d, t, kind}] ordenado por data. Só prazos pendentes
    entram (tarefa, projeto de trabalho, meta < 100%, avaliação não lançada);
    follow-ups, aniversários e itens concluídos/arquivados/excluídos ficam fora. */
@@ -701,7 +701,7 @@ function jobAreaFilterOptions() {
 function jobPlatformFilterOptions() {
   return [...new Set([...jobPlatformOptions(), ...alive(S.applications).map(a => a.platform).filter(Boolean)])];
 }
-function createFollowUpTask(app) {const d = app.nextFollowUp ? (new Date(app.nextFollowUp).getDay() + 6) % 7 : todayI(); const skillId = app.area ? (S.skills.find(s => s.n === app.area)?.id || '') : ''; const t = mkTask(`Follow-up: ${app.role || app.client} @ ${app.client}`, {pr: app.priority, est: 15, area: 'Carreira', skills: skillId ? [skillId] : [], type: 'comunicacao', day: d, due: app.nextFollowUp || '', order: dayTasks(d).length, section:'work'}); S.tasks.push(t); app.linkedTaskId = t.id; touch(app); toast('Tarefa criada'); return t;}
+function createFollowUpTask(app) {const sched = isIsoDate(app.nextFollowUp) ? app.nextFollowUp : iso(new Date()); const d = isoWeekdayOf(parseIsoLocal(sched)); const skillId = app.area ? (S.skills.find(s => s.n === app.area)?.id || '') : ''; const t = mkTask(`Follow-up: ${app.role || app.client} @ ${app.client}`, {pr: app.priority, est: 15, area: 'Carreira', skills: skillId ? [skillId] : [], type: 'comunicacao', day: d, scheduled_date: sched, due: app.nextFollowUp || '', order: S.tasks.filter(x => taskDate(x) === sched).length, section:'work'}); S.tasks.push(t); app.linkedTaskId = t.id; touch(app); toast('Tarefa criada'); return t;}
 function jobStats() {const active = alive(S.applications).filter(a => !isJobTerminal(a)); const applied = alive(S.applications).filter(a => a.appliedAt); const responded = applied.filter(a => a.firstResponseAt); const responseRate = applied.length ? responded.length / applied.length : 0; const timeToResponse = responded.map(a => (a.firstResponseAt - a.appliedAt) / 86400000).filter(x => x >= 0).sort((a,b) => a-b); const medianTime = timeToResponse.length ? timeToResponse[Math.floor(timeToResponse.length/2)] : 0; const pipelineValue = active.reduce((sum, a) => sum + (a.ticket || 0) * (JOB_STAGE_PROB[a.stage] || 0), 0); const byStage = {}; JOB_STAGES.forEach(s => byStage[s.id] = 0); alive(S.applications).forEach(a => byStage[a.stage] = (byStage[a.stage] || 0) + 1); const byPlatform = {}; alive(S.applications).forEach(a => {if (!a.platform) return; if (!byPlatform[a.platform]) byPlatform[a.platform] = {applied:0, responded:0}; if (a.appliedAt) byPlatform[a.platform].applied++; if (a.firstResponseAt) byPlatform[a.platform].responded++;}); const byArea = {}; alive(S.applications).forEach(a => {if (!a.area) return; if (!byArea[a.area]) byArea[a.area] = {count:0, ticket:0}; byArea[a.area].count++; byArea[a.area].ticket += a.ticket || 0;}); return {active, applied, responded, responseRate, medianTime, pipelineValue, byStage, byPlatform, byArea};}
 
 /* --- CONTATOS --- */
@@ -947,11 +947,18 @@ function pomodorosTodayCount(date) {
 // v103: agrupa tarefas com o mesmo título normalizado (para o verificador de
 // duplicadas da Config). Não altera nada; só devolve os grupos com 2+.
 function taskDupKey(t) { return String((t && t.t) || '').trim().toLowerCase().replace(/\s+/g, ' '); }
+/* ETAPA 1 (dry-run): chave = título normalizado + projeto (ou área se sem projeto).
+   Mesmo título em projetos diferentes NÃO é duplicata presumida. */
+function dupGroupKey(t) {
+  var base = taskDupKey(t); if (!base) return '';
+  var scope = (t && t.proj) ? 'p:' + t.proj : 'a:' + String((t && t.area) || '').trim().toLowerCase();
+  return base + '|' + scope;
+}
 function findDuplicateGroups(tasks) {
   var map = {}, order = [];
   (tasks || []).forEach(function (t) {
     if (!t || t.deletedAt) return;
-    var k = taskDupKey(t); if (!k) return;
+    var k = dupGroupKey(t); if (!k) return;
     if (!map[k]) { map[k] = []; order.push(k); }
     map[k].push(t);
   });
@@ -1260,11 +1267,28 @@ function beep(kind) {
 
 /* --- HELPERS DE TAREFA --- */
 const T = id => S.tasks.find(t => String(t.id) === String(id));
-const dayTasks = d => S.tasks.filter(t => t.day === d).sort((a,b) => (a.order||0) - (b.order||0));
+/* ETAPA 1: tarefas de um dia = data real daquele dia na semana em exibição
+   (weekOffset). Sem refDate, usa a semana visível; `null` = Fila (sem data).
+   Tarefas legadas só com `day` entram via taskDate() (derivação por semana). */
+const dayTasks = (d, refDate) => {
+  const ref = refDate instanceof Date ? refDate : (typeof viewRefDate === 'function' ? viewRefDate() : new Date());
+  const target = (d == null || d === '') ? '' : isoForWeekday(+d, ref);
+  return S.tasks.filter(t => taskDate(t, ref) === target).sort((a,b) => (a.order||0) - (b.order||0));
+};
+/* Status do prazo em texto (nunca só cor): vencido · hoje · amanhã · futuro. */
+function dueStatus(t, todayIso) {
+  const due = t && t.due;
+  if (!isIsoDate(due)) return null;
+  const td = todayIso || iso(new Date());
+  if (due < td) return {k:'vencido', label:'vencido · ' + fmtPtBrDate(due)};
+  if (due === td) return {k:'hoje', label:'vence hoje · ' + fmtPtBrDate(due)};
+  if (due === addDaysIso(td, 1)) return {k:'amanha', label:'vence amanhã · ' + fmtPtBrDate(due)};
+  return {k:'futuro', label:'prazo ' + fmtPtBrDate(due)};
+}
 const V = id => (document.getElementById(id) || {}).value ?? '';
 const selOptions = (arr, cur) => arr.map(([v,l]) => `<option value="${esc(v)}"${String(v)===String(cur)?' selected':''}>${esc(l)}</option>`).join('');
 const inp = (p, v, ty='text', ph='') => `<input data-p="${esc(p)}" type="${ty}" value="${esc(v??'')}" placeholder="${esc(ph)}">`;
-function parseQuickLine(s, d) {let pr = 1, est = 0, proj = '', time = ''; s = s.replace(/!(a|m|b)\b/i, (_,x) => {pr = {a:0,m:1,b:2}[x.toLowerCase()]; return '';}); s = s.replace(/~(\d+)/, (_,n) => {est = +n; return '';}); s = s.replace(/#(\S+)/, (_,n) => {const p = alive(S.projects).find(p => !p.archived && !p.completedAt && p.n.toLowerCase().startsWith(n.toLowerCase())); if (p) proj = p.id; return p ? '' : '#' + n;}); s = s.replace(/@(\d{1,2}:\d{2})/, (_,t) => {time = t.padStart(5,'0'); return '';}); const title = s.trim(); if (!title) return null; return mkTask(title, {pr, est, proj, time, day: d, area: S.projects.find(p => p.id === proj)?.area || 'Carreira', order: d != null ? dayTasks(d).length : 0});}
+function parseQuickLine(s, d) {let pr = 1, est = 0, proj = '', time = ''; s = s.replace(/!(a|m|b)\b/i, (_,x) => {pr = {a:0,m:1,b:2}[x.toLowerCase()]; return '';}); s = s.replace(/~(\d+)/, (_,n) => {est = +n; return '';}); s = s.replace(/#(\S+)/, (_,n) => {const p = alive(S.projects).find(p => !p.archived && !p.completedAt && p.n.toLowerCase().startsWith(n.toLowerCase())); if (p) proj = p.id; return p ? '' : '#' + n;}); s = s.replace(/@(\d{1,2}:\d{2})/, (_,t) => {time = t.padStart(5,'0'); return '';}); const title = s.trim(); if (!title) return null; return mkTask(title, {pr, est, proj, time, day: d, scheduled_date: d != null ? isoForWeekday(+d, (typeof viewRefDate === 'function' ? viewRefDate() : undefined)) : '', area: S.projects.find(p => p.id === proj)?.area || 'Carreira', order: d != null ? dayTasks(d).length : 0});}
 function addQuick(d, text) {const t = parseQuickLine(text, d); if (t) S.tasks.push(t); return t;}
 function addBulk(d, text) {text.split('\n').map(x => x.trim()).filter(Boolean).forEach(l => {const t = parseQuickLine(l, d); if (t) S.tasks.push(t);});}
 
@@ -1430,7 +1454,28 @@ function aiTaskContext(t) {
   L.push('Use !a (alta), !m (média) ou !b (baixa) e ~N para minutos. Não inclua projeto, prazo ou hora.');
   return L.join('\n');
 }
-function postponeTask(t, offset) {if (!t) return; const oldDay = t.day; let newDay; if (offset === 'queue') newDay = null; else if (oldDay === null) newDay = (todayI() + (+offset)) % 7; else newDay = (oldDay + (+offset)) % 7; t.day = newDay; t.postponedCount = (t.postponedCount || 0) + 1; t.lastPostponedAt = Date.now(); touch(t); if (newDay !== null) t.order = dayTasks(newDay).length; toast((newDay === null ? 'Fila' : DAYS[newDay]) + ' · adiada ' + t.postponedCount + 'x'); save(); render();}
+/* ETAPA 1: adiar mexe na DATA REAL. '1' = amanhã (hoje+1); '7' = data atual
+   +7d; 'date:AAAA-MM-DD' = data específica; 'queue' = Fila (sem data). */
+function postponeTask(t, offset) {
+  if (!t) return;
+  const today = iso(new Date());
+  let target = '';
+  if (offset === 'queue') target = '';
+  else if (offset === '1' || offset === 'tomorrow' || offset === 1) target = addDaysIso(today, 1);
+  else if (offset === '7' || offset === 7) target = addDaysIso(taskDate(t) || today, 7);
+  else if (typeof offset === 'string' && offset.indexOf('date:') === 0) {
+    const raw = offset.slice(5);
+    target = isIsoDate(raw) ? raw : parsePtBrDate(raw);
+    if (!target) { toast('Data inválida: use dd/mm/aaaa (ex.: 14/12/2026)', true); return; }
+  }
+  else if (isIsoDate(offset)) target = offset;
+  else return;
+  setTaskDate(t, target || null);
+  t.postponedCount = (t.postponedCount || 0) + 1; t.lastPostponedAt = Date.now(); touch(t);
+  if (target) t.order = S.tasks.filter(x => x.id !== t.id && taskDate(x) === target).length;
+  toast((target ? DAYS_FULL[t.day] + ' ' + fmtPtBrDate(target) : 'Fila') + ' · adiada ' + t.postponedCount + 'x');
+  save(); render();
+}
 function reorderTask(t, delta) {
   const list = dayTasks(t.day);
   const idx = list.findIndex(x => x.id === t.id);
@@ -1468,12 +1513,21 @@ function globalSearch(q) {
   return out;
 }
 
-/* --- BACKUP REMINDER --- */
+/* --- BACKUP REMINDER (ETAPA 1: coerente com o estado real) --- */
+function syncSummaryForBackup() {
+  try {
+    const st = (typeof window !== 'undefined' && window.__sync && typeof window.__sync.getState === 'function') ? window.__sync.getState() : null;
+    if (!st) return {logged:false, synced:false, lastSyncAt:0, pending:0};
+    const lastSyncAt = st.lastSyncAt || st.lastFlushAt || st.lastPullAt || 0;
+    return {logged: !!st.hasUser, synced: !!(st.hasUser && !(+st.pending > 0) && lastSyncAt), lastSyncAt: lastSyncAt, pending: +st.pending || 0};
+  } catch (e) { return {logged:false, synced:false, lastSyncAt:0, pending:0}; }
+}
 function shouldShowBackupReminder() {
   const now = Date.now();
   if (S.cfg.backupReminderDismissedAt && now - S.cfg.backupReminderDismissedAt < 24 * 3600000) return false;
-  if (!S.cfg.lastBackupAt) return S.tasks.length > 5;
-  return now - S.cfg.lastBackupAt > 7 * 86400000;
+  const info = syncSummaryForBackup();
+  if (!S.cfg.lastBackupAt) return !info.synced && S.tasks.length > 5;
+  return now - S.cfg.lastBackupAt > (info.synced ? 30 : 7) * 86400000;
 }
 
 /* --- CALIBRAÇÃO / HEATMAP / NETWORK --- */

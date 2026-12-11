@@ -50,7 +50,7 @@ const THEMES = {
    Agrupamento editorial dos 20 temas em 8 famílias. A ordem das chaves é a
    ordem dos cards do onboarding e o primeiro id de cada família é a entrada.
    Não confundir com a chave `family` (data-family), que liga o CSS de direção
-   de arte de Nordic, Herbário, Neon e Gótico. Ver docs/design/TEMAS.md §4. */
+   de arte de Nordic, Herbário, Neon e Gótico. Ver docs/_refs/design/TEMAS.md §4. */
 const THEME_FAMILIES = {
   'Minimalista': ['nordic-light', 'nordic-dark'],
   'Clássico': ['obsidian', 'bone'],
@@ -307,6 +307,70 @@ const daysBetween = (a,b) => Math.round((new Date(b)-new Date(a))/86400000);
 const initials = n => {if (!n) return '?'; const parts = n.trim().split(/\s+/); if (parts.length === 1) return parts[0].slice(0,2).toUpperCase(); return (parts[0][0] + parts[parts.length-1][0]).toUpperCase();};
 function weekStart(d = new Date()) {const wd = (d.getDay() + 6) % 7; const monday = new Date(d); monday.setDate(monday.getDate() - wd); monday.setHours(0,0,0,0); return monday;}
 
+/* --- ETAPA 1: DATA REAL (scheduled_date) + PRAZO pt-BR ---
+   `scheduled_date` (YYYY-MM-DD) é a fonte nova; `day` (0=Seg..6=Dom) segue
+   espelhado por retrocompatibilidade (clientes antigos, ordenação, sync).
+   Migração é aditiva e idempotente: nunca apaga `day` nem IDs. */
+function parseIsoLocal(s) {
+  if (!isIsoDate(s)) return null;
+  return new Date(+s.slice(0,4), +s.slice(5,7) - 1, +s.slice(8,10));
+}
+function isoWeekdayOf(d) {return (d.getDay() + 6) % 7;}
+function addDaysIso(isoStr, n) {
+  const d = parseIsoLocal(isoStr); if (!d) return '';
+  d.setDate(d.getDate() + (+n || 0)); return iso(d);
+}
+function isoForWeekday(dayIdx, refDate) {
+  const ref = refDate instanceof Date ? refDate : new Date();
+  const monday = weekStart(ref);
+  monday.setDate(monday.getDate() + ((+dayIdx || 0) % 7));
+  return iso(monday);
+}
+function fmtPtBrDate(isoStr) {
+  if (!isIsoDate(isoStr)) return '';
+  return isoStr.slice(8,10) + '/' + isoStr.slice(5,7) + '/' + isoStr.slice(0,4);
+}
+function parsePtBrDate(str) {
+  if (str == null) return '';
+  const s = String(str).trim();
+  if (!s) return '';
+  if (isIsoDate(s)) return s;
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!m) return '';
+  const cand = m[3] + '-' + String(m[2]).padStart(2,'0') + '-' + String(m[1]).padStart(2,'0');
+  return isIsoDate(cand) ? cand : '';
+}
+function maskPtBrDateInput(value) {
+  const digits = String(value == null ? '' : value).replace(/\D/g, '').slice(0, 8);
+  let out = digits.slice(0, 2);
+  if (digits.length > 2) out += '/' + digits.slice(2, 4);
+  if (digits.length > 4) out += '/' + digits.slice(4, 8);
+  return out;
+}
+function taskDate(t, refDate) {
+  if (!t) return '';
+  /* Data real manda QUANDO está consistente com `day` (todos os caminhos
+     novos mantêm os dois em sincronia). Divergência só nasce de atribuição
+     crua antiga a `day` (ex.: código legado/testes) — aí `day` é a intenção
+     mais recente e a data é rederivada dele abaixo. */
+  if (isIsoDate(t.scheduled_date) && (t.day == null || t.day === '' || +t.day === isoWeekdayOf(parseIsoLocal(t.scheduled_date)))) return t.scheduled_date;
+  if (t.day == null || t.day === '') return '';
+  if (t.done && t.doneAt) { const d = new Date(t.doneAt); if (!isNaN(d.getTime())) return iso(d); }
+  return isoForWeekday(+t.day, refDate instanceof Date ? refDate : undefined);
+}
+function setTaskDate(t, isoStr) {
+  if (!t) return t;
+  if (isoStr && isIsoDate(isoStr)) { t.scheduled_date = isoStr; t.day = isoWeekdayOf(parseIsoLocal(isoStr)); }
+  else { t.scheduled_date = ''; t.day = null; }
+  return t;
+}
+function viewRefDate() {
+  const d = new Date();
+  const off = (typeof weekOffset === 'number' && isFinite(weekOffset)) ? weekOffset : 0;
+  if (off) d.setDate(d.getDate() + off * 7);
+  return d;
+}
+
 /* --- HELPERS DE "VIVO" / ÁREAS / MOEDA --- */
 function alive(arr) {return (arr || []).filter(x => !x.deletedAt);}
 function touch(obj) {if (obj) obj.updatedAt = Date.now();}
@@ -375,6 +439,8 @@ function rememberTabGroup(id) {
   try { localStorage.setItem('atelier_last_tab_group_v1', JSON.stringify(lastTabByGroup)); } catch (e) {}
 }
 let day = todayI();
+/* ETAPA 1 — navegação entre semanas (estado local da tela Semana; não entra em S/sync). */
+let weekOffset = 0;
 let cal = new Date();
 let dbDoc = null;
 let dirty = false;
@@ -516,7 +582,7 @@ function applyTheme() {
     // Ícones por identidade (v99)
     icoStroke: '--ico-stroke', icoCap: '--ico-cap',
     icoJoin: '--ico-join', icoGlow: '--ico-glow',
-    // O1 — forma do Foco/Orbit/Histórico (docs/design/TEMAS.md §5)
+    // O1 — forma do Foco/Orbit/Histórico (docs/_refs/design/TEMAS.md §5)
     focusCap: '--focus-ring-cap', focusTicks: '--focus-ticks',
     orbitDash: '--orbit-ring-dash', histRail: '--hist-rail'
   };
@@ -592,7 +658,15 @@ function themeArtVars(t) {
 }
 
 /* --- MODELOS (fábricas de objetos) --- */
-function mkTask(t, o={}) {return {id: uid(), t, desc:'', pr:1, est:0, spent:0, day:null, order:0, next:false, done:false, doneAt:null, area:'Carreira', skills:[], proj:'', due:'', time:'', section:'', subs:[], logs:[], xpClaimed:false, type:'', color:'', labels:[], createdAt: Date.now(), updatedAt: Date.now(), postponedCount: 0, lastPostponedAt: null, ...o};}
+function mkTask(t, o={}) {
+  const task = {id: uid(), t, desc:'', pr:1, est:0, spent:0, day:null, scheduled_date:'', order:0, next:false, done:false, doneAt:null, area:'Carreira', skills:[], proj:'', due:'', time:'', section:'', subs:[], logs:[], xpClaimed:false, type:'', color:'', labels:[], createdAt: Date.now(), updatedAt: Date.now(), postponedCount: 0, lastPostponedAt: null, ...o};
+  // ETAPA 1: scheduled_date manda; sem ela, deriva do `day` (semana corrente).
+  // `day` é sempre re-espelhado a partir da data real quando ela existe.
+  if (isIsoDate(task.scheduled_date)) task.day = isoWeekdayOf(parseIsoLocal(task.scheduled_date));
+  else if (task.day != null && task.day !== '') task.scheduled_date = isoForWeekday(+task.day);
+  else { task.scheduled_date = ''; task.day = null; }
+  return task;
+}
 function mkPomodoro(o={}) {return {id: o.id || uid(), sessionId: o.sessionId || null, date: o.date || iso(new Date()), ts: o.ts || Date.now(), targetMin: o.targetMin ?? null, taskId: o.taskId || null, subId: o.subId || null};}
 function mkSkill(n, color) {return {id: uid(), n, color: color || '#9a94a3', archived:false, xp:0, order:0, deletedAt: null, createdAt: Date.now(), updatedAt: Date.now()};}
 function mkContact(o={}) {return {id: uid(), n:'', type:'pro', cat:'Prospect', where:'', url:'', role:'', context:'', interests:'', notes:'', priority:1, lastContact:'', nextContact:'', nextAction:'', cadence:30, archived:false, lastConversation:'', waitingFor:false, waitingSince:null, tags:[], birthday:'', importantDates:[], snoozedUntil:'', snoozeReason:'', interactions:[], sentCount:0, receivedCount:0, clientId:null, deletedAt:null, createdAt:Date.now(), updatedAt:Date.now(), ...o};}
@@ -899,6 +973,11 @@ function migrate(raw) {
     if (t.id != null && typeof t.id !== 'string') t.id = String(t.id);
     if (t.day === undefined) t.day = null;
     else if (typeof t.day === 'string' && t.day !== '' && !isNaN(+t.day)) t.day = +t.day;
+    // ETAPA 1: scheduled_date aditiva e idempotente. Data válida manda e
+    // re-espelha `day`; sem ela, deriva de `day` (concluídas: dia do doneAt)
+    // sem mexer em updatedAt — a migração não inventa edição do usuário.
+    if (isIsoDate(t.scheduled_date)) t.day = isoWeekdayOf(parseIsoLocal(t.scheduled_date));
+    else { t.scheduled_date = taskDate(t); if (isIsoDate(t.scheduled_date)) t.day = isoWeekdayOf(parseIsoLocal(t.scheduled_date)); }
     if (t.time === undefined) t.time = '';
     if (t.section === undefined) t.section = '';
   });

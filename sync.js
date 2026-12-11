@@ -1128,14 +1128,28 @@
     return pending > 0 ? 'pending' : 'synced';
   }
 
+  /* ETAPA 1: estados explícitos (texto, nunca só cor) + último sync + retry. */
+  var STATE_LABELS = { synced: 'sincronizado', sending: 'enviando', pending: 'pendente', error: 'erro', offline: 'offline', idle: 'pendente', paused: 'pendente', 'paused-account': 'pendente' };
+  function nextRetryAt() {
+    try {
+      var store = readJSON(OUTBOX_KEY, { ops: [] });
+      var best = null;
+      (store.ops || []).forEach(function (o) { if (o.nextAttemptAt && (!best || o.nextAttemptAt < best)) best = o.nextAttemptAt; });
+      return best;
+    } catch (e) { return null; }
+  }
   function statusSnapshot() {
+    var lastSyncAt = Math.max(state.lastFlushAt || 0, state.lastPullAt || 0) || null;
     return {
       status: state.status,
+      stateLabel: STATE_LABELS[state.status] || 'pendente',
       pending: state.pending,
       lastError: state.lastError,
       errorSince: state.errorSince,
       lastFlushAt: state.lastFlushAt,
       lastPullAt: state.lastPullAt,
+      lastSyncAt: lastSyncAt,
+      nextRetryAt: nextRetryAt(),
       owner: state.owner,
       deviceId: state.deviceId,
       inFlight: state.inFlight,
@@ -1182,31 +1196,40 @@
     var priority = { sending: 1, error: 2, 'paused-account': 3, paused: 4 };
     if (!priority[st] && navigator && navigator.onLine === false) st = 'offline';
     var visual = statusVisual(st, p);
+    function escHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
     var label = {
-      synced: 'Tudo sincronizado.',
-      pending: p + ' alteração(ões) pendente(s).',
+      synced: 'Sincronizado — tudo sincronizado.',
+      pending: 'Pendente — ' + p + ' alteração(ões) na fila.',
       sending: 'Enviando…',
-      paused: 'Sincronização pausada (sem conta).',
-      'paused-account': 'Sincronização pausada: há operações pendentes de outra conta.',
-      error: 'Erro ao sincronizar' + (state.lastError ? ': ' + state.lastError : '.'),
-      offline: 'Sem conexão. As alterações ficam na fila.'
-    }[st] || (p > 0 ? p + ' alteração(ões) pendente(s).' : 'Nenhuma alteração pendente.');
+      paused: 'Pendente — sincronização pausada (sem conta).',
+      'paused-account': 'Pendente — sincronização pausada: há operações de outra conta. Ação necessária abaixo.',
+      error: 'Erro ao sincronizar' + (state.lastError ? ': ' + escHtml(state.lastError) : '.') + ' Seus dados locais continuam salvos neste aparelho.',
+      offline: 'Offline — sem conexão. As alterações ficam na fila.'
+    }[st] || (p > 0 ? 'Pendente — ' + p + ' alteração(ões) na fila.' : 'Sincronizado — nenhuma alteração pendente.');
     var unlock = (st === 'paused-account')
       ? '<div class="acts" style="margin-top:6px"><button data-a="syncClearQueue">Descartar fila pendente e usar esta conta</button></div>' +
         '<div class="msg">Apaga apenas a fila pendente da conta anterior; seus dados locais e os dados do Supabase não são alterados.</div>'
       : '';
     var stampFlush = formatStamp(state.lastFlushAt);
     var stampPull = formatStamp(state.lastPullAt);
+    var lastSyncAt = Math.max(state.lastFlushAt || 0, state.lastPullAt || 0);
+    var stampSync = formatStamp(lastSyncAt || null);
     var stamps = '';
+    if (stampSync) stamps += '<span class="sync-last" data-testid="sync-last">Última sincronização: ' + stampSync + '</span>';
     if (stampFlush) stamps += '<span class="sync-last">Último envio: ' + stampFlush + '</span>';
     if (stampPull) stamps += '<span class="sync-last">Último pull: ' + stampPull + '</span>';
-    return '<div class="sync-status" data-state="' + visual + '">' +
+    var retryAt = nextRetryAt();
+    var retryInfo = (retryAt && retryAt > Date.now() && (st === 'error' || st === 'pending'))
+      ? '<div class="msg" data-testid="sync-next-retry">Próxima tentativa automática: ' + formatStamp(retryAt) + '. Você também pode tentar agora.</div>' : '';
+    var retryBtn = (st === 'error') ? '<button data-a="syncFlushNow" data-testid="sync-retry">Tentar agora</button>' : '';
+    return '<div class="sync-status" data-state="' + visual + '" data-sync-state="' + (STATE_LABELS[st] || STATE_LABELS[state.status] || 'pendente') + '" data-testid="sync-status" role="status" aria-live="polite">' +
         '<span class="sync-status-dot" aria-hidden="true"></span>' +
         '<span class="sync-status-text">' + label + '</span>' +
       '</div>' +
       (stamps ? '<div class="sync-last-row">' + stamps + '</div>' : '') +
+      retryInfo +
       unlock +
-      '<div class="acts" style="margin-top:6px"><button data-a="syncFlushNow">Enviar agora</button><button data-a="syncForceFull">Reenviar tudo</button><button data-a="syncResetLocal">Restaurar dados da conta</button><button data-a="recoverOpen">Recuperar excluídas</button><button data-a="dupesOpen">Verificar duplicadas</button></div>';
+      '<div class="acts" style="margin-top:6px">' + retryBtn + '<button data-a="syncFlushNow" data-testid="sync-flush-now">Enviar agora</button><button data-a="syncForceFull" data-testid="sync-force-full">Reenviar tudo</button><button data-a="syncResetLocal" data-testid="sync-reset-local">Restaurar dados da conta</button><button data-a="recoverOpen" data-testid="sync-recover">Recuperar excluídas</button><button data-a="dupesOpen" data-testid="sync-dupes">Verificar duplicadas</button></div>';
   }
 
   function onSave() { scheduleEnqueue(); scheduleFlush(); }
@@ -1266,7 +1289,8 @@
       pullOnce: pullOnce, doPull: doPull, syncCycle: syncCycle, applyRemoteRow: applyRemoteRow, applyTimerRow: applyTimerRow, isPristineSeed: isPristineSeed,
       versionOf: versionOf, rowFor: rowFor, markDeleted: markDeleted, fetchRows: fetchRows, resetStateBaseline: resetStateBaseline,
       fetchRemoteVersions: fetchRemoteVersions, REMOTE_VERSION_CHUNK: REMOTE_VERSION_CHUNK,
-      resolveOwner: resolveOwner, adoptAccount: adoptAccount, clearSyncQueue: clearSyncQueue, resetLocalData: resetLocalData
+      resolveOwner: resolveOwner, adoptAccount: adoptAccount, clearSyncQueue: clearSyncQueue, resetLocalData: resetLocalData,
+      STATE_LABELS: STATE_LABELS, nextRetryAt: nextRetryAt, formatStamp: formatStamp
     }
   };
   window.syncFlushNow = function () { return window.__sync.syncNow(); };

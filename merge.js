@@ -10,6 +10,21 @@
   function str(v, d) { return (v == null || v === '') ? (d == null ? '' : d) : String(v); }
   function nullStr(v) { return (v == null || v === '') ? null : String(v); }
   function arr(v) { return Array.isArray(v) ? v : []; }
+  /* ETAPA 1: scheduled_date remoto (YYYY-MM-DD) → local. Helper próprio
+     (merge.js roda isolado nos harnesses, sem estado.js). */
+  function fmtLocal(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function isIsoStr(s) {
+    if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+    var d = new Date(+s.slice(0,4), +s.slice(5,7) - 1, +s.slice(8,10));
+    return fmtLocal(d) === s;
+  }
+  function weekdayOfIso(s) { var d = new Date(+s.slice(0,4), +s.slice(5,7) - 1, +s.slice(8,10)); return (d.getDay() + 6) % 7; }
+  function schedFromRow(r) {
+    if (isIsoStr(r.scheduled_date)) return r.scheduled_date;
+    if (r.day == null || r.day === '') return '';
+    if (r.done && r.done_at) { var dd = new Date(r.done_at); if (!isNaN(dd.getTime())) return fmtLocal(dd); }
+    var d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + (+r.day)); return fmtLocal(d);
+  }
   function fnv(s) { var h = 0x811c9dc5; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = (h * 0x01000193) >>> 0; } return h.toString(36); }
   // v134 — tags canônicas (minúsculas, sem vírgula interna, sem duplicata).
   // Cópia local de `tagList` (logica.js) para este arquivo seguir autônomo nos testes.
@@ -108,7 +123,8 @@
       id: r.id, t: str(r.title), desc: str(r.description), pr: num(r.priority, 1),
       est: num(r.estimate_minutes, 0),
       spent: logs.reduce(function (a, l) { return a + num(l.minutes, 0); }, 0),
-      day: (r.day == null) ? null : num(r.day, 0), order: num(r.sort_order, 0),
+      day: (function () { var sd = schedFromRow(r); return sd ? weekdayOfIso(sd) : ((r.day == null || r.day === '') ? null : num(r.day, 0)); })(),
+      scheduled_date: schedFromRow(r), order: num(r.sort_order, 0),
       next: !!r.is_next, done: !!r.done, doneAt: isoMs(r.done_at),
       area: str(r.area, 'Carreira'), skills: arr(r.skills), proj: nullStr(r.project_id) || '',
       due: nullStr(r.due_date) || '', time: nullStr(r.due_time) || '', section: str(r.section),

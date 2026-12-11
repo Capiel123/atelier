@@ -19,6 +19,21 @@
   function text(v, d) { return (v == null || v === '') ? (d == null ? '' : d) : String(v); }
   function nullStr(v) { return (v == null || v === '') ? null : String(v); }
   function arr(v) { return Array.isArray(v) ? v : []; }
+  /* ETAPA 1: scheduled_date local (YYYY-MM-DD). Helper próprio porque este
+     arquivo também roda isolado nos harnesses (sem estado.js). */
+  function fmtLocal(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function isIsoStr(s) {
+    if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+    var d = new Date(+s.slice(0,4), +s.slice(5,7) - 1, +s.slice(8,10));
+    return fmtLocal(d) === s;
+  }
+  function weekdayOfIso(s) { var d = new Date(+s.slice(0,4), +s.slice(5,7) - 1, +s.slice(8,10)); return (d.getDay() + 6) % 7; }
+  function schedFor(t) {
+    if (isIsoStr(t.scheduled_date)) return t.scheduled_date;
+    if (t.day == null || t.day === '') return null;
+    if (t.done && t.doneAt) { var dd = new Date(t.doneAt); if (!isNaN(dd.getTime())) return fmtLocal(dd); }
+    var d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + (+t.day)); return fmtLocal(d);
+  }
 
   function task(t, uid) {
     var logs = arr(t.logs);
@@ -27,7 +42,8 @@
       title: text(t.t), description: text(t.desc),
       priority: int(t.pr, 1), estimate_minutes: int(t.est, 0),
       spent_minutes: logs.reduce(function (a, l) { return a + int(l.minutes, 0); }, 0),
-      day: (t.day == null) ? null : int(t.day, 0),
+      day: (function () { var sd = schedFor(t); return sd ? weekdayOfIso(sd) : ((t.day == null || t.day === '') ? null : int(t.day, 0)); })(),
+      scheduled_date: schedFor(t),
       sort_order: int(t.order, 0), is_next: !!t.next, done: !!t.done,
       done_at: iso(t.doneAt), area: text(t.area, 'Carreira'),
       skills: arr(t.skills), project_id: nullStr(t.proj),

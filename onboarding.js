@@ -93,26 +93,26 @@
       var mode = ctx.loginMode || 'login';
       var isReset = mode === 'reset';
       var isSignup = mode === 'signup';
-      var fields = '<div class="form" style="margin-top:10px"><label class="full">E-mail<input id="obEmail" type="email" autocomplete="email" inputmode="email" placeholder="seu@email.com"></label>' +
+      var fields = '<div class="form" style="margin-top:10px"><label class="full">E-mail<input id="obEmail" data-testid="auth-email" aria-label="E-mail" type="email" autocomplete="email" inputmode="email" placeholder="seu@email.com"></label>' +
         (isReset ? '' :
-          '<label class="full">Senha<input id="obPassword" type="password" autocomplete="' + (isSignup ? 'new-password' : 'current-password') + '" placeholder="mínimo 6 caracteres"></label>' +
-          (isSignup ? '<label class="full">Confirmar senha<input id="obPassword2" type="password" autocomplete="new-password" placeholder="repita a senha"></label>' : '')) +
+          '<label class="full">Senha<input id="obPassword" data-testid="auth-password" aria-label="Senha" type="password" autocomplete="' + (isSignup ? 'new-password' : 'current-password') + '" placeholder="mínimo 6 caracteres"></label>' +
+          (isSignup ? '<label class="full">Confirmar senha<input id="obPassword2" data-testid="auth-password-confirm" aria-label="Confirmar senha" type="password" autocomplete="new-password" placeholder="repita a senha"></label>' : '')) +
         '</div>';
       var actions;
       if (isReset) {
-        actions = '<div class="acts"><button type="button" data-ob="reset">Enviar link de recuperação</button>' +
-          '<button type="button" data-ob="back-login">Voltar</button></div>';
+        actions = '<div class="acts"><button type="button" data-ob="reset" data-testid="auth-reset-send">Enviar link de recuperação</button>' +
+          '<button type="button" data-ob="back-login" data-testid="auth-back-login">Voltar</button></div>';
       } else if (isSignup) {
-        actions = '<div class="acts"><button type="button" data-ob="signup">Criar conta</button>' +
-          '<button type="button" data-ob="back-login">Voltar</button>' +
-          '<button type="button" data-ob="skip-login">Continuar sem conta</button></div>';
+        actions = '<div class="acts"><button type="button" data-ob="signup" data-testid="auth-signup">Criar conta</button>' +
+          '<button type="button" data-ob="back-login" data-testid="auth-back-login">Voltar</button>' +
+          '<button type="button" data-ob="skip-login" data-testid="auth-skip">Continuar sem conta</button></div>';
       } else {
-        actions = '<div class="acts"><button type="button" data-ob="login">Entrar</button>' +
-          '<button type="button" data-ob="signup-mode">Criar conta</button>' +
-          '<button type="button" data-ob="reset-mode">Esqueci a senha</button>' +
-          '<button type="button" data-ob="skip-login">Continuar sem conta</button></div>' +
+        actions = '<div class="acts"><button type="button" data-ob="login" data-testid="auth-login">Entrar</button>' +
+          '<button type="button" data-ob="signup-mode" data-testid="auth-signup-mode">Criar conta</button>' +
+          '<button type="button" data-ob="reset-mode" data-testid="auth-reset-mode">Esqueci a senha</button>' +
+          '<button type="button" data-ob="skip-login" data-testid="auth-skip">Continuar sem conta</button></div>' +
           '<details style="margin-top:10px"><summary>Entrar com link por e-mail</summary>' +
-          '<div class="acts"><button type="button" data-ob="send">Enviar link de acesso</button></div></details>';
+          '<div class="acts"><button type="button" data-ob="send" data-testid="auth-magic-link">Enviar link de acesso</button></div></details>';
       }
       return '<div class="ob-step"><h2>' + (isReset ? 'Recuperar senha' : isSignup ? 'Criar conta' : 'Entrar no Ateliê') + '</h2>' +
         '<p class="msg">' + (isReset

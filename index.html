@@ -532,9 +532,9 @@
   <header>
     <div class="logo" id="logo"></div>
     <div class="header-right">
-      <div id="syncPill" class="sync-pill" role="group" data-state="saved"><span class="sp-dot"></span><span class="sp-text">Salvo</span></div>
-      <button class="search-btn" data-a="openSearch" title="Buscar (Ctrl+K)" aria-label="Buscar"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-soft-search"/></svg></button>
-      <button class="search-btn gear-btn" data-a="tab" data-t="config" title="Configurações" aria-label="Configurações"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-soft-sliders"/></svg></button>
+      <div id="syncPill" class="sync-pill" role="group" data-state="saved" data-testid="sync-pill" aria-label="Estado de sincronização"><span class="sp-dot" aria-hidden="true"></span><span class="sp-text">Salvo</span></div>
+      <button class="search-btn" data-a="openSearch" data-testid="open-search" title="Buscar (Ctrl+K)" aria-label="Buscar"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-soft-search"/></svg></button>
+      <button class="search-btn gear-btn" data-a="tab" data-t="config" data-testid="open-config" title="Configurações" aria-label="Configurações"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-soft-sliders"/></svg></button>
       <div id="timerWidget" class="timer">
         <span id="tlabel">Pronto</span>
         <b id="ttime">00:00</b>
