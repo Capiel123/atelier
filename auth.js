@@ -97,8 +97,14 @@
     try {
       var res = await client.auth.getSession();
       applySession(res && res.data ? res.data.session : null);
-      if (recovery) {
+      if (recovery && state.user) {
+        // O link de recuperação chega na raiz do app; leva direto ao Config,
+        // onde fica o formulário de nova senha, em vez de deixar a pessoa na semana.
+        try { if (typeof tab === 'string') tab = 'config'; } catch (e) {}
         setState({ status: 'recovery', mode: 'recovery', message: 'Crie uma nova senha para concluir a recuperação.' });
+        if (typeof render === 'function') render();
+      } else if (recovery) {
+        setState({ status: 'error', message: 'Este link de recuperação expirou ou já foi usado. Peça um novo link.' });
       }
       if (!state.subscribed) {
         state.subscribed = true;
@@ -192,6 +198,15 @@
         var msg = friendlyError(res.error);
         setState({ status: 'error', message: msg });
         return { ok: false, message: msg };
+      }
+      // Supabase não revela e-mails já cadastrados no signUp: devolve um usuário
+      // "fantasma" com identities vazio. Sem tratar isso, a pessoa acha que criou
+      // a conta, tenta entrar com a senha nova e recebe "e-mail ou senha incorretos".
+      var created = res && res.data ? res.data.user : null;
+      if (created && Array.isArray(created.identities) && created.identities.length === 0) {
+        var existsMsg = 'Este e-mail já tem conta. Use Entrar ou Esqueci a senha para recuperar o acesso.';
+        setState({ status: 'error', mode: 'login', message: existsMsg });
+        return { ok: false, message: existsMsg };
       }
       if (res && res.data && res.data.session) {
         applySession(res.data.session);

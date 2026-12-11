@@ -1961,7 +1961,15 @@ function doImport(text) {
   const bootTab = tabFromHash() || (function () { try { const v = localStorage.getItem('atelier_last_tab_v1'); return (v && typeof TAB_META !== 'undefined' && TAB_META[v]) ? v : ''; } catch (e) { return ''; } })();
   if (bootTab) tab = bootTab;
   render();
-  try { if (typeof history !== 'undefined' && history.replaceState) history.replaceState(null, '', '#/' + tab); } catch (e) {}
+  // Links de auth (recuperação/Magic Link) chegam com tokens no hash. Não
+  // reescrever para #/tab antes de auth.js ler e o supabase-js consumir.
+  const authHash = (function () {
+    try {
+      const h = String(location.hash || ''), s = String(location.search || '');
+      return /(access_token=|type=recovery|error_description=)/.test(h) || /type=recovery/.test(s);
+    } catch (e) { return false; }
+  })();
+  try { if (!authHash && typeof history !== 'undefined' && history.replaceState) history.replaceState(null, '', '#/' + tab); } catch (e) {}
   // Se havia um timer em andamento antes do reload, retoma e avisa
   if (S.timer) {const elapsed = Math.round(timerElapsedSec() / 60); toast('Timer retomado: ' + elapsed + 'min'); renderTimer();}
   // Sincronização remota opcional (Claude DB) — degrada silenciosamente se indisponível
