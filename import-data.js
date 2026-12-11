@@ -139,6 +139,15 @@
     };
   }
 
+  // v185: marcas de "limpar concluídas" (id -> ts; negativo = desfeito em |ts|).
+  // Antes ficavam só no aparelho: limpar no PC não escondia no celular.
+  function clearedDoneOf(S) {
+    var c = (S && S.clearedDone && typeof S.clearedDone === 'object' && !Array.isArray(S.clearedDone)) ? S.clearedDone : {};
+    var out = {};
+    Object.keys(c).forEach(function (k) { out[k] = int(c[k], 0); });
+    return out;
+  }
+
   function cfgForImport(cfg) {
     var c = Object.assign({}, cfg || {});
     delete c.lastBackupAt;
@@ -154,7 +163,7 @@
     var tables = {};
     tables.user_settings = [{
       user_id: uid,
-      data: { cfg: cfgForImport(S.cfg), energy: (S.energy || {}), xpPool: int(S.xpPool, 0), commands: arr(S.commands), pomodoros: arr(S.pomodoros) },
+      data: { cfg: cfgForImport(S.cfg), energy: (S.energy || {}), xpPool: int(S.xpPool, 0), commands: arr(S.commands), pomodoros: arr(S.pomodoros), clearedDone: clearedDoneOf(S) },
       client_updated_at: int(S.lastModified, 0)
     }];
     tables.labels = arr(S.labels).map(function (l) { return label(l, uid); });
@@ -255,8 +264,8 @@
       if (table === 'work_logs') return workLog(entity, uid);
       return null;
     },
-    settingsPayload: function (S) { return { cfg: cfgForImport(S.cfg), energy: (S.energy || {}), xpPool: int(S.xpPool, 0), commands: arr(S.commands), pomodoros: arr(S.pomodoros) }; },
-    settingsRow: function (S, uid) { return { user_id: uid, data: { cfg: cfgForImport(S.cfg), energy: (S.energy || {}), xpPool: int(S.xpPool, 0), commands: arr(S.commands), pomodoros: arr(S.pomodoros) }, client_updated_at: int(S.lastModified, 0) }; },
+    settingsPayload: function (S) { return { cfg: cfgForImport(S.cfg), energy: (S.energy || {}), xpPool: int(S.xpPool, 0), commands: arr(S.commands), pomodoros: arr(S.pomodoros), clearedDone: clearedDoneOf(S) }; },
+    settingsRow: function (S, uid) { return { user_id: uid, data: { cfg: cfgForImport(S.cfg), energy: (S.energy || {}), xpPool: int(S.xpPool, 0), commands: arr(S.commands), pomodoros: arr(S.pomodoros), clearedDone: clearedDoneOf(S) }, client_updated_at: int(S.lastModified, 0) }; },
     timerPayload: timerPayload,
     timerRow: timerRow
   };

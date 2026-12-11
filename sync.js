@@ -715,6 +715,30 @@
     return changed;
   }
 
+  // v185: marcas de "limpar concluídas" convergem por tarefa (id -> ts).
+  // Positivo = limpa em ts; negativo = "mostrar" desfez em |ts|. Vence o maior
+  // |ts| por id, nos dois sentidos (limpar e desfazer propagam entre aparelhos).
+  function mergeClearedDoneFromSettings(data) {
+    if (!data || !data.clearedDone || typeof data.clearedDone !== 'object' || Array.isArray(data.clearedDone)) return false;
+    if (!S) return false;
+    var before = (S.clearedDone && typeof S.clearedDone === 'object' && !Array.isArray(S.clearedDone)) ? S.clearedDone : {};
+    var merged = Object.assign({}, before);
+    Object.keys(data.clearedDone).forEach(function (id) {
+      var rv = numVal(data.clearedDone[id], 0);
+      if (!Object.prototype.hasOwnProperty.call(merged, id) || Math.abs(rv) > Math.abs(numVal(merged[id], 0))) merged[id] = rv;
+    });
+    var changed = JSON.stringify(merged) !== JSON.stringify(before);
+    var remoteDiffers = JSON.stringify(merged) !== JSON.stringify(data.clearedDone);
+    if (changed) S.clearedDone = merged;
+    if (remoteDiffers) {
+      var store = readJSON(OUTBOX_KEY, { seq: 0, ops: [] });
+      pushOp(store, 'user_settings', 'settings', 'upsert');
+      writeJSON(OUTBOX_KEY, store);
+      state.pending = store.ops.length;
+    }
+    return changed;
+  }
+
   function applyUserSettings(row) {
     var cu = numVal(row.client_updated_at, 0);
     var last = numVal(localStorage.getItem(SETTINGS_CU_KEY), 0);
@@ -728,7 +752,8 @@
     if ((last && cu <= last) || (hasPendingSettings && localCu >= cu)) {
       var pCh = mergePomodorosFromSettings(data);
       var fCh = mergeOrbitFavoritesFromSettings(data);
-      return !!(pCh || fCh);
+      var cCh = mergeClearedDoneFromSettings(data);
+      return !!(pCh || fCh || cCh);
     }
     var prevFavs = (S.cfg && Array.isArray(S.cfg.orbitFavorites)) ? S.cfg.orbitFavorites.slice() : [];
     var prevFavMeta = (S.cfg && S.cfg.orbitFavMeta && typeof S.cfg.orbitFavMeta === 'object') ? Object.assign({}, S.cfg.orbitFavMeta) : {};
@@ -745,6 +770,7 @@
     S.commands = Array.isArray(data.commands) ? data.commands : [];
     // Fase 4: S.pomodoros viaja no blob de user_settings (JSONB), sem tabela nova.
     mergePomodorosFromSettings(data);
+    mergeClearedDoneFromSettings(data);
     // v180: restaura os favoritos locais antes do merge por contato para não
     // perder nenhuma remoção recente do aparelho atual.
     S.cfg.orbitFavorites = prevFavs;
