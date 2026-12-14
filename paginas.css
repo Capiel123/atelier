@@ -381,6 +381,10 @@ kbd{background:var(--s2);border:1px solid var(--bd);border-bottom-width:2px;bord
 .history-report-bar .hr-generate{margin-left:auto;background:var(--ac);color:var(--on-ac,#000);border-color:var(--ac);font-weight:600}
 .history-log{font-size:12px;color:var(--mu);margin-top:4px;line-height:1.45;white-space:pre-wrap;word-break:break-word;border-left:2px solid var(--ac);padding-left:8px}
 .history-log-date{opacity:.75}
+.history-summary{background:var(--surface-card,var(--s1));border:1px solid var(--bd);border-radius:var(--radius,12px);padding:10px 12px;margin-bottom:12px}
+.history-summary-title{font-size:12px;font-weight:600;letter-spacing:.02em;margin-bottom:6px}
+.history-summary-group{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.history-summary-label{font-size:11px;color:var(--mu);font-weight:600;margin-right:2px}
 .rate-badge{font-size:10.5px;padding:1px 7px;border-radius:5px;background:color-mix(in srgb,var(--ok) 15%,var(--s2));color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 40%,transparent);font-weight:600;font-variant-numeric:tabular-nums}
 
 /* =========================================================

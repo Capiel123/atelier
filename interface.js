@@ -2498,7 +2498,12 @@ function viewHistory() {
   const totalMin = filtered.reduce((a,t) => a + taskMinutes(t), 0);
   const totalXp = filtered.filter(t => t.xpClaimed && !isPersonalSection(t)).reduce((a,t) => a + taskBaseXp(t), 0);
   const range = reportWeekRange();
-  const knownHtml = days.length ? days.map(d => `<div class="history-day"><div class="history-day-header"><b>${d.split('-').reverse().join('/')}</b><span class="msg" style="margin:0">${byDay[d].length} registro${byDay[d].length!==1?'s':''}</span></div>${byDay[d].map(entry => historyEntryHTML(entry, d, logsByTask)).join('')}</div>`).join('') : '';
+  // ETAPA 2: resumo único (mesma função do modo agente) — por dia/projeto/área.
+  const histSum = (typeof window !== 'undefined' && window.ATELIER_AGENT && window.ATELIER_AGENT.summarizeHistory) ? window.ATELIER_AGENT.summarizeHistory(filtered) : null;
+  const sumByDay = {};
+  if (histSum) histSum.byDay.forEach(x => { sumByDay[x.date] = x; });
+  const histSummaryHtml = histSum && filtered.length ? `<div class="history-summary" data-testid="history-summary"><div class="history-summary-title">Resumo do período</div>${histSum.byProject.length ? `<div class="history-summary-group"><span class="history-summary-label">Por projeto</span>${histSum.byProject.map(p => `<span class="tag">${esc(p.name)} · ${p.tasks} ${p.tasks===1?'tarefa':'tarefas'}${p.minutes?' · '+fmtMin(p.minutes):''}${p.xp?' · +'+p.xp+' XP':''}</span>`).join('')}</div>` : ''}${histSum.byArea.length ? `<div class="history-summary-group"><span class="history-summary-label">Avulsas por área</span>${histSum.byArea.map(a => `<span class="tag">${esc(a.label)} · ${a.tasks} ${a.tasks===1?'tarefa':'tarefas'}${a.minutes?' · '+fmtMin(a.minutes):''}${a.xp?' · +'+a.xp+' XP':''}</span>`).join('')}</div>` : ''}</div>` : '';
+  const knownHtml = days.length ? days.map(d => { const ds = sumByDay[d]; const dsTxt = ds ? ` · ${fmtMin(ds.minutes)}${ds.xp?' · +'+ds.xp+' XP':''}` : ''; return `<div class="history-day"><div class="history-day-header"><b>${d.split('-').reverse().join('/')}</b><span class="msg" style="margin:0">${byDay[d].length} registro${byDay[d].length!==1?'s':''}${dsTxt}</span></div>${byDay[d].map(entry => historyEntryHTML(entry, d, logsByTask)).join('')}</div>`; }).join('') : '';
   const unknownHtml = unknown.length ? `<div class="history-day history-day--unknown"><div class="history-day-header"><b>Data desconhecida</b><span class="msg" style="margin:0">${unknown.length} registro${unknown.length!==1?'s':''} · concluídas sem data registrada</span></div>${unknown.map(t => historyEntryHTML({type:'task', t}, 'unknown', logsByTask)).join('')}</div>` : '';
   const daysHtml = knownHtml || unknownHtml ? `<div class="history-days">${knownHtml}${unknownHtml}</div>` : '';
   return `<div class="history-report-bar">
@@ -2510,6 +2515,7 @@ function viewHistory() {
     </div>
     <div class="filter-bar" style="flex-wrap:wrap"><button data-a="histFilter" data-v="7d" class="${historyFilter==='7d'?'on':''}">7 dias</button><button data-a="histFilter" data-v="30d" class="${historyFilter==='30d'?'on':''}">30 dias</button><button data-a="histFilter" data-v="all" class="${historyFilter==='all'?'on':''}">Tudo</button></div>
     <div class="stats"><span>${filtered.length} tarefa${filtered.length!==1?'s':''}</span><span>Tempo: <b>${fmtMin(totalMin)}</b></span><span>XP: <b>${totalXp}</b></span></div>
+    ${histSummaryHtml}
     ${daysHtml}
     ${!days.length && !unknown.length ? `<div class="msg empty-motif">${motif()}<span>Nenhuma tarefa concluída no período.</span></div>` : ''}`;
 }
@@ -2525,7 +2531,10 @@ function historyEntryHTML(entry, dayStr, logsByTask) {
   const xpAwarded = t.xpClaimed && !isPersonalSection(t) ? taskBaseXp(t) : 0;
   const logs = (logsByTask[t.id] || []).sort((a,b) => (b.ts || 0) - (a.ts || 0));
   const logsHtml = logs.map(l => `<div class="history-log">${ico('edit')} ${esc(l.text)}${l.date && l.date !== dayStr ? ` <span class="history-log-date">· ${fmtDate(l.date)}</span>` : ''}</div>`).join('');
-  return `<div class="history-row"><div class="history-content"><div class="history-title">${esc(t.t)}</div><div class="history-meta"><span class="tag">${esc(areaLabel(t.area))}</span>${taskMinutes(t)>0?`<span class="tag">${ico('timer')} ${fmtMin(taskMinutes(t))}</span>`:''}${xpAwarded?`<span class="tag" style="color:var(--ac)">+${xpAwarded} XP</span>`:''}${isPersonalSection(t)?`<span class="tag" style="opacity:.6">sem XP</span>`:''}</div>${logsHtml}${subBreakdown}</div><div class="history-actions"><button data-a="openWorkLog" data-id="${t.id}" title="Registrar/editar resumo" aria-label="Registrar/editar resumo">${ico('edit')}</button><button data-a="histReopen" data-id="${t.id}" data-testid="history-reopen" title="Reabrir" aria-label="Reabrir">${ico('repeat')}</button><button data-a="histCopy" data-id="${t.id}" data-testid="history-copy" title="Copiar para hoje" aria-label="Copiar para hoje">${ico('copy')}</button><button data-a="histDel" data-id="${t.id}" data-testid="history-delete" title="Excluir" aria-label="Excluir">${ico('x')}</button></div></div>`;
+  const projNm = t.proj ? projectNameById(t.proj) : '';
+  const doneSubs = subs.filter(s => s.d && !s.deletedAt).length;
+  const conclAt = t.doneAt ? String(new Date(t.doneAt).toTimeString().slice(0,5)) : '';
+  return `<div class="history-row"><div class="history-content"><div class="history-title">${esc(t.t)}</div><div class="history-meta"><span class="tag">${esc(areaLabel(t.area))}</span>${projNm?`<span class="tag">${esc(projNm)}</span>`:''}${conclAt?`<span class="tag">concluída às ${conclAt}</span>`:''}${subs.length?`<span class="tag">${doneSubs}/${subs.length} fases</span>`:''}${taskMinutes(t)>0?`<span class="tag">${ico('timer')} ${fmtMin(taskMinutes(t))}</span>`:''}${xpAwarded?`<span class="tag" style="color:var(--ac)">+${xpAwarded} XP</span>`:''}${isPersonalSection(t)?`<span class="tag" style="opacity:.6">sem XP</span>`:''}</div>${logsHtml}${subBreakdown}</div><div class="history-actions"><button data-a="openWorkLog" data-id="${t.id}" title="Registrar/editar resumo" aria-label="Registrar/editar resumo">${ico('edit')}</button><button data-a="histReopen" data-id="${t.id}" data-testid="history-reopen" title="Reabrir" aria-label="Reabrir">${ico('repeat')}</button><button data-a="histCopy" data-id="${t.id}" data-testid="history-copy" title="Copiar para hoje" aria-label="Copiar para hoje">${ico('copy')}</button><button data-a="histDel" data-id="${t.id}" data-testid="history-delete" title="Excluir" aria-label="Excluir">${ico('x')}</button></div></div>`;
 }
 
 function events() {
