@@ -1448,3 +1448,28 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .contact-social-copy{min-width:32px;min-height:32px}
   .contact-context,.contact-notes,.contact-interests{flex-direction:column;gap:2px}
 }
+/* v190 — mobile limpo: banner discreto (detalhe só em Config), alvos ≥44px,
+   faixa de dias rolável sem espremer 7 colunas, sem rolagem horizontal. */
+@media(max-width:640px){
+  .backup-banner{flex-wrap:nowrap;padding:6px 8px;font-size:11px;margin:0 8px 8px}
+  .backup-banner span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .backup-banner button{flex:none;min-height:36px;padding:6px 8px}
+  .backup-banner button[data-testid="backup-download"]{display:none}
+  .sync-pill{min-height:36px}
+  .week-nav{flex-wrap:wrap;gap:6px}
+  .week-nav button{min-height:44px;flex:1 1 auto}
+  .days{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding-bottom:2px;scrollbar-width:none}
+  .days::-webkit-scrollbar{display:none}
+  .days button{flex:0 0 auto;min-width:56px;min-height:48px;scroll-snap-align:start}
+  .day-head-arrow{min-width:44px;min-height:44px}
+  .history-report-bar{flex-wrap:wrap;gap:6px}
+  .history-report-bar button{min-height:44px}
+  .history-week-row{grid-template-columns:56px 1fr auto;gap:8px;font-size:11.5px;padding:6px 4px}
+  .history-week-row .hw-nums{font-size:11px}
+  .history-actions button{min-width:44px;min-height:44px}
+  .job-card .acts button,.job-card .acts select{min-height:44px}
+  .card .acts button{min-height:44px}
+  .agent-out{max-height:46vh;font-size:11px}
+  #agentCmd{min-height:48px}
+  .nav-area,.bottom-nav button{min-height:48px}
+}

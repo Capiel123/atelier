@@ -1140,6 +1140,8 @@ document.addEventListener('click', ev => {
       toast('Lixo esvaziado');
       break;
     }
+    case 'agentExec': { const raw = (document.getElementById('agentCmd') || {}).value || ''; const res = (typeof agentBridgeRun === 'function') ? agentBridgeRun(raw) : { ok: false, error: { code: 'agent_unavailable', message: 'Ponte do agente indisponível.' } }; if (typeof agentBridgeShow === 'function') agentBridgeShow(JSON.stringify(res, null, 2)); return; }
+    case 'agentCopy': { const out = (typeof window !== 'undefined' && window.__agentBridgeOut) || ''; if (out) { copyTxt(out); toast('Retorno copiado'); } return; }
     case 'cpj': copyTxt(JSON.stringify(S)); S.cfg.lastBackupAt = Date.now(); save(); renderBackupBanner(); toast('Copiado'); return;
     case 'dl': {
       const filename = 'atelier-backup-' + iso(new Date()) + '.json';
@@ -1983,7 +1985,23 @@ function doImport(text) {
   // R5 — retoma a tela do hash (link) ou a última usada neste aparelho.
   const bootTab = tabFromHash() || (function () { try { const v = localStorage.getItem('atelier_last_tab_v1'); return (v && typeof TAB_META !== 'undefined' && TAB_META[v]) ? v : ''; } catch (e) { return ''; } })();
   if (bootTab) tab = bootTab;
+  // Ponte do agente via link: #/agente?cmd=... abre em Config e já executa (somente leitura).
+  let pendingAgentCmd = '';
+  try { const hm = String(location.hash || '').match(/^#\/agente\?(.*)$/); if (hm) { pendingAgentCmd = new URLSearchParams(hm[1]).get('cmd') || ''; if (pendingAgentCmd) tab = 'config'; } } catch (e) {}
   render();
+  if (pendingAgentCmd) {
+    // agent.js é o último script defer: no boot ele pode ainda não ter carregado.
+    // Tenta de novo até ATELIER_AGENT existir (a ponte em si roda na hora em que ele aparece).
+    try { const ta = document.getElementById('agentCmd'); if (ta) ta.value = pendingAgentCmd; } catch (e) {}
+    let agentTries = 0;
+    const agentAttempt = () => {
+      try {
+        if (typeof window !== 'undefined' && window.ATELIER_AGENT) { if (typeof agentBridgeRun === 'function') agentBridgeShow(JSON.stringify(agentBridgeRun(pendingAgentCmd), null, 2)); return; }
+      } catch (e) {}
+      if (++agentTries < 30) setTimeout(agentAttempt, 100);
+    };
+    agentAttempt();
+  }
   // Links de auth (recuperação/Magic Link) chegam com tokens no hash. Não
   // reescrever para #/tab antes de auth.js ler e o supabase-js consumir.
   const authHash = (function () {

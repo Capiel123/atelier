@@ -510,3 +510,19 @@ kbd{background:var(--s2);border:1px solid var(--bd);border-bottom-width:2px;bord
    cobrem dropdown, busca, atalhos, folha "Mais" e onboarding. */
 .dropdown-menu,.modal-panel,.search-box,
 .act-menu-panel,.search-content,.shortcuts-content,.more-sheet-panel,.ob-card{border-style:var(--panel-border-style,solid)}.search-result.sel{background:var(--s2);box-shadow:inset 0 0 0 1px var(--ac)}
+
+/* =========================================================
+   AGENTE (ponte somente leitura) + HISTÓRICO SEMANA POR DIA
+   ========================================================= */
+.agent-out{background:var(--s2);border:1px solid var(--bd);border-radius:10px;padding:10px 12px;font-size:11.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word;max-height:340px;overflow:auto;margin-top:10px;min-height:44px}
+.agent-out:empty::before{content:'O retorno do comando aparece aqui.';color:var(--mu)}
+.history-week{background:var(--surface-card,var(--s1));border:1px solid var(--bd);border-radius:var(--radius,12px);padding:10px 12px;margin-bottom:12px}
+.history-week-title{font-size:12px;font-weight:600;letter-spacing:.02em;margin-bottom:8px}
+.history-week-title span{color:var(--mu);font-weight:400;font-size:11px;margin-left:4px}
+.history-week-row{display:grid;grid-template-columns:64px 1fr auto;gap:10px;align-items:center;padding:5px 6px;border-radius:8px;font-size:12px}
+.history-week-row.today{background:color-mix(in srgb,var(--ac) 14%,transparent)}
+.history-week-row .hw-day{font-weight:600;white-space:nowrap}
+.history-week-row .hw-bar{display:block;height:8px;background:var(--s2);border-radius:99px;overflow:hidden;min-width:0}
+.history-week-row .hw-bar i{display:block;height:100%;background:var(--ac);border-radius:99px;min-width:0}
+.history-week-row .hw-nums{color:var(--mu);white-space:nowrap;font-variant-numeric:tabular-nums}
+.history-week-avg{font-size:11px;color:var(--mu);margin-top:8px;padding-top:8px;border-top:1px solid var(--bd)}

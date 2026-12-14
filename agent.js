@@ -9,7 +9,7 @@
 // =========================================================
 (function () {
   'use strict';
-  var VERSION = 1;
+  var VERSION = 2; // contrato v2: HOJE completo, VAGAS follow-up, AUDITORIA dias=, semana por dia; formato {ok,op,mode,version,at,data} mantido
   var MAX_ITEMS_DEFAULT = 200;
   var MAX_ITEMS_CAP = 500;
   var RATE_LIMIT_PER_MIN = 60;
@@ -105,6 +105,8 @@
     if (t.due) out.due = t.due;
     if (t.time) out.time = t.time;
     if (subs.length) out.subs = subs.filter(function (s) { return s.d; }).length + '/' + subs.length;
+    if (subs.length) out.subItems = subs.map(function (s) { var o = { t: s.t, done: !!s.d }; var sd = s.desc || s.note || s.notes; if (sd) o.desc = sd; if (s.est) o.estMin = s.est; return o; });
+    if (t.desc) out.desc = t.desc;
     if (t.postponedCount) out.postponed = t.postponedCount;
     if (t.section) out.section = t.section;
     return out;
@@ -157,11 +159,51 @@
     return { totals: totals, byDay: days, byProject: projects, byArea: areas, unknown: unknown, unknownCount: unknown.length };
   }
 
+  // --- semana dividida por dia da semana (seg–dom): fonte ÚNICA tela Histórico × agente ---
+  var WEEKDAY_NAMES = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+  function weekByWeekday(tasks, anchorIso) {
+    var anchor = (anchorIso && /^\d{4}-\d{2}-\d{2}$/.test(anchorIso)) ? anchorIso : todayStr();
+    var wr = weekRange(anchor);
+    var byDate = {};
+    (tasks || []).forEach(function (t) {
+      if (!t || !t.done || t.deletedAt || !t.doneAt) return;
+      var d = new Date(t.doneAt); if (isNaN(d.getTime())) return;
+      var day = isoLocal(d);
+      if (day < wr.from || day > wr.to) return;
+      var mins = minutesOf(t), xp = xpOf(t);
+      if (!byDate[day]) byDate[day] = { tasks: 0, minutes: 0, xp: 0 };
+      byDate[day].tasks++; byDate[day].minutes += mins; byDate[day].xp += xp;
+    });
+    var days = [], totals = { tasks: 0, minutes: 0, xp: 0 }, activeDays = 0;
+    for (var i = 0; i < 7; i++) {
+      var date = addDaysStr(wr.from, i);
+      var c = byDate[date] || { tasks: 0, minutes: 0, xp: 0 };
+      if (c.tasks) activeDays++;
+      totals.tasks += c.tasks; totals.minutes += c.minutes; totals.xp += c.xp;
+      days.push({ date: date, weekday: i, weekdayName: WEEKDAY_NAMES[i], tasks: c.tasks, minutes: c.minutes, xp: c.xp });
+    }
+    var r1 = function (n) { return Math.round(n * 10) / 10; };
+    return {
+      period: { from: wr.from, to: wr.to },
+      days: days,
+      totals: totals,
+      activeDays: activeDays,
+      averages: { perDay7: { tasks: r1(totals.tasks / 7), minutes: r1(totals.minutes / 7), xp: r1(totals.xp / 7) }, perActiveDay: activeDays ? { tasks: r1(totals.tasks / activeDays), minutes: r1(totals.minutes / activeDays), xp: r1(totals.xp / activeDays) } : null }
+    };
+  }
+  function historyWeek(opts) {
+    opts = opts || {};
+    var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
+    var anchor = opts.date || opts.data || opts.week || opts.anchor || todayStr();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(anchor))) return err('invalid_args', 'Âncora inválida. Use data=YYYY-MM-DD (qualquer dia da semana desejada).');
+    return ok('historicoSemana', weekByWeekday(aliveArr(s.tasks), anchor));
+  }
+
   function historySummary(opts) {
     var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
     var today = todayStr();
     var from = (opts && opts.from) || '', to = (opts && opts.to) || '';
-    if (!from && opts && opts.days) from = addDaysStr(today, -(parseInt(opts.days, 10) || 7) + 1);
+    if (!from && opts && (opts.days || opts.dias)) from = addDaysStr(today, -(parseInt(opts.days || opts.dias, 10) || 7) + 1); // [ATELIER:HISTORICO dias=7] e {days:7} valem igual
     if (!from) from = addDaysStr(today, -29);
     if (!to) to = today;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) {
@@ -176,7 +218,116 @@
     sum.byDay = sum.byDay.slice(0, 366).map(function (d) {
       return { date: d.date, tasks: d.tasks, minutes: d.minutes, xp: d.xp, items: d.items.slice(0, lim) };
     });
-    return ok('historico', { period: { from: from, to: to }, totals: sum.totals, byDay: sum.byDay, byProject: sum.byProject, byArea: sum.byArea, unknownCount: sum.unknownCount });
+    return ok('historico', { period: { from: from, to: to }, totals: sum.totals, byDay: sum.byDay, byProject: sum.byProject, byArea: sum.byArea, unknownCount: sum.unknownCount, byWeekday: weekByWeekday(aliveArr(s.tasks), to) }); // mesma divisão seg–dom da tela; semana de `to`, independente do período filtrado
+  }
+
+  // --- VAGAS: saída completa de follow-up + filtros combináveis (stage/followup/priority) ---
+  function jobLastContact(j) {
+    if (j.lastContact) return j.lastContact;
+    if (j.lastInteractionAt) { var d = new Date(j.lastInteractionAt); if (!isNaN(d.getTime())) return isoLocal(d); }
+    return '';
+  }
+  function jobFollowUpsDone(j) {
+    if (typeof j.followUpsDone === 'number' && isFinite(j.followUpsDone)) return j.followUpsDone;
+    return (j.interactions || []).length;
+  }
+  function jobDaysInStage(j) {
+    try { if (typeof daysInJobStage === 'function') return daysInJobStage(j); } catch (e) {}
+    var sh = j.stageHistory || []; var last = sh[sh.length - 1];
+    return last ? Math.max(0, Math.floor((Date.now() - (+last.at || Date.now())) / 86400000)) : 0;
+  }
+  function jobFollowUpStatus(j) {
+    var terminal = false;
+    try { terminal = (typeof isJobTerminal === 'function') ? isJobTerminal(j) : ['accepted', 'rejected', 'ghosted', 'withdrawn'].indexOf(j.stage) >= 0; } catch (e) {}
+    if (terminal) return 'terminal';
+    if (!j.nextFollowUp) return 'none';
+    var td = todayStr();
+    if (j.nextFollowUp < td) return 'overdue';
+    if (j.nextFollowUp === td) return 'today';
+    return 'scheduled';
+  }
+  function jobOut(j) {
+    var o = { id: j.id, client: j.client, role: j.role || '', stage: j.stage, priority: j.priority };
+    if (j.platform) o.platform = j.platform;
+    if (j.area) o.area = j.area;
+    if (j.subarea) o.subarea = j.subarea;
+    if (j.ticket) o.ticket = j.ticket;
+    var contact = j.contactName || j.contact || '';
+    if (contact) o.contact = contact;
+    var email = j.contactInfo || j.email || '';
+    if (email) o.email = email;
+    if (j.notes) o.notes = j.notes;
+    var lc = jobLastContact(j); if (lc) o.lastContact = lc;
+    o.followUpsDone = jobFollowUpsDone(j);
+    o.daysInStage = jobDaysInStage(j);
+    o.followUpStatus = jobFollowUpStatus(j);
+    if (j.nextFollowUp) o.nextFollowUp = j.nextFollowUp;
+    if (j.url) o.url = j.url;
+    if (j.appliedAt) o.appliedAt = new Date(j.appliedAt).toISOString();
+    return o;
+  }
+  function vagasFilter(opts) {
+    opts = opts || {};
+    var stageId = null;
+    var stageRaw = opts.stage || opts.estagio;
+    if (stageRaw) {
+      try { if (typeof jobStageFromToken === 'function') stageId = jobStageFromToken(String(stageRaw)); } catch (e) {}
+      if (!stageId) stageId = String(stageRaw).toLowerCase();
+    }
+    var fu = null;
+    var fuRaw = String(opts.followup || opts.followUp || '').toLowerCase();
+    if (fuRaw) {
+      var map = { vencido: 'overdue', atrasado: 'overdue', overdue: 'overdue', hoje: 'today', today: 'today', futuro: 'scheduled', agendado: 'scheduled', scheduled: 'scheduled', emdia: 'scheduled', sem: 'none', nenhum: 'none', none: 'none', todas: null, all: null, '': null };
+      if (!(fuRaw in map)) return { error: err('invalid_args', 'followup inválido. Use vencido, hoje, futuro/agendado, sem ou todas.', { followup: fuRaw }) };
+      fu = map[fuRaw];
+    }
+    var pr = null;
+    var prRaw = opts.priority != null ? String(opts.priority).toLowerCase() : '';
+    if (prRaw && prRaw !== 'all' && prRaw !== 'todas') {
+      var pm = { '0': 0, alta: 0, high: 0, a: 0, '1': 1, media: 1, média: 1, medium: 1, m: 1, '2': 2, baixa: 2, low: 2, b: 2 };
+      if (!(prRaw in pm)) return { error: err('invalid_args', 'priority inválida. Use alta/media/baixa (ou 0/1/2).', { priority: prRaw }) };
+      pr = pm[prRaw];
+    }
+    return { fn: function (j) { if (stageId && j.stage !== stageId) return false; if (fu && jobFollowUpStatus(j) !== fu) return false; if (pr != null && (+j.priority) !== pr) return false; return true; } };
+  }
+
+  // --- HOJE completo: pending + done do dia + overdue + totals pela MESMA função da UI (sectionProgress) ---
+  function todayData(s, ref, opts) {
+    var tasks = aliveArr(s.tasks);
+    var wr = weekRange(ref);
+    var monMs = new Date(wr.from + 'T00:00:00').getTime();
+    var doneFn = function (t) { return !!(t && t.done && t.doneAt && t.doneAt >= monMs); };
+    var inScope = function (t) {
+      try { if (typeof isClearedFromMetrics === 'function' && isClearedFromMetrics(t)) return false; } catch (e) {}
+      return !t.done || doneFn(t);
+    };
+    var scope = tasks.filter(function (t) { return taskDateOf(t) === ref && inScope(t); });
+    var pend = scope.filter(function (t) { return !t.done; }).sort(byDateThenOrder);
+    var doneList = scope.filter(function (t) { return doneFn(t); }).sort(byDateThenOrder);
+    var overdue = tasks.filter(function (t) { var d = taskDateOf(t); return !t.done && d && d < ref; }).sort(byDateThenOrder);
+    var prog = null;
+    try { if (typeof sectionProgress === 'function') prog = sectionProgress(scope, doneFn); } catch (e) {}
+    if (!prog) {
+      var wOf = function (t) { try { if (typeof taskWeight === 'function') return taskWeight(t); } catch (e) {} return t.est > 0 ? t.est : (t.subs || []).length ? t.subs.length * 15 : 15; };
+      var tw = scope.reduce(function (a, t) { return a + wOf(t); }, 0);
+      var dw = scope.filter(doneFn).reduce(function (a, t) { return a + wOf(t); }, 0);
+      prog = { totalWeight: tw, doneWeight: dw, inProgressWeight: 0, pct: tw ? Math.round(dw / tw * 100) : 0 };
+    }
+    var wsNow = null;
+    try { if (typeof weekStart === 'function') wsNow = weekStart().getTime(); } catch (e) {}
+    var spent = scope.filter(function (t) { return !t.done || doneFn(t); }).reduce(function (a, t) {
+      if (wsNow === monMs) { try { if (typeof taskMinutesThisWeek === 'function') return a + taskMinutesThisWeek(t); } catch (e) {} }
+      return a + ((t.logs || []).filter(function (l) { return l.end != null && l.end >= monMs && l.end < monMs + 7 * 86400000; }).reduce(function (x, l) { return x + (+l.minutes || 0); }, 0));
+    }, 0);
+    var pendPage = page(pend.map(compactTask), opts);
+    return {
+      date: ref,
+      items: pendPage.items, total: pendPage.total, count: pendPage.count, truncated: pendPage.truncated,
+      pending: pendPage,
+      doneToday: { total: doneList.length, items: doneList.map(compactTask) },
+      overdue: page(overdue.map(compactTask), opts),
+      totals: { estimateMin: prog.totalWeight, spentMin: spent, doneEstimateMin: prog.doneWeight, inProgressMin: prog.inProgressWeight, pct: prog.pct, pending: pend.length, done: doneList.length, total: scope.length }
+    };
   }
 
   // --- listagens ---
@@ -194,11 +345,12 @@
     var tasks = aliveArr(s.tasks);
     var pend = tasks.filter(function (t) { return !t.done; });
     var key = String(scope || '').toLowerCase();
-    var alias = { hoje: 'hoje', today: 'hoje', semana: 'semana', week: 'semana', atrasadas: 'atrasadas', overdue: 'atrasadas', fila: 'fila', queue: 'fila', projetos: 'projetos', projects: 'projetos', contatos: 'contatos', contacts: 'contatos', vagas: 'vagas', jobs: 'vagas', historico: 'historico', history: 'historico', resumo: 'resumo', summary: 'resumo', status: 'resumo', tudo: 'resumo', all: 'resumo' };
+    var alias = { hoje: 'hoje', today: 'hoje', semana: 'semana', week: 'semana', atrasadas: 'atrasadas', overdue: 'atrasadas', fila: 'fila', queue: 'fila', projetos: 'projetos', projects: 'projetos', contatos: 'contatos', contacts: 'contatos', vagas: 'vagas', jobs: 'vagas', historico: 'historico', history: 'historico', historicosemana: 'historicoSemana', semanahistorico: 'historicoSemana', resumo: 'resumo', summary: 'resumo', status: 'resumo', tudo: 'resumo', all: 'resumo' };
     var sc = alias[key];
     if (!sc) return err('unknown_scope', 'Escopo desconhecido. Use: hoje, semana, atrasadas, fila, projetos, contatos, vagas, historico, resumo.', { scope: scope });
 
     if (sc === 'historico') return historySummary(opts);
+    if (sc === 'historicoSemana') return historyWeek(opts);
     if (sc === 'resumo') return ok('resumo', statusData(s, today));
     if (sc === 'projetos') {
       var projs = aliveArr(s.projects).filter(function (p) { return !p.archived; }).map(function (p) {
@@ -221,16 +373,14 @@
       return ok('contatos', page(cons, opts));
     }
     if (sc === 'vagas') {
-      var jobs = aliveArr(s.applications).map(function (j) {
-        var o = { id: j.id, client: j.client, role: j.role || undefined, stage: j.stage, platform: j.platform || undefined };
-        if (j.nextFollowUp) o.nextFollowUp = j.nextFollowUp;
-        if (j.url) o.url = j.url;
-        return o;
-      });
+      var vf = vagasFilter(opts);
+      if (vf.error) return vf.error;
+      var jobs = aliveArr(s.applications).map(jobOut).filter(vf.fn);
       return ok('vagas', page(jobs, opts));
     }
 
     var ref = opts.date && /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : today;
+    if (sc === 'hoje') return ok('hoje', todayData(s, ref, opts));
     var dateOf = function (t) { return taskDateOf(t); };
     var sel;
     if (sc === 'hoje') sel = pend.filter(function (t) { return dateOf(t) === ref; });
@@ -353,7 +503,41 @@
     log.push(entry);
     if (log.length > 200) log = log.slice(-200);
     lsSet(AUDIT_KEY, log);
+    syncAuditEntry(entry);
     return entry;
+  }
+  // Auditoria sincronizada (Supabase, RLS): grava antes/depois na tabela
+  // agent_audit_log com a sessão do dono. Append-only por operationId (upsert
+  // idempotente). Sem rede/tabela ainda (pré-migration): falha silenciosa e a
+  // cópia local segue válida; na próxima abertura as pendentes são reenviadas.
+  function auditRemoteRow(entry, userId) {
+    var before = entry.before || null;
+    try { if (before && entry.entityType === 'tasks') before = compactTask(before); else if (before && entry.entityType === 'applications') before = jobOut(before); } catch (e) {}
+    return {
+      user_id: userId, id: entry.operationId, operation_id: entry.operationId, op: entry.op,
+      entity_type: entry.entityType, entity_id: entry.entityId, actor: entry.actor,
+      before: before, after: entry.after || null, xp_before: entry.xpBefore || null,
+      at: entry.at, undone: !!entry.undone, undone_at: entry.undoneAt || null,
+      client_created_at: entry.operationId ? Date.now() : Date.now()
+    };
+  }
+  function syncAuditEntry(entry) {
+    if (!entry || entry._remote || !entry.operationId) return;
+    try {
+      var w = (typeof window !== 'undefined') ? window : null;
+      if (!w || !w.__auth || typeof w.__auth.getClient !== 'function') return;
+      var u = authUser(); if (!u || !u.id) return;
+      w.__auth.getClient().then(function (client) {
+        if (!client) return null;
+        return client.from('agent_audit_log').upsert(auditRemoteRow(entry, u.id), { onConflict: 'user_id,id' });
+      }).then(function (res) {
+        if (res && !res.error) {
+          var log = lsGet(AUDIT_KEY, []);
+          for (var i = 0; i < log.length; i++) if (log[i].operationId === entry.operationId) log[i]._remote = true;
+          lsSet(AUDIT_KEY, log);
+        }
+      }).catch(function () {});
+    } catch (e) {}
   }
   function opSeen(opId) { var ops = lsGet(OPS_KEY, {}); return ops[opId] || null; }
   function opStore(opId, result) { var ops = lsGet(OPS_KEY, {}); ops[opId] = result; lsSet(OPS_KEY, ops); }
@@ -377,6 +561,7 @@
     var s = getS();
     var after = null;
     if (entityType === 'tasks') { var t = (s.tasks || []).find(function (x) { return x.id === entityId; }); after = t ? compactTask(t) : null; }
+    if (entityType === 'applications') { var jb = (s.applications || []).find(function (x) { return x.id === entityId; }); after = jb ? jobOut(jb) : null; }
     var audit = {
       operationId: operationId, op: op, entityType: entityType, entityId: entityId,
       actor: (authUser() && authUser().id) || 'local-session',
@@ -387,7 +572,7 @@
     data = data || {};
     data.operationId = operationId;
     if (entityId) data.entityId = entityId;
-    data.audit = { op: op, at: audit.at, before: before ? (entityType === 'tasks' ? compactTask(before) : before) : null, after: after };
+    data.audit = { op: op, at: audit.at, before: before ? (entityType === 'tasks' ? compactTask(before) : (entityType === 'applications' ? jobOut(before) : before)) : null, after: after };
     var res = writeEnvelope(op, data);
     res.data.undo = 'ATELIER_AGENT.undo({operationId:"' + operationId + '"})';
     opStore(operationId, res);
@@ -517,12 +702,72 @@
       var sameUrl = url && String(j.url || '').toLowerCase().replace(/\/$/, '') === url.toLowerCase().replace(/\/$/, '');
       return sameUrl || (normTitle(j.client) === normTitle(client) && normTitle(j.role || '') === normTitle(role));
     });
-    if (dup) return finishWrite('registrarVaga', b.operationId, 'applications', dup.id, clone(dup), captureXp(s), { job: { id: dup.id, client: dup.client, role: dup.role, stage: dup.stage }, deduped: true, note: 'Vaga com mesma URL ou cliente+cargo já existe.' });
+    if (dup) return finishWrite('registrarVaga', b.operationId, 'applications', dup.id, clone(dup), captureXp(s), { job: jobOut(dup), deduped: true, note: 'Vaga com mesma URL ou cliente+cargo já existe.' });
     var job = null;
-    try { if (typeof mkJob === 'function') job = mkJob({ client: client, role: role, url: url, platform: args.plataforma || args.platform || '', area: args.area || '', priority: parseInt(args.prioridade || args.priority || 1, 10) || 1, stage: args.estagio || args.stage || 'prospect', notes: args.notas || args.notes || '' }); } catch (e) {}
+    var lcArg = args.ultimoContato || args.lastContact || args.ultimo_contato || '';
+    var lcParsed = lcArg ? parseDateArg(lcArg) : '';
+    if (lcParsed === '') lcParsed = '';
+    try { if (typeof mkJob === 'function') job = mkJob({ client: client, role: role, url: url, platform: args.plataforma || args.platform || '', area: args.area || '', subarea: args.subarea || '', ticket: parseFloat(args.ticket) || 0, priority: parseInt(args.prioridade || args.priority || 1, 10) || 1, stage: args.estagio || args.stage || 'prospect', notes: args.notas || args.notes || '', contactName: args.contato || args.contact || args.contactName || '', contactInfo: args.email || args.contactInfo || '', nextFollowUp: args.proximoFollowUp || args.nextFollowUp || '', lastContact: lcParsed || '', followUpsDone: parseInt(args.followUpsDone || args.followupFeitos || 0, 10) || 0 }); } catch (e) {}
     if (!job) return err('mk_unavailable', 'Não foi possível registrar a vaga (mkJob indisponível).');
     s.applications.push(job);
-    return finishWrite('registrarVaga', b.operationId, 'applications', job.id, null, captureXp(s), { job: { id: job.id, client: job.client, role: job.role, stage: job.stage, url: job.url || undefined } });
+    return finishWrite('registrarVaga', b.operationId, 'applications', job.id, null, captureXp(s), { job: jobOut(job) });
+  }
+  function findJob(ref) {
+    var s = getS(); if (!s || !ref) return null;
+    var jobs = aliveArr(s.applications);
+    return jobs.find(function (j) { return j.id === ref; }) || jobs.find(function (j) { return normTitle(j.client) === normTitle(ref) || normTitle(j.role || '') === normTitle(ref); }) || null;
+  }
+  function touchJob(j) { try { if (typeof touch === 'function') touch(j); else j.updatedAt = Date.now(); } catch (e) { j.updatedAt = Date.now(); } }
+  function wEditarVaga(args) {
+    var b = beginWrite('editarVaga', args); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
+    var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
+    var ref = args.id || args.jobId || args.cliente || args.client || '';
+    var j = findJob(ref);
+    if (!j) return err('not_found', 'Vaga não encontrada: ' + (ref || '(sem id/cliente)'));
+    var patch = args.patch || args;
+    var before = clone(j), xpB = captureXp(s);
+    if (patch.cliente || patch.client) j.client = String(patch.cliente || patch.client).trim();
+    if (patch.cargo || patch.role) j.role = String(patch.cargo || patch.role).trim();
+    if (patch.url != null) j.url = String(patch.url).trim();
+    if (patch.plataforma || patch.platform) j.platform = patch.plataforma || patch.platform;
+    if (patch.area != null) j.area = patch.area;
+    if (patch.subarea != null) j.subarea = patch.subarea;
+    if (patch.ticket != null) j.ticket = parseFloat(patch.ticket) || 0;
+    if (patch.prioridade != null || patch.priority != null) j.priority = parseInt(patch.prioridade != null ? patch.prioridade : patch.priority, 10) || 0;
+    if (patch.contato || patch.contact || patch.contactName) j.contactName = patch.contato || patch.contact || patch.contactName;
+    if (patch.email || patch.contactInfo) j.contactInfo = patch.email || patch.contactInfo;
+    if (patch.notas != null || patch.notes != null) j.notes = patch.notas != null ? patch.notas : patch.notes;
+    if (patch.proximoFollowUp || patch.nextFollowUp) j.nextFollowUp = patch.proximoFollowUp || patch.nextFollowUp;
+    var lc = patch.ultimoContato || patch.lastContact;
+    if (lc != null) {
+      if (lc === '') { j.lastContact = ''; }
+      else { var lp = parseDateArg(lc); if (lp === '') return err('invalid_args', 'lastContact inválido. Use YYYY-MM-DD ou dd/mm/aaaa.'); j.lastContact = lp; j.lastInteractionAt = new Date(lp + 'T12:00:00').getTime(); }
+    }
+    if (patch.followUpsDone != null || patch.followupFeitos != null) { var fd = parseInt(patch.followUpsDone != null ? patch.followUpsDone : patch.followupFeitos, 10); if (!isFinite(fd) || fd < 0) return err('invalid_args', 'followUpsDone deve ser inteiro >= 0.'); j.followUpsDone = fd; }
+    var stg = patch.estagio || patch.stage;
+    if (stg && stg !== j.stage) { try { if (typeof changeJobStage === 'function') changeJobStage(j, stg); else { j.stage = stg; } } catch (e) { j.stage = stg; } }
+    touchJob(j);
+    return finishWrite('editarVaga', b.operationId, 'applications', j.id, before, xpB, { job: jobOut(j) });
+  }
+  function wRegistrarFollowUp(args) {
+    var b = beginWrite('registrarFollowUp', args); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
+    var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
+    var ref = args.id || args.jobId || args.cliente || args.client || '';
+    var j = findJob(ref);
+    if (!j) return err('not_found', 'Vaga não encontrada: ' + (ref || '(sem id/cliente)'));
+    var before = clone(j), xpB = captureXp(s);
+    var prevCount = (typeof before.followUpsDone === 'number' && isFinite(before.followUpsDone)) ? before.followUpsDone : (before.interactions || []).length;
+    var used = false;
+    try { if (typeof recordJobInteraction === 'function') { recordJobInteraction(j); used = true; } } catch (e) {}
+    if (!used) {
+      j.lastInteractionAt = Date.now(); j.interactions = j.interactions || [];
+      j.interactions.unshift({ at: Date.now(), note: args.nota || args.note || 'Interação' });
+      try { if (typeof updateJobNextFollowUp === 'function') updateJobNextFollowUp(j); } catch (e) {}
+    }
+    j.lastContact = todayStr();
+    j.followUpsDone = prevCount + 1;
+    touchJob(j);
+    return finishWrite('registrarFollowUp', b.operationId, 'applications', j.id, before, xpB, { job: jobOut(j), followUpsDone: j.followUpsDone });
   }
   function wProporExclusao(args) {
     var unauth = requireAuth(); if (unauth) return unauth;
@@ -590,18 +835,28 @@
     } else if (idx >= 0) arr[idx] = clone(entry.before);
     else arr.push(clone(entry.before));
     restoreXp(s, entry.xpBefore);
-    entry.undone = true; entry.undoneAt = nowIso();
+    entry.undone = true; entry.undoneAt = nowIso(); entry._remote = false;
     lsSet(AUDIT_KEY, log);
+    syncAuditEntry(entry);
     persistState();
     return writeEnvelope('desfazer', { operationId: opId, undone: entry.op, entityType: entry.entityType, entityId: entry.entityId });
   }
   function auditList(args) {
     var unauth = requireAuth(); if (unauth) return unauth;
-    var lim = clampLimit(args || {});
-    var log = lsGet(AUDIT_KEY, []).slice(-lim).reverse().map(function (e) {
-      return { operationId: e.operationId, op: e.op, entity: e.entityType + ':' + e.entityId, at: e.at, actor: e.actor, undone: !!e.undone };
+    args = args || {};
+    var lim = clampLimit(args);
+    var ndays = parseInt(args.dias || args.days || 0, 10);
+    var cutoff = ndays > 0 ? Date.now() - ndays * 86400000 : 0;
+    var all = lsGet(AUDIT_KEY, []);
+    var snap = function (entityType, v) {
+      if (!v) return null;
+      try { if (entityType === 'tasks') return compactTask(v); if (entityType === 'applications') return jobOut(v); } catch (e) {}
+      return v;
+    };
+    var items = all.filter(function (e) { return !cutoff || (Date.parse(e.at || '') || 0) >= cutoff; }).slice(-lim).reverse().map(function (e) {
+      return { operationId: e.operationId, op: e.op, entity: e.entityType + ':' + e.entityId, at: e.at, actor: e.actor, undone: !!e.undone, before: snap(e.entityType, e.before), after: snap(e.entityType, e.after), remoteSynced: !!e._remote };
     });
-    return ok('auditoria', { total: lsGet(AUDIT_KEY, []).length, items: log });
+    return ok('auditoria', { total: all.length, days: ndays || null, remoteSynced: items.length ? items.every(function (i) { return i.remoteSynced; }) : true, items: items });
   }
   function runWrite(op, args) {
     args = args || {};
@@ -614,6 +869,8 @@
     if (n === 'concluir' || n === 'concluirtarefa' || n === 'complete') return wConcluirTarefa(args);
     if (n === 'duplicar' || n === 'duplicartarefa') return wDuplicarTarefa(args);
     if (n === 'registrarvaga' || n === 'criarvaga' || n === 'vaga') return wRegistrarVaga(args);
+    if (n === 'editarvaga' || n === 'editarvagax') return wEditarVaga(args);
+    if (n === 'registrarfollowup' || n === 'followup' || n === 'faleihoje') return wRegistrarFollowUp(args);
     if (n === 'proporlimpeza' || n === 'propostaduplicadas') return proposeDuplicates();
     if (n === 'proporexclusao' || n === 'apagar' || n === 'apagartarefa' || n === 'excluir' || n === 'excluirtarefa' || n === 'deletar' || n === 'deletartarefa' || n === 'limpar' || n === 'delete') return wProporExclusao(args);
     if (n === 'confirmarexclusao') return wConfirmarExclusao(args);
@@ -645,9 +902,10 @@
   function capabilities() {
     return {
       ok: true, mode: 'agent', version: VERSION, write: true, phase: 'etapa2',
-      readOps: ['hoje', 'semana', 'atrasadas', 'fila', 'projetos', 'contatos', 'vagas', 'historico', 'resumo', 'status', 'propostaDuplicadas', 'auditoria'],
-      writeOps: ['criarTarefa', 'editarTarefa', 'moverTarefa', 'adiarTarefa', 'concluirTarefa', 'duplicarTarefa', 'registrarVaga', 'proporExclusao', 'confirmarExclusao', 'desfazer'],
-      textCommands: ['[ATELIER:HOJE]', '[ATELIER:SEMANA]', '[ATELIER:ATRASADAS]', '[ATELIER:FILA]', '[ATELIER:PROJETOS]', '[ATELIER:CONTATOS]', '[ATELIER:VAGAS]', '[ATELIER:HISTORICO dias=7]', '[ATELIER:RESUMO]', '[ATELIER:TAREFA texto livre]', '[ATELIER:ADIAR id=... em=+7d]'],
+      contract: VERSION,
+      readOps: ['hoje', 'semana', 'atrasadas', 'fila', 'projetos', 'contatos', 'vagas', 'historico', 'historicoSemana', 'resumo', 'status', 'propostaDuplicadas', 'auditoria'],
+      writeOps: ['criarTarefa', 'editarTarefa', 'moverTarefa', 'adiarTarefa', 'concluirTarefa', 'duplicarTarefa', 'registrarVaga', 'editarVaga', 'registrarFollowUp', 'proporExclusao', 'confirmarExclusao', 'desfazer'],
+      textCommands: ['[ATELIER:HOJE]', '[ATELIER:SEMANA]', '[ATELIER:ATRASADAS]', '[ATELIER:FILA]', '[ATELIER:PROJETOS]', '[ATELIER:CONTATOS]', '[ATELIER:VAGAS]', '[ATELIER:VAGAS followup=vencido]', '[ATELIER:VAGAS stage=applied priority=alta]', '[ATELIER:HISTORICO dias=7]', '[ATELIER:SEMANA-HISTORICO]', '[ATELIER:AUDITORIA dias=7]', '[ATELIER:RESUMO]', '[ATELIER:TAREFA texto livre]', '[ATELIER:ADIAR id=... em=+7d]'],
       rules: 'Toda escrita exige login, aceita operationId idempotente, grava auditoria (antes/depois) e pode ser desfeita. Delecao e em 2 fases: proporExclusao -> confirmarExclusao com token.',
       limits: { maxItemsDefault: MAX_ITEMS_DEFAULT, maxItemsCap: MAX_ITEMS_CAP, ratePerMinute: RATE_LIMIT_PER_MIN, writePerMinute: WRITE_LIMIT_PER_MIN }
     };
@@ -671,12 +929,13 @@
     if (n === 'capabilities' || n === 'capacidades' || n === 'ajuda' || n === 'help') return ok('capabilities', capabilities());
     var unauth = requireAuth();
     if (unauth) return unauth;
-    var WRITE_NORMS = ['criar','criartarefa','tarefa','create','editar','editartarefa','mover','moverdata','movertarefa','adiar','adiartarefa','postpone','concluir','concluirtarefa','complete','duplicar','duplicartarefa','registrarvaga','criarvaga','vaga','proporexclusao','confirmarexclusao','apagar','apagartarefa','excluir','excluirtarefa','deletar','deletartarefa','limpar','delete','desfazer','undo','auditoria'];
+    var WRITE_NORMS = ['criar','criartarefa','tarefa','create','editar','editartarefa','mover','moverdata','movertarefa','adiar','adiartarefa','postpone','concluir','concluirtarefa','complete','duplicar','duplicartarefa','registrarvaga','criarvaga','vaga','editarvaga','registrarfollowup','followup','faleihoje','proporexclusao','confirmarexclusao','apagar','apagartarefa','excluir','excluirtarefa','deletar','deletartarefa','limpar','delete','desfazer','undo','auditoria'];
     if (WRITE_NORMS.indexOf(n) >= 0) return runWrite(op, args);
-    var alias = { hoje: 'hoje', today: 'hoje', semana: 'semana', week: 'semana', atrasadas: 'atrasadas', overdue: 'atrasadas', fila: 'fila', queue: 'fila', projetos: 'projetos', projects: 'projetos', contatos: 'contatos', contacts: 'contatos', vagas: 'vagas', jobs: 'vagas', historico: 'historico', history: 'historico', resumo: 'resumo', status: 'resumo', tudo: 'resumo', duplicadas: 'propostaDuplicadas', propostas: 'propostaDuplicadas', propostaduplicadas: 'propostaDuplicadas' };
+    var alias = { hoje: 'hoje', today: 'hoje', semana: 'semana', week: 'semana', atrasadas: 'atrasadas', overdue: 'atrasadas', fila: 'fila', queue: 'fila', projetos: 'projetos', projects: 'projetos', contatos: 'contatos', contacts: 'contatos', vagas: 'vagas', jobs: 'vagas', historico: 'historico', history: 'historico', historicosemana: 'historicoSemana', semanahistorico: 'historicoSemana', resumo: 'resumo', status: 'resumo', tudo: 'resumo', duplicadas: 'propostaDuplicadas', propostas: 'propostaDuplicadas', propostaduplicadas: 'propostaDuplicadas' };
     var sc = alias[n];
     if (!sc) return err('unknown_op', 'Operação desconhecida: ' + op + '. Use capabilities para ver as operações.', { op: op });
     if (sc === 'propostaDuplicadas') return proposeDuplicates();
+    if (sc === 'historicoSemana') return historyWeek(args);
     return list(sc, args);
   }
 
@@ -707,6 +966,8 @@
     concluirTarefa: function (a) { return runWrite('concluirTarefa', a || {}); },
     duplicarTarefa: function (a) { return runWrite('duplicarTarefa', a || {}); },
     registrarVaga: function (a) { return runWrite('registrarVaga', a || {}); },
+    editarVaga: function (a) { return runWrite('editarVaga', a || {}); },
+    registrarFollowUp: function (a) { return runWrite('registrarFollowUp', a || {}); },
     proporExclusao: function (a) { return runWrite('proporExclusao', a || {}); },
     confirmarExclusao: function (a) { return runWrite('confirmarExclusao', a || {}); },
     desfazer: function (a) { return runWrite('desfazer', a || {}); },
@@ -714,8 +975,16 @@
     auditLog: function (a) { return runWrite('auditoria', a || {}); },
     parseText: parseTextCmd,
     summarizeHistory: summarizeHistory,
-    _test: { compactTask: compactTask, weekRange: weekRange, authUser: authUser }
+    weekByWeekday: weekByWeekday,
+    historyWeek: function (opts) {
+      if (rateLimited()) return err('rate_limited', 'Limite de chamadas do modo agente atingido (60/min).');
+      var u = requireAuth(); if (u) return u;
+      return historyWeek(opts || {});
+    },
+    _test: { compactTask: compactTask, weekRange: weekRange, authUser: authUser, jobOut: jobOut, todayData: todayData }
   };
+  // Reenvia auditorias locais ainda não sincronizadas (ex.: criadas offline).
+  try { setTimeout(function () { try { lsGet(AUDIT_KEY, []).filter(function (e) { return e && !e._remote; }).slice(-20).forEach(syncAuditEntry); } catch (e) {} }, 1500); } catch (e) {}
   var root = (typeof window !== 'undefined') ? window : (typeof globalThis !== 'undefined' ? globalThis : this);
   root.ATELIER_AGENT = api;
   if (root) root.__atelierAgent = api;

@@ -573,6 +573,20 @@ function goToTab(id, opts) {
 /* Voltar/avançar do navegador e PWA reaberto. */
 if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('hashchange', () => {
+    // Ponte do agente via link: #/agente?cmd=... abre Config, executa (somente leitura) e mostra o retorno no DOM.
+    try {
+      const hm = String(location.hash || '').match(/^#\/agente\?(.*)$/);
+      if (hm) {
+        const cmd = new URLSearchParams(hm[1]).get('cmd') || '';
+        goToTab('config', {fromHash: true});
+        render();
+        if (cmd) {
+          const ta = document.getElementById('agentCmd'); if (ta) ta.value = cmd;
+          if (typeof agentBridgeRun === 'function') agentBridgeShow(JSON.stringify(agentBridgeRun(cmd), null, 2));
+        }
+        return;
+      }
+    } catch (e) {}
     const id = tabFromHash();
     if (!id || id === tab) return;
     goToTab(id, {fromHash: true});
@@ -2132,7 +2146,7 @@ function cardJob(app) {
   const prospectCta = (app.stage === 'prospect') ? `<div class="prospect-cta"><span style="font-size:12px;color:var(--mu)">Ainda não apliquei.</span><button data-a="jobApply" data-id="${app.id}" title="Marcar como aplicada sem abrir o link">${ico('check')} Apliquei</button></div>` : '';
   const projectBadge = proj ? `<span class="tag" style="color:var(--ok);cursor:pointer" data-a="gotoProject" data-id="${proj.id}">${ico('chevron-down','ico--next')} ${esc(proj.n)}</span>` : '';
   const canConvert = !terminal && (app.stage === 'offer' || app.stage === 'accepted') && !app.projectId;
-  return `<div class="job-card ${terminal?'terminal':''}" style="--c:${themeColor(stage.color)}"><div class="big" style="margin:0 0 2px"><div class="job-title"><span class="job-client">${esc(app.client)}</span>${app.role && app.role!==app.client ? ' — ' + esc(app.role) : ''}</div><span class="stage-badge" style="--c:${themeColor(stage.color)}">${stage.n}</span></div><div class="meta">${prMark(app.priority)}<span class="pr-lbl">${PR[app.priority]}</span>${app.platform?`<span class="tag">${esc(app.platform)}</span>`:''}${app.area?`<span class="tag tag-skill" style="--c:${alive(S.skills).find(s=>s.n===app.area)?.color||'var(--mu)'}">${esc(app.area)}</span>`:''}${app.subarea?`<span class="tag tag-sub">${esc(app.subarea)}</span>`:''}${app.ticket?`<span class="tag">${fmtBRL(app.ticket)}</span>`:''}${!terminal && days>0?`<span class="tag">${days}d na fase</span>`:''}${timeInvested?`<span class="tag tag-time">${ico('timer')} ${fmtMin(timeInvested)}</span>`:''}${app.url?`<a class="tag" href="${esc(app.url)}" target="_blank" rel="noopener noreferrer">vaga ↗</a>`:''}${!terminal?`<span class="score-badge ${scoreClass(score)}">${score}</span>`:''}${projectBadge}</div>${app.contactName||app.contactInfo ? `<div class="meta">${app.contactName?`<span class="tag">${ico('user')} ${esc(app.contactName)}</span>`:''}${app.contactInfo?`<span class="tag">${esc(app.contactInfo)}</span>`:''}</div>` : ''}${fuBadge ? `<div class="job-followup-row">${fuBadge}</div>` : ''}${app.notes ? `<div class="tdesc">${esc(app.notes)}</div>` : ''}${prospectCta}<div class="acts">${!app.url?`<button data-a="jobAddLink" data-id="${app.id}" title="Colar o link desta vaga" aria-label="Adicionar link">+ link</button>`:''}${app.stage==='prospect' && app.url?`<button class="primary" data-a="jobOpenApply" data-id="${app.id}">Abrir e aplicar ↗</button>`:''}<select class="postpone-sel" data-a="jobStage" data-id="${app.id}"><option value="">${terminal?'Reabrir em…':'→ estágio'}</option>${JOB_STAGES.filter(s => s.id !== app.stage).map(s => `<option value="${s.id}">${s.n}</option>`).join('')}</select>${!terminal && app.nextFollowUp?`<button data-a="jobFollowUp" data-id="${app.id}">Falei hoje</button>`:''}${!terminal && !app.linkedTaskId?`<button data-a="jobCreateTask" data-id="${app.id}">+ Tarefa</button>`:''}${canConvert?`<button data-a="jobConvert" data-id="${app.id}" style="background:var(--ok);color:#000">→ Virou projeto</button>`:''}<button data-a="jobDel" data-id="${app.id}" aria-label="Excluir vaga" title="Excluir vaga">${ico('x')}</button></div><details data-eid="${app.id}" ${openEdits.has(app.id)?'open':''}><summary>Editar</summary><div class="form"><label>Cliente<input data-p="${esc(k('client'))}" value="${esc(app.client)}"></label><label>Vaga<input data-p="${esc(k('role'))}" value="${esc(app.role)}"></label><label class="full">Link<input data-p="${esc(k('url'))}" value="${esc(app.url||'')}"></label><label>Contato<input data-p="${esc(k('contactName'))}" value="${esc(app.contactName||'')}"></label><label>Email<input data-p="${esc(k('contactInfo'))}" value="${esc(app.contactInfo||'')}"></label><label>Plataforma<input data-p="${esc(k('platform'))}" list="jobPlatforms" value="${esc(app.platform||'')}"></label><label>Área<select data-p="${esc(k('area'))}"><option value="">—</option>${jobAreaOptions(app.area).map(a => `<option value="${esc(a)}" ${app.area===a?'selected':''}>${esc(a)}</option>`).join('')}</select></label><label>Subárea<input data-p="${esc(k('subarea'))}" list="jobSubareas" value="${esc(app.subarea||'')}"></label><label>Ticket<input type="number" data-p="${esc(k('ticket'))}" value="${app.ticket||0}"></label><label>Prioridade<select data-p="${esc(k('priority'))}">${selOptions(PR.map((x,i)=>[i,x]), app.priority)}</select></label><label>Follow-up<input type="date" data-p="${esc(k('nextFollowUp'))}" value="${esc(app.nextFollowUp||'')}"></label><label class="full">Notas<textarea data-p="${esc(k('notes'))}" rows="2">${esc(app.notes||'')}</textarea></label></div></details></div>`;
+  return `<div class="job-card ${terminal?'terminal':''}" style="--c:${themeColor(stage.color)}"><div class="big" style="margin:0 0 2px"><div class="job-title"><span class="job-client">${esc(app.client)}</span>${app.role && app.role!==app.client ? ' — ' + esc(app.role) : ''}</div><span class="stage-badge" style="--c:${themeColor(stage.color)}">${stage.n}</span></div><div class="meta">${prMark(app.priority)}<span class="pr-lbl">${PR[app.priority]}</span>${app.platform?`<span class="tag">${esc(app.platform)}</span>`:''}${app.area?`<span class="tag tag-skill" style="--c:${alive(S.skills).find(s=>s.n===app.area)?.color||'var(--mu)'}">${esc(app.area)}</span>`:''}${app.subarea?`<span class="tag tag-sub">${esc(app.subarea)}</span>`:''}${app.ticket?`<span class="tag">${fmtBRL(app.ticket)}</span>`:''}${!terminal && days>0?`<span class="tag">${days}d na fase</span>`:''}${timeInvested?`<span class="tag tag-time">${ico('timer')} ${fmtMin(timeInvested)}</span>`:''}${app.url?`<a class="tag" href="${esc(app.url)}" target="_blank" rel="noopener noreferrer">vaga ↗</a>`:''}${!terminal?`<span class="score-badge ${scoreClass(score)}">${score}</span>`:''}${projectBadge}</div>${app.contactName||app.contactInfo ? `<div class="meta">${app.contactName?`<span class="tag">${ico('user')} ${esc(app.contactName)}</span>`:''}${app.contactInfo?`<span class="tag">${esc(app.contactInfo)}</span>`:''}</div>` : ''}${(app.lastContact || app.followUpsDone) ? `<div class="meta"><span class="tag">último contato ${esc(app.lastContact || '—')}</span><span class="tag">${esc(app.followUpsDone || 0)} follow-up(s)</span></div>` : ''}${fuBadge ? `<div class="job-followup-row">${fuBadge}</div>` : ''}${app.notes ? `<div class="tdesc">${esc(app.notes)}</div>` : ''}${prospectCta}<div class="acts">${!app.url?`<button data-a="jobAddLink" data-id="${app.id}" title="Colar o link desta vaga" aria-label="Adicionar link">+ link</button>`:''}${app.stage==='prospect' && app.url?`<button class="primary" data-a="jobOpenApply" data-id="${app.id}">Abrir e aplicar ↗</button>`:''}<select class="postpone-sel" data-a="jobStage" data-id="${app.id}"><option value="">${terminal?'Reabrir em…':'→ estágio'}</option>${JOB_STAGES.filter(s => s.id !== app.stage).map(s => `<option value="${s.id}">${s.n}</option>`).join('')}</select>${!terminal && app.nextFollowUp?`<button data-a="jobFollowUp" data-id="${app.id}">Falei hoje</button>`:''}${!terminal && !app.linkedTaskId?`<button data-a="jobCreateTask" data-id="${app.id}">+ Tarefa</button>`:''}${canConvert?`<button data-a="jobConvert" data-id="${app.id}" style="background:var(--ok);color:#000">→ Virou projeto</button>`:''}<button data-a="jobDel" data-id="${app.id}" aria-label="Excluir vaga" title="Excluir vaga">${ico('x')}</button></div><details data-eid="${app.id}" ${openEdits.has(app.id)?'open':''}><summary>Editar</summary><div class="form"><label>Cliente<input data-p="${esc(k('client'))}" value="${esc(app.client)}"></label><label>Vaga<input data-p="${esc(k('role'))}" value="${esc(app.role)}"></label><label class="full">Link<input data-p="${esc(k('url'))}" value="${esc(app.url||'')}"></label><label>Contato<input data-p="${esc(k('contactName'))}" value="${esc(app.contactName||'')}"></label><label>Email<input data-p="${esc(k('contactInfo'))}" value="${esc(app.contactInfo||'')}"></label><label>Plataforma<input data-p="${esc(k('platform'))}" list="jobPlatforms" value="${esc(app.platform||'')}"></label><label>Área<select data-p="${esc(k('area'))}"><option value="">—</option>${jobAreaOptions(app.area).map(a => `<option value="${esc(a)}" ${app.area===a?'selected':''}>${esc(a)}</option>`).join('')}</select></label><label>Subárea<input data-p="${esc(k('subarea'))}" list="jobSubareas" value="${esc(app.subarea||'')}"></label><label>Ticket<input type="number" data-p="${esc(k('ticket'))}" value="${app.ticket||0}"></label><label>Prioridade<select data-p="${esc(k('priority'))}">${selOptions(PR.map((x,i)=>[i,x]), app.priority)}</select></label><label>Follow-up<input type="date" data-p="${esc(k('nextFollowUp'))}" value="${esc(app.nextFollowUp||'')}"></label><label>Último contato<input type="date" data-p="${esc(k('lastContact'))}" value="${esc(app.lastContact||'')}"></label><label>Follow-ups feitos<input type="number" min="0" step="1" data-p="${esc(k('followUpsDone'))}" value="${esc(app.followUpsDone ?? '')}" placeholder="auto"></label><label class="full">Notas<textarea data-p="${esc(k('notes'))}" rows="2">${esc(app.notes||'')}</textarea></label></div></details></div>`;
 }
 
 let projAddOpen = false;
@@ -2503,6 +2517,13 @@ function viewHistory() {
   const sumByDay = {};
   if (histSum) histSum.byDay.forEach(x => { sumByDay[x.date] = x; });
   const histSummaryHtml = histSum && filtered.length ? `<div class="history-summary" data-testid="history-summary"><div class="history-summary-title">Resumo do período</div>${histSum.byProject.length ? `<div class="history-summary-group"><span class="history-summary-label">Por projeto</span>${histSum.byProject.map(p => `<span class="tag">${esc(p.name)} · ${p.tasks} ${p.tasks===1?'tarefa':'tarefas'}${p.minutes?' · '+fmtMin(p.minutes):''}${p.xp?' · +'+p.xp+' XP':''}</span>`).join('')}</div>` : ''}${histSum.byArea.length ? `<div class="history-summary-group"><span class="history-summary-label">Avulsas por área</span>${histSum.byArea.map(a => `<span class="tag">${esc(a.label)} · ${a.tasks} ${a.tasks===1?'tarefa':'tarefas'}${a.minutes?' · '+fmtMin(a.minutes):''}${a.xp?' · +'+a.xp+' XP':''}</span>`).join('')}</div>` : ''}</div>` : '';
+  // Semana dividida por dia da semana (seg–dom) — MESMA função do agente (weekByWeekday).
+  // Segue a navegação de semanas da barra acima (reportWeekOffset; padrão = semana atual)
+  // e é independente do filtro 7/30d/Tudo da lista abaixo.
+  const histWeek = (typeof window !== 'undefined' && window.ATELIER_AGENT && window.ATELIER_AGENT.weekByWeekday) ? window.ATELIER_AGENT.weekByWeekday(S.tasks, range.start) : null;
+  const hwMaxMin = histWeek ? Math.max(1, ...histWeek.days.map(x => x.minutes)) : 1;
+  const hwMin = m => m ? fmtMin(m) : '0min';
+  const weekHtml = histWeek ? `<div class="history-week" data-testid="history-week"><div class="history-week-title">Semana por dia <span>${range.start.split('-').reverse().join('/')} – ${range.end.split('-').reverse().join('/')}</span></div>${histWeek.days.map(d => { const isToday = d.date === iso(new Date()); const pct = Math.round((d.minutes / hwMaxMin) * 100); return `<div class="history-week-row${isToday ? ' today' : ''}"><span class="hw-day">${d.weekdayName} ${d.date.split('-')[2]}</span><span class="hw-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="hw-nums">${d.tasks} tarefa${d.tasks === 1 ? '' : 's'} · ${hwMin(d.minutes)} · +${d.xp} XP</span></div>`; }).join('')}<div class="history-week-avg">Média por dia (7 dias): ${histWeek.totals.tasks} tarefas · ${hwMin(histWeek.totals.minutes)} · +${histWeek.totals.xp} XP${histWeek.activeDays ? ' · ' + histWeek.activeDays + ' dia(s) ativo(s)' : ''}</div></div>` : '';
   const knownHtml = days.length ? days.map(d => { const ds = sumByDay[d]; const dsTxt = ds ? ` · ${fmtMin(ds.minutes)}${ds.xp?' · +'+ds.xp+' XP':''}` : ''; return `<div class="history-day"><div class="history-day-header"><b>${d.split('-').reverse().join('/')}</b><span class="msg" style="margin:0">${byDay[d].length} registro${byDay[d].length!==1?'s':''}${dsTxt}</span></div>${byDay[d].map(entry => historyEntryHTML(entry, d, logsByTask)).join('')}</div>`; }).join('') : '';
   const unknownHtml = unknown.length ? `<div class="history-day history-day--unknown"><div class="history-day-header"><b>Data desconhecida</b><span class="msg" style="margin:0">${unknown.length} registro${unknown.length!==1?'s':''} · concluídas sem data registrada</span></div>${unknown.map(t => historyEntryHTML({type:'task', t}, 'unknown', logsByTask)).join('')}</div>` : '';
   const daysHtml = knownHtml || unknownHtml ? `<div class="history-days">${knownHtml}${unknownHtml}</div>` : '';
@@ -2516,6 +2537,7 @@ function viewHistory() {
     <div class="filter-bar" style="flex-wrap:wrap"><button data-a="histFilter" data-v="7d" class="${historyFilter==='7d'?'on':''}">7 dias</button><button data-a="histFilter" data-v="30d" class="${historyFilter==='30d'?'on':''}">30 dias</button><button data-a="histFilter" data-v="all" class="${historyFilter==='all'?'on':''}">Tudo</button></div>
     <div class="stats"><span>${filtered.length} tarefa${filtered.length!==1?'s':''}</span><span>Tempo: <b>${fmtMin(totalMin)}</b></span><span>XP: <b>${totalXp}</b></span></div>
     ${histSummaryHtml}
+    ${weekHtml}
     ${daysHtml}
     ${!days.length && !unknown.length ? `<div class="msg empty-motif">${motif()}<span>Nenhuma tarefa concluída no período.</span></div>` : ''}`;
 }
@@ -3002,6 +3024,43 @@ function renderTrashSection() {
     ${items.length ? `<div class="acts" style="margin-top:8px"><button data-a="trashEmpty" style="background:var(--er);color:#fff;border-color:var(--er)">Esvaziar lixo</button></div>` : ''}
   </div>`;
 }
+/* --- PONTE DO AGENTE NA TELA (somente leitura) ---
+   Campo de comando + Executar → ATELIER_AGENT.execute; saída JSON em <pre>
+   real no DOM (texto, não canvas) + Copiar retorno. Escrita pela ponte é
+   bloqueada aqui (read_only_bridge); pelo console/MCP logado, segue auditada. */
+function agentBridgeInfo() {
+  let email = '';
+  try { const st = (typeof window !== 'undefined' && window.__auth && window.__auth.getState) ? window.__auth.getState() : null; if (st && st.user) email = st.user.email || st.user.id || ''; } catch (e) {}
+  let sync = '';
+  try { const ss = (typeof window !== 'undefined' && window.__sync && window.__sync.getState) ? window.__sync.getState() : null; if (ss) sync = (ss.stateLabel || ss.status || '') + (ss.pending != null ? ' · ' + ss.pending + ' pendente(s)' : '') + (ss.lastSyncAt ? ' · última sync ' + new Date(ss.lastSyncAt).toLocaleString('pt-BR') : ''); } catch (e) {}
+  return { email, sync };
+}
+function agentBridgeSection() {
+  const info = agentBridgeInfo();
+  const out = (typeof window !== 'undefined' && window.__agentBridgeOut) || '';
+  return `<div class="section-group" data-testid="agent-bridge"><h3 style="margin-top:0">Agente (IA)</h3><div class="msg" data-testid="agent-account">Conta: <b>${esc(info.email || 'sem login')}</b>${info.sync ? ' · Sync: ' + esc(info.sync) : ''}</div><div class="msg" style="font-size:11.5px">Somente leitura. Ex.: <code>[ATELIER:HOJE]</code> · <code>[ATELIER:VAGAS followup=vencido]</code> · <code>[ATELIER:HISTORICO dias=7]</code> · JSON <code>{"op":"hoje","args":{}}</code></div><label class="full">Comando do agente<textarea id="agentCmd" rows="2" data-testid="agent-cmd" placeholder="[ATELIER:HOJE]"></textarea></label><div class="acts" style="margin-top:8px"><button data-a="agentExec" data-testid="agent-exec">Executar</button><button data-a="agentCopy" id="agentCopyBtn" data-testid="agent-copy" ${out ? '' : 'disabled'}>Copiar retorno</button></div><pre id="agentOut" class="agent-out" data-testid="agent-out" role="status" aria-live="polite">${esc(out)}</pre></div>`;
+}
+function agentBridgeRun(raw) {
+  raw = String(raw || '').trim();
+  const fail = (code, message) => ({ ok: false, error: { code, message } });
+  if (!raw) return fail('invalid_args', 'Cole um comando do agente, por exemplo [ATELIER:HOJE].');
+  const AG = (typeof window !== 'undefined') ? window.ATELIER_AGENT : null;
+  if (!AG || typeof AG.execute !== 'function') return fail('agent_unavailable', 'Modo agente indisponível nesta tela.');
+  let op = '', cmd = raw;
+  try {
+    if (raw.startsWith('{')) { cmd = JSON.parse(raw); op = cmd.op || cmd.command || ''; }
+    else { const p = (typeof AG.parseText === 'function') ? AG.parseText(raw) : null; op = p ? p.op : ''; }
+  } catch (e) { return fail('invalid_args', 'Comando inválido: ' + e.message); }
+  const WRITE = ['criar','criartarefa','tarefa','create','editar','editartarefa','editarvaga','mover','moverdata','movertarefa','adiar','adiartarefa','postpone','concluir','concluirtarefa','complete','duplicar','duplicartarefa','registrarvaga','criarvaga','vaga','registrarfollowup','followup','faleihoje','proporexclusao','confirmarexclusao','apagar','apagartarefa','excluir','excluirtarefa','deletar','deletartarefa','limpar','delete','desfazer','undo'];
+  const n = String(op || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (WRITE.indexOf(n) >= 0) return fail('read_only_bridge', 'A ponte da UI é somente leitura. Para escrever, use o console/MCP com o app logado (operação auditada).');
+  return AG.execute(cmd);
+}
+function agentBridgeShow(text) {
+  try { window.__agentBridgeOut = text || ''; } catch (e) {}
+  const el = document.getElementById('agentOut'); if (el) el.textContent = text || '';
+  const b = document.getElementById('agentCopyBtn'); if (b) b.disabled = !text;
+}
 function viewConfig() {
   const jsonStr = JSON.stringify(S, null, 1);
   const currentTheme = S.cfg.theme || 'obsidian';
@@ -3028,6 +3087,8 @@ function viewConfig() {
     ${typeof authSection === 'function' ? authSection() : ''}
 
     ${typeof syncSection === 'function' ? syncSection() : ''}
+
+    ${agentBridgeSection()}
 
     <div class="section-group"><h3 style="margin-top:0">Aparência</h3><div class="msg" style="margin-bottom:10px">O tema altera fundo, superfícies e cores de destaque.</div>${renderThemePreview()}<div class="theme-grid">${themeCards}</div>${customRow}${paletteRow}</div>
 

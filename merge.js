@@ -172,7 +172,7 @@
       area: str(r.area), subarea: str(r.subarea), ticket: num(r.ticket, 0), priority: num(r.priority, 1),
       notes: str(r.notes), stage: str(r.stage, 'prospect'), stageHistory: arr(r.stage_history),
       foundAt: isoMs(r.found_at) || Date.now(), appliedAt: isoMs(r.applied_at), firstResponseAt: isoMs(r.first_response_at),
-      nextFollowUp: nullStr(r.next_follow_up) || '', lastInteractionAt: isoMs(r.last_interaction_at),
+      nextFollowUp: nullStr(r.next_follow_up) || '', lastContact: nullStr(r.last_contact) || (r.last_interaction_at ? fmtLocal(new Date(r.last_interaction_at)) : ''), followUpsDone: (r.follow_ups_done == null ? arr(r.interactions).length : num(r.follow_ups_done, 0)), lastInteractionAt: isoMs(r.last_interaction_at),
       linkedTaskId: nullStr(r.linked_task_id) || '', projectId: nullStr(r.project_id) || '', interactions: arr(r.interactions),
       deletedAt: isoMs(r.deleted_at), createdAt: isoMs(r.created_at) || Date.now(), updatedAt: num(r.client_updated_at, 0)
     };
@@ -323,6 +323,11 @@
     var merged = Object.assign({}, base);
     merged.interactions = unionById(local.interactions, remote.interactions, interactionKey);
     merged.stageHistory = unionById(local.stageHistory, remote.stageHistory, stageKey);
+    /* follow-up: contador monotônico (nunca cai no merge, como o XP) e último
+       contato = a data mais recente conhecida entre as duas cópias. */
+    merged.followUpsDone = Math.max(num(local.followUpsDone, 0) || 0, num(remote.followUpsDone, 0) || 0, merged.interactions.length);
+    var lc = [local.lastContact || '', remote.lastContact || ''].sort().pop();
+    if (lc) merged.lastContact = lc;
     return merged;
   }
 

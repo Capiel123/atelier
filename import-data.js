@@ -98,7 +98,7 @@
       area: text(a.area), subarea: text(a.subarea), ticket: num(a.ticket, 0), priority: int(a.priority, 1),
       notes: text(a.notes), stage: text(a.stage, 'prospect'), stage_history: arr(a.stageHistory),
       found_at: iso(a.foundAt) || new Date().toISOString(), applied_at: iso(a.appliedAt), first_response_at: iso(a.firstResponseAt),
-      next_follow_up: nullStr(a.nextFollowUp), last_interaction_at: iso(a.lastInteractionAt),
+      next_follow_up: nullStr(a.nextFollowUp), last_contact: nullStr(a.lastContact) || (a.lastInteractionAt ? iso(a.lastInteractionAt).slice(0, 10) : null), follow_ups_done: int((typeof a.followUpsDone === 'number' && isFinite(a.followUpsDone)) ? a.followUpsDone : arr(a.interactions).length, 0), last_interaction_at: iso(a.lastInteractionAt),
       linked_task_id: nullStr(a.linkedTaskId), project_id: nullStr(a.projectId), interactions: arr(a.interactions),
       deleted_at: iso(a.deletedAt), client_updated_at: int(a.updatedAt, 0)
     };
