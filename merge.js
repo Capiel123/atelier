@@ -131,7 +131,14 @@
       subs: arr(r.subs), logs: logs, xpClaimed: !!r.xp_claimed,
       type: str(r.type), color: str(r.color), labels: arr(r.labels),
       createdAt: isoMs(r.created_at) || Date.now(), updatedAt: num(r.client_updated_at, 0),
-      postponedCount: num(r.postponed_count, 0), lastPostponedAt: isoMs(r.last_postponed_at), deletedAt: isoMs(r.deleted_at)
+      postponedCount: num(r.postponed_count, 0), lastPostponedAt: isoMs(r.last_postponed_at), deletedAt: isoMs(r.deleted_at),
+      recurrence: (function () {
+        var rec = r.recurrence;
+        if (typeof rec === 'string') { try { rec = JSON.parse(rec); } catch (e) { rec = null; } }
+        if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return null;
+        if (typeof normRecurrence === 'function') return normRecurrence(rec);
+        return (['daily', 'weekly', 'monthly'].indexOf(rec.freq) >= 0) ? rec : null;
+      })()
     };
   }
   function fromProject(r) {

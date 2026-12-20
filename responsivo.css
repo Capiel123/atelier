@@ -1473,3 +1473,26 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   #agentCmd{min-height:48px}
   .nav-area,.bottom-nav button{min-height:48px}
 }
+
+/* =========================================================
+   v191 — COPIAR/COLAR E REPETIÇÃO NO MOBILE (alvos ≥ 38–40px,
+   inputs com 16px para o iOS não dar zoom; faixa de colar quebra
+   em duas linhas para o botão ocupar a largura e ser fácil de tocar)
+   ========================================================= */
+@media(max-width:640px){
+  .clip-bar{padding:7px 8px;gap:6px;font-size:12.5px}
+  .clip-bar-text{flex-basis:100%;order:-1;white-space:normal;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}
+  .clip-bar-paste{flex:1;justify-content:center;min-height:42px;font-size:13px}
+  .clip-bar-x{min-width:40px;min-height:40px;justify-content:center;border:1px solid var(--bd)}
+  .act-menu-panel .copy-menu-row button,.queue-copy button,.queue-body .more-sub>summary{min-height:40px;font-size:13px}
+  .act-menu-panel .copy-menu-days button{min-height:38px;font-size:13px}
+  .copy-menu .act-menu-panel{min-width:204px}
+  .task-more-menu .act-menu-panel{min-width:min(232px,calc(100vw - 16px))}
+  .repeat-presets button{min-height:40px;font-size:13px}
+  .repeat-field{font-size:12px}
+  .repeat-field input,.repeat-field select{min-height:40px;font-size:16px}
+  .repeat-field input[type="number"]{width:62px}
+  .repeat-actions button{min-height:40px;font-size:13px}
+  .queue-copy{width:100%}
+  .queue-copy button{flex:1;justify-content:center}
+}

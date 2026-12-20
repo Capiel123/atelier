@@ -6,7 +6,7 @@
 
 /* --- AÇÕES QUE MUTAM S (disparam snapshot para Ctrl+Z) --- */
 // 💡 Se criar uma nova ação que altere S, adicione o nome aqui — senão o undo não pega.
-const MUTATING_ACTIONS = new Set(['tog','stog','log','del','sdel','subUp','subDown','cp','clrDone','focusCompleteYes','focusDone','padd','paddCourse','evalAdd','evalDel','pdel','gadd','gdel','skillAdd','skillArch','skillRestore','cAdd','cDel','cArchive','cmdAdd','cmdAddFull','cmdDel','cmdUp','cmdDown','setTaskColor','setnext','moveUp','moveDown','setEnergy','postpone','moveToDay','qa','bulk','qaJob','jobAddFull','jobAreaAdd','jobAreaDel','jobSubareaAdd','jobSubareaDel','jobPlatformAdd','jobPlatformDel','jobStage','jobApply','jobFollowUp','jobOpenApply','jobBulkAdd','jobCreateTask','jobDel','reviewJobFollowUp','reviewJobSnooze','reviewComplete','reviewArchive','reviewArchiveProj','reviewContactDone','reviewContactSnooze','reviewSavePriority','contactSend','contactReceive','contactSnooze','contactUnsnooze','contactClearWaiting','contactLog','contactOrbitFav','contactCycleInvest','snoozeApply','toggleTagFilter','clearTagFilter','setTheme','clearCustomAccent','logoRemove','focusDurAdd','focusDurRem','clientAdd','clientDel','pcomplete','puncomplete','histReopen','histCopy','histDel','workLogSave','pgadd','pgtog','pgdel','pgup','pgdown','areaAdd','areaArch','trashRestore','trashDelete','trashEmpty','contactConvert','jobConvert','contactsCompact','closeFocusStop','closeFocusConfirm','focusStopAndStartHere','toggleSection','resetXp','aiTaskSave','showClearedDone','completeActiveTask']);
+const MUTATING_ACTIONS = new Set(['tog','stog','log','del','sdel','subUp','subDown','cp','clrDone','focusCompleteYes','focusDone','padd','paddCourse','evalAdd','evalDel','pdel','gadd','gdel','skillAdd','skillArch','skillRestore','cAdd','cDel','cArchive','cmdAdd','cmdAddFull','cmdDel','cmdUp','cmdDown','setTaskColor','setnext','moveUp','moveDown','setEnergy','postpone','moveToDay','qa','bulk','qaJob','jobAddFull','jobAreaAdd','jobAreaDel','jobSubareaAdd','jobSubareaDel','jobPlatformAdd','jobPlatformDel','jobStage','jobApply','jobFollowUp','jobOpenApply','jobBulkAdd','jobCreateTask','jobDel','reviewJobFollowUp','reviewJobSnooze','reviewComplete','reviewArchive','reviewArchiveProj','reviewContactDone','reviewContactSnooze','reviewSavePriority','contactSend','contactReceive','contactSnooze','contactUnsnooze','contactClearWaiting','contactLog','contactOrbitFav','contactCycleInvest','snoozeApply','toggleTagFilter','clearTagFilter','setTheme','clearCustomAccent','logoRemove','focusDurAdd','focusDurRem','clientAdd','clientDel','pcomplete','puncomplete','histReopen','histCopy','histDel','workLogSave','pgadd','pgtog','pgdel','pgup','pgdown','areaAdd','areaArch','trashRestore','trashDelete','trashEmpty','contactConvert','jobConvert','contactsCompact','closeFocusStop','closeFocusConfirm','focusStopAndStartHere','toggleSection','resetXp','aiTaskSave','showClearedDone','completeActiveTask','pasteTask','pasteThisDay','setRepeat','applyRepeat','stopRepeat']);
 
 /* Proteção contra perda de clique em botões [data-a] quando um input/edit
    em foco dispara blur/change/focusout com render() entre pointerdown e click. */
@@ -26,6 +26,19 @@ function markPointerAction(ev) {
 document.addEventListener('pointerdown', markPointerAction, true);
 document.addEventListener('mousedown', markPointerAction, true);
 
+/* v191 — cartão sob o ponteiro: alvo do Ctrl+C sem precisar clicar. */
+document.addEventListener('pointerover', ev => {
+  const card = ev.target && ev.target.closest && ev.target.closest('.card[data-card]');
+  if (card && card.dataset.card) hoveredTaskId = card.dataset.card;
+});
+document.addEventListener('pointerout', ev => {
+  const card = ev.target && ev.target.closest && ev.target.closest('.card[data-card]');
+  if (!card) return;
+  const to = ev.relatedTarget;
+  if (to && card.contains(to)) return;
+  if (hoveredTaskId === card.dataset.card) hoveredTaskId = null;
+});
+
 /* v179 — guarda de idempotência contra duplo disparo imediato no mobile
    (duplo toque em + / Agendar para / Enter + click em teclados IME). */
 let _lastSubmitGuard = { key: '', at: 0 };
@@ -35,6 +48,40 @@ function isDuplicateSubmit(key, windowMs) {
   if (key && _lastSubmitGuard.key === key && (now - _lastSubmitGuard.at) < win) return true;
   _lastSubmitGuard = { key: String(key || ''), at: now };
   return false;
+}
+
+/* v191 — aplica a repetição a uma tarefa e, se ela já estiver concluída e
+   não houver ocorrência futura pendente na série, cria a próxima na hora.
+   Usado pelos botões do menu ⋮ (presets e formulário "Aplicar"). */
+function applyTaskRepeat(t, input) {
+  if (!t) return {ok: false, error: 'not_found'};
+  const parsed = (typeof recurrenceFromInput === 'function') ? recurrenceFromInput(input) : {ok: false, error: 'unavailable'};
+  if (!parsed.ok) return parsed;
+  const res = (typeof setTaskRecurrence === 'function') ? setTaskRecurrence(t, parsed) : null;
+  if (!res || !res.ok) return res || {ok: false, error: 'invalid'};
+  let made = null;
+  try {
+    if (t.done && !(typeof pendingSeriesSiblings === 'function' ? pendingSeriesSiblings(t).length : 0)) made = createNextOccurrence(t);
+  } catch (e) { made = null; }
+  return {ok: true, made, rec: t.recurrence};
+}
+/* Dia de destino para colar no contexto atual: dia aberto na semana ou Fila. */
+function currentPasteTarget() {
+  if (typeof tab !== 'undefined' && tab === 'q') return '';
+  return isoForWeekday(day, viewRefDate());
+}
+/* v191b — seleção visível da tarefa: clique/toque marca o cartão; Ctrl+C copia
+   a seleção (o selo "Selecionada" aparece no cartão e sobrevive ao render). */
+function setSelectedTask(id) {
+  id = id || '';
+  if (selectedTaskId === id) return;
+  selectedTaskId = id || null;
+  document.querySelectorAll('.card[data-card]').forEach(card => {
+    const on = !!id && card.dataset.card === id;
+    card.classList.toggle('selected', on);
+    if (on) card.setAttribute('data-selected', 'true');
+    else card.removeAttribute('data-selected');
+  });
 }
 
 /* --- NAVEGAÇÃO POR ÁREA (R3) ---
@@ -136,6 +183,12 @@ document.addEventListener('click', ev => {
   // v171 — o flyout do rail vive em #subnav; escolher um destino também devolve o foco à sidebar.
   const fromFlyout = !!(btn.closest && btn.closest('#subnav.side-flyout'));
   const t = id && T(id); const c = id && S.contacts.find(x => x.id === id);
+  // v191: o cartão tocado vira o alvo selecionado visível (e último alvo do Ctrl+C).
+  const _cardHit = ev.target.closest && ev.target.closest('.card[data-card]');
+  if (_cardHit && _cardHit.dataset.card) {
+    hoveredTaskId = _cardHit.dataset.card;
+    setSelectedTask(_cardHit.dataset.card);
+  }
 
   // Card da Fila: alterna só quando o clique não é em controle interno nem no corpo expandido
   if (a === 'toggleQueueCard' && ev.target.closest('.queue-body, input, textarea, select, button, a, label, summary, [contenteditable="true"]')) { finishDeferred(); return; }
@@ -456,7 +509,7 @@ document.addEventListener('click', ev => {
     }
     case 'toggleQueueCard': {
       if (!id) break;
-      selectedTaskId = id;
+      setSelectedTask(id);
       if (expandedTasks.has(id)) expandedTasks.delete(id);
       else {expandedTasks.add(id);} // v119: preserva o recolhimento de Fases ao reabrir
       if (typeof refreshTaskCard === 'function' && refreshTaskCard(id)) return;
@@ -499,7 +552,7 @@ document.addEventListener('click', ev => {
     }
     case 'selectTask': {
       if (!id) break;
-      selectedTaskId = id;
+      setSelectedTask(id);
       refreshTaskList();
       return;
     }
@@ -637,7 +690,7 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'histReopen': {const tt = T(id); if (tt && tt.done) {tt.done = false; tt.doneAt = Date.now(); touch(tt); toast('Tarefa reaberta');} break;}
-    case 'histCopy': {const tt = T(id); if (!tt) return; const copy = {...tt, id: uid(), done: false, doneAt: null, xpClaimed: false, next: false, order: 0, spent: 0, logs: [], skills: Array.isArray(tt.skills)?[...tt.skills]:[], labels: Array.isArray(tt.labels)?[...tt.labels]:[], subs: (tt.subs||[]).filter(sb => !sb.deletedAt).map(sb => ({...sb, id: uid(), d:false, xpClaimed:false, logs:[], deletedAt:null})), day: todayI(), scheduled_date: iso(new Date()), createdAt: Date.now(), updatedAt: Date.now(), postponedCount: 0}; S.tasks.push(copy); toast('Copiada para hoje'); break;}
+    case 'histCopy': {const tt = T(id); if (!tt) return; const copy = {...tt, id: uid(), done: false, doneAt: null, xpClaimed: false, next: false, order: 0, spent: 0, logs: [], skills: Array.isArray(tt.skills)?[...tt.skills]:[], labels: Array.isArray(tt.labels)?[...tt.labels]:[], subs: (tt.subs||[]).filter(sb => !sb.deletedAt).map(sb => ({...sb, id: uid(), d:false, xpClaimed:false, logs:[], deletedAt:null})), day: todayI(), scheduled_date: iso(new Date()), recurrence: null, createdAt: Date.now(), updatedAt: Date.now(), postponedCount: 0}; S.tasks.push(copy); toast('Copiada para hoje'); break;}
     case 'histDel': if (!confirm('Excluir tarefa permanentemente do histórico?')) return; if (window.__sync && window.__sync.markDeleted) window.__sync.markDeleted('tasks', id); S.tasks = S.tasks.filter(x => x.id !== id); if (focusTaskId === id) { focusTaskId = null; document.getElementById('focusOverlay')?.remove(); } break;
     case 'earnFilter': earningsFilter = btn.dataset.v; render(); return;
     case 'histFilter': historyFilter = btn.dataset.v; render(); return;
@@ -668,6 +721,7 @@ document.addEventListener('click', ev => {
           toast('Concluída (sem XP)');
         }
         awardTaskXp(t);
+        try { createNextOccurrence(t); } catch (e) {}
         if (S.timer && S.timer.taskId === t.id) stopTimer();
         if (focusTaskId === taskId) closeFocus();
         save();
@@ -728,7 +782,62 @@ document.addEventListener('click', ev => {
     case 'setnext': if (!t) break; if (t.next) {t.next = false; touch(t);} else {S.tasks.forEach(x => {if (x.next) {x.next = false; touch(x);}}); t.next = true; touch(t); toast('⭐');} break;
     case 'moveUp': case 'moveDown': if (!t) break; reorderTask(t, a === 'moveUp' ? -1 : 1); return;
     case 'setTaskColor': if (!t) break; t.color = btn.dataset.color || ''; touch(t); break;
-    case 'cp': {if (!t) break; if (isDuplicateSubmit('cp:' + id + ':' + i, 500)) return; const copy = {...t, id: uid(), done:false, doneAt:null, xpClaimed:false, next:false, order:0, spent:0, logs:[], skills: Array.isArray(t.skills)?[...t.skills]:[], labels: Array.isArray(t.labels)?[...t.labels]:[], subs: (t.subs||[]).filter(sb => !sb.deletedAt).map(sb => ({...sb, id: uid(), d:false, xpClaimed:false, logs:[], deletedAt:null})), day: i === 'q' ? null : +i, scheduled_date: i === 'q' ? '' : isoForWeekday(+i, viewRefDate()), createdAt: Date.now(), updatedAt: Date.now(), postponedCount: 0}; copy.order = dayTasks(copy.day).length; S.tasks.push(copy); toast(tab === 'q' ? (i === 'q' ? 'Duplicada na Fila' : 'Duplicada para ' + DAYS[+i] + ' · original na Fila') : 'Copiada'); break;}
+    case 'cp': {
+      if (!t) break;
+      if (isDuplicateSubmit('cp:' + id + ':' + i, 500)) return;
+      const targetIso = i === 'q' ? '' : isoForWeekday(+i, viewRefDate());
+      const copy = (typeof duplicateTaskTo === 'function') ? duplicateTaskTo(t, targetIso, {keepRecurrence: false}) : null;
+      if (!copy) break;
+      toast(tab === 'q' ? (i === 'q' ? 'Duplicada na Fila' : 'Duplicada para ' + DAYS[+i] + ' · original na Fila') : 'Copiada');
+      break;
+    }
+    case 'copyTask': {
+      if (!t) break;
+      if (!copyTaskToClipboard(t)) break;
+      toast('Copiada · Ctrl+V cola no dia aberto, ou use ⋮ › Copiar');
+      render();
+      return;
+    }
+    case 'clearClip': clearTaskClipboard(); render(); return;
+    case 'pasteTask': case 'pasteThisDay': {
+      let target;
+      if (a === 'pasteThisDay') target = currentPasteTarget();
+      else target = (btn.dataset.d != null) ? btn.dataset.d : currentPasteTarget();
+      if (target && !isIsoDate(target)) break;
+      const copy = pasteTaskClip(target);
+      if (!copy) { toast('Nada copiado ainda — use Copiar ou Ctrl+C', true); break; }
+      toast('Colada em ' + pasteDateLabel(target));
+      break;
+    }
+    case 'setRepeat': {
+      if (!t) break;
+      const res = applyTaskRepeat(t, {freq: btn.dataset.freq, interval: parseInt(btn.dataset.interval, 10) || 1});
+      if (!res.ok) { toast('Repetição inválida', true); return; }
+      toast(res.made ? 'Próxima criada em ' + fmtPtBrDate(taskDate(res.made)) : 'Repete: ' + recurrenceLabel(res.rec));
+      break;
+    }
+    case 'applyRepeat': {
+      if (!t) break;
+      const panel = btn.closest('.repeat-panel') || btn.closest('.act-menu-panel') || btn.closest('.queue-body');
+      const q = sel => panel ? panel.querySelector(sel) : null;
+      const freqEl = q('[data-repeat-freq]'), ivEl = q('[data-repeat-interval]'), untilEl = q('[data-repeat-until]');
+      const until = untilEl ? String(untilEl.value || '').trim() : '';
+      if (until && !isIsoDate(until)) { toast('Data "até" inválida', true); return; }
+      const res = applyTaskRepeat(t, {freq: freqEl ? freqEl.value : 'weekly', intervalo: ivEl ? ivEl.value : 1, ate: until});
+      if (!res.ok) {
+        const msg = res.error === 'invalid_interval' ? 'Intervalo deve ser de 1 a 52' : (res.error === 'until_before_start' ? 'A data "até" precisa ser hoje ou depois' : 'Repetição inválida');
+        toast(msg, true);
+        return;
+      }
+      toast(res.made ? 'Próxima criada em ' + fmtPtBrDate(taskDate(res.made)) : 'Repete: ' + recurrenceLabel(res.rec));
+      break;
+    }
+    case 'stopRepeat': {
+      if (!t) break;
+      const stopped = stopTaskRecurrence(t);
+      toast(stopped > 1 ? 'Repetição encerrada nesta e nas próximas' : 'Repetição encerrada');
+      break;
+    }
     case 'del': if (!t) break; if (S.timer && S.timer.taskId === id) stopTimer(); if (window.__sync && window.__sync.markDeleted) window.__sync.markDeleted('tasks', id); S.trash = S.trash || []; S.trash.unshift({id: uid(), task: t, deletedAt: Date.now()}); S.tasks = S.tasks.filter(x => x.id !== id); if (focusTaskId === id) { focusTaskId = null; document.getElementById('focusOverlay')?.remove(); } break;
     case 'sdel': {
       if (!t) break;
@@ -1100,7 +1209,7 @@ document.addEventListener('click', ev => {
     case 'cmdDel': S.commands = S.commands.filter(x => x.id !== id); break;
     case 'cmdUp': case 'cmdDown': {const sorted = [...S.commands].sort((a,b) => (a.order||0)-(b.order||0)); const idx = sorted.findIndex(x => x.id === id); const nidx = idx + (a === 'cmdUp' ? -1 : 1); if (idx < 0 || nidx < 0 || nidx >= sorted.length) break; [sorted[idx], sorted[nidx]] = [sorted[nidx], sorted[idx]]; sorted.forEach((x, ix) => x.order = ix); S.commands = sorted; break;}
     case 'reviewToggle': {const check = btn.dataset.check; S.cfg.reviewChecks = S.cfg.reviewChecks || {}; const wIso = iso(weekStart()); if (!S.cfg.reviewChecks[wIso]) S.cfg.reviewChecks[wIso] = {}; S.cfg.reviewChecks[wIso][check] = !S.cfg.reviewChecks[wIso][check]; break;}
-    case 'reviewComplete': {const tt = T(id); if (tt) {tt.done = true; tt.doneAt = Date.now(); tt.next = false; touch(tt); awardTaskXp(tt); if (S.timer && S.timer.taskId === tt.id) stopTimer();} break;}
+    case 'reviewComplete': {const tt = T(id); if (tt) {tt.done = true; tt.doneAt = Date.now(); tt.next = false; touch(tt); awardTaskXp(tt); try { createNextOccurrence(tt); } catch (e) {} if (S.timer && S.timer.taskId === tt.id) stopTimer();} break;}
     case 'reviewArchive': if (window.__sync && window.__sync.markDeleted) window.__sync.markDeleted('tasks', id); S.tasks = S.tasks.filter(x => x.id !== id); break;
     case 'reviewArchiveProj': {const p = S.projects.find(x => x.id === id); if (p) {p.archived = true; touch(p);} break;}
     case 'reviewContactDone': {if (c) logInteraction(c, 'out'); break;}
@@ -1539,6 +1648,37 @@ document.addEventListener('keydown', ev => {
   // v160 — Esc fecha a prévia da IA mesmo com o foco no textarea.
   if (ev.key === 'Escape' && document.getElementById('aiTaskModal')) {ev.preventDefault(); closeAiTaskSheet(); return;}
   if (isTyping) return;
+  // v191 — Ctrl+C / Ctrl+V para tarefas (fora de campos de texto, sem overlay aberto).
+  // Ctrl+C copia o cartão sob o ponteiro, o último tocado ou o selecionado; Ctrl+V
+  // cola no dia aberto da semana ou na Fila. Texto selecionado mantém a cópia nativa.
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && (ev.key.toLowerCase() === 'c' || ev.key.toLowerCase() === 'v')) {
+    if (tab !== 'week' && tab !== 'q') return;
+    if (focusTaskId || document.querySelector('.search-modal, .shortcuts-modal, #aiTaskModal, #moreSheet.open')) return;
+    if (ev.key.toLowerCase() === 'c') {
+      let selText = '';
+      try { selText = String(window.getSelection ? window.getSelection() : ''); } catch (e) {}
+      if (selText) return;
+      const activeCard = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.card[data-card]') : null;
+      const cand = selectedTaskId || hoveredTaskId || (activeCard && activeCard.dataset.card) || '';
+      const task = cand && T(cand);
+      if (!task) return;
+      ev.preventDefault();
+      copyTaskToClipboard(task);
+      toast('Copiada: "' + taskClipShortTitle(task.t, 34) + '" · Ctrl+V cola no dia aberto');
+      render();
+      return;
+    }
+    const clip = (typeof getTaskClip === 'function') ? getTaskClip() : null;
+    if (!clip) return;
+    ev.preventDefault();
+    const target = currentPasteTarget();
+    snapshot();
+    const copy = pasteTaskClip(target);
+    if (!copy) { toast('Não foi possível colar a tarefa', true); return; }
+    save(); render();
+    toast('Colada em ' + pasteDateLabel(target));
+    return;
+  }
   // v159 — Ctrl+B expande/recolhe o menu lateral no desktop. Fica depois do
   // guard de digitação para não roubar o negrito de um campo contenteditable.
   if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'b') {

@@ -243,7 +243,12 @@
 }
 .card.next-card-in{border-color:var(--ac);box-shadow:0 0 0 1px var(--ac) inset}
 .card.highlight{box-shadow:0 0 0 2px var(--ac);transition:box-shadow 2s}
-.card.selected{box-shadow:0 0 0 2px var(--ac);background:color-mix(in srgb,var(--ac) 8%,var(--s1))}
+.card.selected{box-shadow:0 0 0 2px var(--ac),0 8px 22px -14px color-mix(in srgb,var(--ac) 80%,transparent);background:color-mix(in srgb,var(--ac) 8%,var(--s1))}
+/* v191b — selo da tarefa selecionada (Ctrl+C/Ctrl+V): só aparece no cartão marcado. */
+.sel-badge{display:none;align-items:center;gap:3px;border:1px solid var(--ac);color:var(--on-ac,#000);background:var(--ac);font-weight:700;line-height:1.3}
+.sel-badge .ico{width:11px;height:11px;flex:none}
+.card.selected .sel-badge{display:inline-flex}
+.card .meta .tag.sel-badge,.card .compact-meta .tag.sel-badge{background:var(--ac);border-color:var(--ac);color:var(--on-ac,#000)}
 .card.compact{padding:12px 14px;cursor:pointer; background: var(--surface-card,var(--s1)); display: flex; align-items: center; justify-content: space-between;}
 .card.compact:hover{background:color-mix(in srgb,var(--c) 8%,var(--surface-card,var(--s1)))}
 .compact-tt{font-size:15px;line-height:1.3;margin-bottom:2px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; font-weight: 500;}
@@ -340,6 +345,85 @@
 .act-menu-panel{position:absolute;top:calc(100% + 5px);left:0;z-index:25;display:flex;flex-direction:column;gap:2px;min-width:132px;padding:5px;background:var(--surface-panel,var(--s1));border:1px solid var(--bd);border-style:var(--panel-border-style,solid);border-radius:var(--radius-sm,8px);box-shadow:0 8px 22px #0008}
 .act-menu-panel button{text-align:left;background:transparent;border:0;padding:7px 9px;font-size:12px;border-radius:calc(var(--radius-sm,8px) - 2px);white-space:nowrap}
 .act-menu-panel button:hover{background:var(--s2);color:var(--ac)}
+
+/* =========================================================
+   v191 — COPIAR/COLAR INDEPENDENTE E REPETIÇÃO PROGRESSIVA
+   ========================================================= */
+.clip-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:6px 8px;border:1px dashed color-mix(in srgb,var(--ac) 55%,var(--bd));border-radius:var(--radius-sm,8px);background:color-mix(in srgb,var(--ac) 7%,transparent);font-size:12px;color:var(--tx);animation:clip-bar-in .18s ease-out}
+@keyframes clip-bar-in{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
+.clip-bar-ico{display:inline-flex;color:var(--ac);flex:none}
+.clip-bar-ico .ico{width:15px;height:15px}
+.clip-bar-text{flex:1 1 140px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu)}
+.clip-bar-text b{color:var(--tx);font-weight:600}
+.clip-bar-paste{display:inline-flex;align-items:center;gap:5px;background:var(--ac);color:var(--on-ac,#000);border:1px solid var(--ac);border-radius:calc(var(--radius-sm,8px) - 2px);padding:5px 10px;font-size:12px;font-weight:600;line-height:1.2;cursor:pointer;max-width:100%}
+.clip-bar-paste:hover{filter:brightness(1.06)}
+.clip-bar-paste .ico,.clip-bar-x .ico{width:14px;height:14px;flex:none}
+.clip-bar-x{display:inline-flex;align-items:center;justify-content:center;flex:none;background:transparent;border:0;color:var(--mu);border-radius:6px;padding:5px;cursor:pointer}
+.clip-bar-x:hover{background:var(--s2);color:var(--tx)}
+
+/* Selo de repetição: discreto, só nas ocorrências pendentes de séries recorrentes. */
+.rec-badge{display:inline-flex;align-items:center;gap:3px;border:1px solid color-mix(in srgb,var(--ac) 45%,var(--bd));color:var(--ac);background:color-mix(in srgb,var(--ac) 9%,transparent);font-weight:600;line-height:1.3}
+.rec-badge .ico{width:11px;height:11px;flex:none}
+
+/* Menu de copiar: Copiar/Colar em cima, atalhos de dia/Fila em grade compacta. */
+.copy-menu .act-menu-panel{min-width:178px;gap:3px}
+.copy-menu-row{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.act-menu-panel .copy-menu-row button{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--bd);padding:6px 6px;text-align:center;font-weight:600}
+.act-menu-panel .copy-menu-row button:first-child{background:color-mix(in srgb,var(--ac) 12%,transparent);border-color:color-mix(in srgb,var(--ac) 45%,var(--bd));color:var(--ac)}
+.act-menu-panel .copy-menu-row button:hover{border-color:var(--ac)}
+.act-menu-panel .copy-menu-row button:disabled{opacity:.42;cursor:not-allowed}
+.copy-menu-row .ico{width:13px;height:13px;flex:none}
+.copy-menu-hint{font-size:10.5px;color:var(--mu);padding:0 4px 3px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.copy-menu-label{font-size:10px;letter-spacing:.05em;text-transform:uppercase;color:var(--mu);padding:6px 4px 1px;border-top:1px solid var(--bd);margin-top:2px}
+.copy-menu-days{display:grid;grid-template-columns:repeat(4,1fr);gap:3px}
+.act-menu-panel .copy-menu-days button{text-align:center;padding:5px 2px;border:1px solid transparent;font-weight:600}
+.act-menu-panel .copy-menu-days button:hover{border-color:color-mix(in srgb,var(--ac) 45%,var(--bd))}
+.copy-menu-days button[data-i="q"]{font-weight:500;color:var(--mu)}
+
+/* "Mais ações" ancorado à direita para não vazar da tela; repetição em sub-menu. */
+.task-more-menu .act-menu-panel{left:auto;right:0;min-width:198px;max-width:min(284px,calc(100vw - 20px))}
+.task-more-menu .act-menu-panel>button{display:flex;align-items:center;gap:7px}
+.task-more-menu .act-menu-panel>button .ico{width:14px;height:14px;flex:none}
+.act-menu-panel .more-sub>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:7px;padding:7px 9px;font-size:12px;border-radius:calc(var(--radius-sm,8px) - 2px);color:var(--tx);user-select:none}
+.act-menu-panel .more-sub>summary::-webkit-details-marker{display:none}
+.act-menu-panel .more-sub>summary:hover,.act-menu-panel .more-sub[open]>summary{background:var(--s2);color:var(--ac)}
+.act-menu-panel .more-sub>summary .ico{width:14px;height:14px;flex:none}
+.more-sub{display:block}
+.more-sub>summary{list-style:none;cursor:pointer}
+.more-sub>summary::-webkit-details-marker{display:none}
+.repeat-panel{display:flex;flex-direction:column;gap:7px;padding:8px 2px 4px;margin-top:2px;border-top:1px solid var(--bd);white-space:normal;min-width:0}
+.repeat-presets{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.repeat-presets button{display:inline-flex;align-items:center;justify-content:center;background:transparent;border:1px solid var(--bd);border-radius:calc(var(--radius-sm,8px) - 2px);padding:6px 6px;font-size:12px;font-weight:600;color:var(--tx);text-align:center;white-space:nowrap;cursor:pointer;min-height:32px}
+.repeat-presets button:hover{border-color:var(--ac);color:var(--ac);background:transparent}
+.repeat-presets button.on{background:var(--ac);border-color:var(--ac);color:var(--on-ac,#000)}
+.repeat-custom{display:flex;flex-direction:column;gap:6px}
+.repeat-field{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--mu);min-width:0}
+.repeat-inline{display:flex;align-items:center;gap:5px;min-width:0}
+.repeat-field input,.repeat-field select{background:var(--s2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:5px 7px;font-size:12px;min-height:32px;min-width:0;box-sizing:border-box}
+.repeat-field input[type="number"]{width:54px;text-align:center;font-variant-numeric:tabular-nums;flex:none}
+.repeat-field select{flex:1 1 88px}
+.repeat-field input[type="date"]{width:100%;font-variant-numeric:tabular-nums}
+.repeat-field input:focus,.repeat-field select:focus{outline:2px solid color-mix(in srgb,var(--ac) 55%,transparent);outline-offset:1px;border-color:var(--ac)}
+.repeat-actions{display:flex;gap:5px;margin-top:1px}
+.act-menu-panel .repeat-actions button,.repeat-actions button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:32px;padding:6px 8px;font-size:12px;font-weight:600;border-radius:calc(var(--radius-sm,8px) - 2px);text-align:center;white-space:nowrap;border:1px solid var(--bd);background:transparent;color:var(--tx);cursor:pointer}
+.act-menu-panel .repeat-actions .repeat-apply,.repeat-actions .repeat-apply{flex:1;background:var(--ac);border-color:var(--ac);color:var(--on-ac,#000)}
+.act-menu-panel .repeat-actions .repeat-apply:hover,.repeat-actions .repeat-apply:hover{filter:brightness(1.07);color:var(--on-ac,#000);background:var(--ac)}
+.act-menu-panel .repeat-actions .repeat-stop,.repeat-actions .repeat-stop{flex:none;color:var(--mu)}
+.act-menu-panel .repeat-actions .repeat-stop:hover,.repeat-actions .repeat-stop:hover{color:var(--pr-high,var(--err,#e0626a));border-color:currentColor;background:transparent}
+.repeat-stop .ico{width:12px;height:12px;flex:none}
+.repeat-hint{font-size:10.5px;line-height:1.35;color:var(--mu);padding:0 2px}
+
+/* Fila: copiar/colar e repetição no corpo expandido, fora do menu de ações. */
+.queue-copy{display:flex;gap:6px;flex-wrap:wrap}
+.queue-copy button{display:inline-flex;align-items:center;gap:5px;min-height:34px;padding:0 10px;font-size:12px;font-weight:600;border:1px solid var(--bd);border-radius:var(--radius-sm,8px);background:var(--s2);color:var(--tx);cursor:pointer}
+.queue-copy button:first-child{border-color:color-mix(in srgb,var(--ac) 45%,var(--bd));color:var(--ac)}
+.queue-copy button:hover{border-color:var(--ac)}
+.queue-copy button:disabled{opacity:.42;cursor:not-allowed}
+.queue-copy button .ico{width:13px;height:13px;flex:none}
+.queue-body .more-sub>summary{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 10px;font-size:12px;border:1px solid var(--bd);border-radius:var(--radius-sm,8px);background:var(--s2);list-style:none;cursor:pointer;user-select:none}
+.queue-body .more-sub>summary:hover,.queue-body .more-sub[open]>summary{border-color:var(--ac);color:var(--ac)}
+.queue-body .more-sub>summary .ico{width:13px;height:13px;flex:none}
+.queue-body .repeat-panel{max-width:360px;margin-top:6px}
 
 .act-del{margin-left:auto;color:var(--mu)}
 .act-del:hover,.act-del:focus-visible{color:var(--er);border-color:var(--er);background:color-mix(in srgb,var(--er) 12%,transparent)}

@@ -88,6 +88,8 @@ function showShortcutsHelp() {
     <h3 style="margin-top:0">Atalhos de teclado</h3>
     <div class="shortcut-row"><span><kbd>Ctrl</kbd> + <kbd>K</kbd></span><span>Buscar global</span></div>
     <div class="shortcut-row"><span><kbd>Ctrl</kbd> + <kbd>Z</kbd></span><span>Desfazer (30 estados)</span></div>
+    <div class="shortcut-row"><span><kbd>Ctrl</kbd> + <kbd>C</kbd></span><span>Copiar tarefa (cartão sob o ponteiro ou último tocado)</span></div>
+    <div class="shortcut-row"><span><kbd>Ctrl</kbd> + <kbd>V</kbd></span><span>Colar tarefa no dia aberto (ou na Fila)</span></div>
     <div class="shortcut-row"><span><kbd>Ctrl</kbd> + <kbd>B</kbd></span><span>Expandir / recolher o menu lateral</span></div>
     <div class="shortcut-row"><span><kbd>←</kbd> <kbd>→</kbd></span><span>Fechar / abrir os destinos da área no menu</span></div>
     <div class="shortcut-row"><span><kbd>N</kbd></span><span>Focar em nova tarefa</span></div>
@@ -555,6 +557,7 @@ function goToTab(id, opts) {
   opts = opts || {};
   tab = id;
   selectedTaskId = null;
+  if (typeof hoveredTaskId !== 'undefined') hoveredTaskId = null;
   if (typeof revealedContacts !== 'undefined') revealedContacts.clear();
   pushRecentTab(id);
   rememberTabGroup(id);
@@ -1453,6 +1456,7 @@ function viewWeek() {
         <button data-a="collapseAll" style="padding:4px 8px;font-size:12px;background:var(--s2);color:var(--tx);border:1px solid var(--bd);border-radius:6px;" title="Recolher todos" aria-label="Recolher todos">${ico('chevron-up')} Recolher</button>
       </div>
     </div>
+    ${taskClipBarHtml(isoForWeekday(day, viewRefDate()))}
     <div id="taskList">${renderFilteredTasks()}</div>`;
 }
 
@@ -1768,6 +1772,10 @@ function updateLiveTaskTime() {
   });
 }
 
+function taskSelBadgeHtml() {
+  return `<span class="tag sel-badge" data-testid="sel-badge" title="Tarefa selecionada — Ctrl+C copia, Ctrl+V cola">${ico('copy')} Selecionada</span>`;
+}
+
 function cardTaskCompact(t, score) {
   const skillObjs = (t.skills || []).map(id => S.skills.find(s => s.id === id)).filter(Boolean);
   const borderColor = themeColor(t.color || (skillObjs[0]?.color) || areaColor(t.area));
@@ -1784,8 +1792,10 @@ function cardTaskCompact(t, score) {
         <div class="compact-tt">${t.time?`<span style="color:var(--wr)">${ico('clock')} ${esc(t.time)} </span>`:''}${esc(t.t)}</div>
         <div class="compact-meta">
           ${prMark(t.pr)}
+          ${taskSelBadgeHtml()}
           <span><span data-live-spent="${t.id}">${fmtMin(spent)}</span>${t.est?'/'+fmtMin(t.est):''}</span>${(typeof dueStatus==='function' && dueStatus(t)) ? `<span class="tag due-badge due-${dueStatus(t).k}" data-testid="due-badge">${esc(dueStatus(t).label)}</span>` : ''}
           ${subsTotal?`<span>· ${subsDone}/${subsTotal} sub</span>`:''}
+          ${!doneNow ? taskRecurrenceBadge(t) : ''}
           ${isQuick?`<span style="color:var(--mu)">${ico('bolt')}</span>`:''}
           ${t.next?`<span style="color:var(--ac)">${ico('star', 'ico--on')}</span>`:''}
           ${runningThis?`<span style="color:var(--bu)">${ico('play')}</span>`:''}
@@ -1794,6 +1804,76 @@ function cardTaskCompact(t, score) {
       <span class="chev">${ico('chevron-down')}</span>
     </div>
   </div>`;
+}
+
+/* --- v191: CÓPIA/COLAGEM, BARRA DA ÁREA DE TRANSFERÊNCIA E REPETIÇÃO --- */
+function taskClipShortTitle(s, n) {
+  s = String(s || ''); n = n || 40;
+  return s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
+}
+/* Faixa fina e dispensável: lembra o que está copiado e cola no dia aberto em 1 toque. */
+function taskClipBarHtml(targetIso) {
+  let clip = null;
+  try { clip = (typeof getTaskClip === 'function') ? getTaskClip() : null; } catch (e) { clip = null; }
+  if (!clip) return '';
+  const target = (targetIso == null) ? '' : String(targetIso);
+  const label = (typeof pasteDateLabel === 'function') ? pasteDateLabel(target) : (target || 'Fila');
+  return `<div class="clip-bar" role="region" aria-label="Tarefa copiada">
+    <span class="clip-bar-ico" aria-hidden="true">${ico('copy')}</span>
+    <span class="clip-bar-text" title="${esc(clip.title || '')}"><b>Copiada:</b> ${esc(taskClipShortTitle(clip.title, 38))}</span>
+    <button type="button" class="clip-bar-paste" data-a="pasteTask" data-d="${esc(target)}" data-testid="clip-paste" title="Colar em ${esc(label)}">${ico('paste')} Colar em ${esc(label)}</button>
+    <button type="button" class="clip-bar-x" data-a="clearClip" aria-label="Descartar tarefa copiada" title="Descartar">${ico('x')}</button>
+  </div>`;
+}
+/* Selo discreto: só aparece em ocorrências pendentes de séries com repetição. */
+function taskRecurrenceBadge(t) {
+  if (!t || !t.recurrence || typeof recurrenceShort !== 'function') return '';
+  const short = recurrenceShort(t.recurrence);
+  if (!short) return '';
+  return `<span class="tag rec-badge" data-testid="rec-badge" title="Repete: ${esc(recurrenceLabel(t.recurrence))} · configure em ⋮ › Repetir">${ico('repeat')} ${esc(short)}</span>`;
+}
+/* Menu do ícone de copiar: copiar/colar (independente do dia) + atalhos de duplicar para dia/Fila. */
+function cardCopyMenuHtml(t, targetIso) {
+  const hasClip = !!(typeof getTaskClip === 'function' && getTaskClip());
+  const target = (targetIso == null) ? '' : String(targetIso);
+  const label = (typeof pasteDateLabel === 'function') ? pasteDateLabel(target) : (target || 'Fila');
+  return `<details class="act-menu copy-menu">
+    <summary title="Copiar ou colar tarefa" aria-label="Copiar ou colar tarefa">${ico('copy')}</summary>
+    <div class="act-menu-panel">
+      <div class="copy-menu-row">
+        <button type="button" data-a="copyTask" data-id="${t.id}" title="Copiar tarefa (Ctrl+C)">${ico('copy')} Copiar</button>
+        <button type="button" data-a="pasteTask" data-d="${esc(target)}" ${hasClip ? '' : 'disabled'} title="${hasClip ? 'Colar em ' + esc(label) : 'Nada copiado ainda'}">${ico('paste')} Colar</button>
+      </div>
+      <div class="copy-menu-hint">${hasClip ? 'Cola em: ' + esc(label) : 'Copie uma tarefa para colar aqui'}</div>
+      <div class="copy-menu-label">Duplicar para</div>
+      <div class="copy-menu-days">
+        ${DAYS.map((d, di) => `<button type="button" data-a="cp" data-id="${t.id}" data-i="${di}" title="Duplicar para ${DAYS_FULL[di]}">${d}</button>`).join('')}
+        <button type="button" data-a="cp" data-id="${t.id}" data-i="q" title="Duplicar na Fila">Fila</button>
+      </div>
+    </div>
+  </details>`;
+}
+/* Repetição com divulgação progressiva: vive dentro de "Mais ações" e só abre quando pedida. */
+function cardRepeatMenuHtml(t) {
+  const r = (t && t.recurrence && typeof normRecurrence === 'function') ? normRecurrence(t.recurrence) : null;
+  const presets = [['daily', 1, 'Diária'], ['weekly', 1, 'Semanal'], ['weekly', 2, 'Quinzenal'], ['monthly', 1, 'Mensal']];
+  return `<details class="more-sub repeat-menu">
+    <summary title="Repetição">${ico('repeat')} <span>${r ? 'Repetir · ' + esc(recurrenceShort(r)) : 'Repetir…'}</span></summary>
+    <div class="repeat-panel">
+      <div class="repeat-presets" role="group" aria-label="Repetição rápida">
+        ${presets.map(([f, iv, lbl]) => { const on = !!(r && r.freq === f && r.interval === iv); return `<button type="button" data-a="setRepeat" data-id="${t.id}" data-freq="${f}" data-interval="${iv}" class="${on ? 'on' : ''}" aria-pressed="${on}">${lbl}</button>`; }).join('')}
+      </div>
+      <div class="repeat-custom">
+        <label class="repeat-field"><span>A cada</span><span class="repeat-inline"><input type="number" min="1" max="52" inputmode="numeric" value="${r ? r.interval : 1}" data-repeat-interval aria-label="Intervalo da repetição"> <select data-repeat-freq aria-label="Frequência da repetição">${selOptions([['daily', 'dia(s)'], ['weekly', 'semana(s)'], ['monthly', 'mês(es)']], r ? r.freq : 'weekly')}</select></span></label>
+        <label class="repeat-field"><span>Até (opcional)</span><input type="date" value="${esc((r && r.until) || '')}" data-repeat-until aria-label="Repetir até"></label>
+        <div class="repeat-actions">
+          <button type="button" class="repeat-apply" data-a="applyRepeat" data-id="${t.id}">Aplicar</button>
+          ${r ? `<button type="button" class="repeat-stop" data-a="stopRepeat" data-id="${t.id}">${ico('x')} Parar</button>` : ''}
+        </div>
+      </div>
+      <div class="repeat-hint">A próxima é criada ao concluir esta (sem copiar histórico nem XP).</div>
+    </div>
+  </details>`;
 }
 
 function cardTask(t, score) {
@@ -1825,7 +1905,7 @@ function cardTask(t, score) {
       <div class="ti" data-a="expandTask" data-id="${t.id}" style="cursor:pointer;">
         <div class="tt">${type ? `<span class="type-icon ${type.id}" title="${esc(taskTypeOption(type))}" aria-hidden="true">${ico(TASK_TYPE_ICON[type.id] || 'flag')}</span>` : ''}<span class="tt-title-text">${esc(t.t)}</span><button type="button" class="tt-edit" data-a="editInline" data-kind="title" data-id="${t.id}" title="Editar título" aria-label="Editar título">${ico('edit')}</button>${isQuick ? `<span class="quick-ind">${ico('bolt')}</span>` : ''}${t.time ? `<span class="tag" style="color:var(--wr)">${ico('clock')} ${esc(t.time)}</span>` : ''}</div>
         ${t.desc ? `<div class="tdesc">${esc(t.desc)}</div>` : ''}
-        <div class="meta">${prMark(t.pr)}${PR[t.pr]}<span class="tag tag-area" style="--c:${areaColor(t.area)}">${esc(areaLabel(t.area))}</span>${flagsHtml ? `<span class="task-flags task-flags--inline">${flagsHtml}</span>` : ''}${skillObjs.map(s => `<span class="tag tag-skill" style="--c:${themeColor(s.color)}">${esc(s.n)}</span>`).join('')}${proj ? `<span class="tag">${esc(proj.n)}</span>` : ''}${dueInfo ? `<span class="tag due-badge due-${dueInfo.k}" data-testid="due-badge">${esc(dueInfo.label)}</span>` : ''}${t.next ? `<span class="tag" style="color:var(--ac)">${ico('star', 'ico--on')}</span>` : ''}${labels.slice(0,4).map(l => `<span class="label-pill" style="--lc:${themeColor(l.color)}">${esc(l.n)}</span>`).join('')}${labels.length>4 ? `<span class="label-pill">+${labels.length-4}</span>` : ''}</div>
+        <div class="meta">${prMark(t.pr)}${taskSelBadgeHtml()}${PR[t.pr]}<span class="tag tag-area" style="--c:${areaColor(t.area)}">${esc(areaLabel(t.area))}</span>${flagsHtml ? `<span class="task-flags task-flags--inline">${flagsHtml}</span>` : ''}${skillObjs.map(s => `<span class="tag tag-skill" style="--c:${themeColor(s.color)}">${esc(s.n)}</span>`).join('')}${proj ? `<span class="tag">${esc(proj.n)}</span>` : ''}${dueInfo ? `<span class="tag due-badge due-${dueInfo.k}" data-testid="due-badge">${esc(dueInfo.label)}</span>` : ''}${!doneNow ? taskRecurrenceBadge(t) : ''}${t.next ? `<span class="tag" style="color:var(--ac)">${ico('star', 'ico--on')}</span>` : ''}${labels.slice(0,4).map(l => `<span class="label-pill" style="--lc:${themeColor(l.color)}">${esc(l.n)}</span>`).join('')}${labels.length>4 ? `<span class="label-pill">+${labels.length-4}</span>` : ''}</div>
       </div>
       <div class="tm" data-a="expandTask" data-id="${t.id}" style="cursor:pointer;">
         <div class="tm-time"><b data-live-spent="${t.id}">${fmtMin(spent)}</b><span class="tm-sep">/</span><button type="button" class="tm-est" data-a="editInline" data-kind="est" data-id="${t.id}" title="Editar tempo estimado" aria-label="Editar tempo estimado">${t.est ? fmtMin(t.est) : '—'}</button><button type="button" class="tm-chev" data-a="collapseCard" data-id="${t.id}" title="Recolher tarefa" aria-label="Recolher tarefa">${ico('chevron-up')}</button></div>
@@ -1850,13 +1930,7 @@ function cardTask(t, score) {
         </div>
         <select class="postpone-sel" data-a="postpone" data-id="${t.id}" data-testid="task-postpone" aria-label="Adiar tarefa"><option value="">→ adiar</option><option value="1">amanhã</option><option value="7">+7d</option><option value="custom">data específica…</option><option value="queue">fila</option></select>
       </div>
-      <details class="act-menu copy-menu">
-        <summary title="Copiar para dia" aria-label="Copiar para dia">${ico('copy')}</summary>
-        <div class="act-menu-panel">
-          ${DAYS.map((d,di) => `<button data-a="cp" data-id="${t.id}" data-i="${di}">${d}</button>`).join('')}
-          <button data-a="cp" data-id="${t.id}" data-i="q">Fila</button>
-        </div>
-      </details>
+      ${cardCopyMenuHtml(t, isoForWeekday(day, viewRefDate()))}
       <button data-a="setnext" data-id="${t.id}" title="Próxima tarefa" aria-label="Próxima tarefa">${ico('star', t.next ? 'ico--on' : '')}</button>
       <button data-a="del" data-id="${t.id}" class="act-del" data-testid="task-delete" title="Excluir tarefa" aria-label="Excluir tarefa">${ico('trash')}</button>
       <details class="act-menu task-more-menu">
@@ -1867,6 +1941,7 @@ function cardTask(t, score) {
           ${doneNow ? `<button data-a="openWorkLog" data-id="${t.id}" title="Registrar/editar resumo do trabalho">${ico('edit')} Resumo</button>` : ''}
           ${timerOnTask ? `<button data-a="stopTimer" data-id="${t.id}" title="Parar timer">${ico('stop')} Parar timer</button>` : ''}
           <button data-a="openTaskDetails" data-id="${t.id}">${ico('edit')} Editar detalhes</button>
+          ${cardRepeatMenuHtml(t)}
           <button data-a="collapseCard" data-id="${t.id}" title="Recolher tarefa">${ico('chevron-up')} Recolher</button>
         </div>
       </details>
@@ -1968,6 +2043,7 @@ function viewQueue() {
     <button type="button" class="queue-ai-btn" data-a="copyAiPrompt" title="Copia um prompt pronto; troque o Tema: no seu AI">${ico('sparkle')} Copiar prompt para IA</button>
     <span class="msg">Crie uma tarefa sobre qualquer tema e cole o bloco de volta na barra acima.</span>
   </div>
+  ${taskClipBarHtml('')}
   <div id="queueList">
     ${queueTasks.length ? queueTasks.map(t => cardQueue(t)).join('') : '<div class="msg">Fila vazia.</div>'}
   </div>
@@ -1990,8 +2066,10 @@ function cardQueue(t) {
         <div class="tt">${esc(t.t)}</div>
         <div class="meta">
           ${prMark(t.pr)}
+          ${taskSelBadgeHtml()}
           ${t.time ? `<span class="tag" style="color:var(--wr)">${ico('clock')} ${esc(t.time)}</span>` : ''}
           ${t.est ? `<span class="tag">${ico('timer')} ${fmtMin(t.est)}</span>` : ''}
+          ${!isDone(t) ? taskRecurrenceBadge(t) : ''}
           ${subsTotal ? `<span class="tag queue-subcount">${subsDone}/${subsTotal} sub</span>` : ''}
           ${skillObjs.map(s => `<span class="tag tag-skill" style="--c:${themeColor(s.color)}">${esc(s.n)}</span>`).join('')}
           ${labelObjs.slice(0,4).map(l => `<span class="label-pill" style="--lc:${themeColor(l.color)}">${esc(l.n)}</span>`).join('')}${labelObjs.length>4 ? `<span class="label-pill">+${labelObjs.length-4}</span>` : ''}
@@ -2008,6 +2086,11 @@ function cardQueue(t) {
           ${DAYS.map((d,i) => `<button data-a="cp" data-id="${t.id}" data-i="${i}" title="Duplicar para ${d}">${d}</button>`).join('')}
           <button data-a="cp" data-id="${t.id}" data-i="q" class="queue-dup" title="Duplicar na Fila">${ico('copy')} Duplicar</button>
         </div>
+        <div class="queue-copy">
+          <button type="button" data-a="copyTask" data-id="${t.id}" title="Copiar tarefa (Ctrl+C)">${ico('copy')} Copiar tarefa</button>
+          <button type="button" data-a="pasteTask" data-d="" ${(typeof getTaskClip === 'function' && getTaskClip()) ? '' : 'disabled'} title="Colar tarefa copiada na Fila">${ico('paste')} Colar na Fila</button>
+        </div>
+        ${cardRepeatMenuHtml(t)}
       </div>
 
       <textarea data-p="${esc(k('desc'))}" placeholder="Descrição e notas da tarefa..." rows="2" style="margin-bottom:8px">${esc(t.desc||'')}</textarea>

@@ -1233,6 +1233,7 @@ function completeTaskInFocus(t) {
   try { if (S.timer && S.timer.taskId === t.id) stopTimer(); } catch (e) { S.timer = null; }
   t.done = true; t.doneAt = Date.now(); t.next = false; touch(t);
   try { awardTaskXp(t); } catch (e) {}
+  try { createNextOccurrence(t); } catch (e) {}
   // Persistir a conclusão ANTES de fechar o overlay: se closeFocus/render falhar
   // (ou abrir o modal de saída no mobile), a tarefa já foi salva como concluída.
   save();
@@ -1307,6 +1308,265 @@ const inp = (p, v, ty='text', ph='') => `<input data-p="${esc(p)}" type="${ty}" 
 function parseQuickLine(s, d) {let pr = 1, est = 0, proj = '', time = ''; s = s.replace(/!(a|m|b)\b/i, (_,x) => {pr = {a:0,m:1,b:2}[x.toLowerCase()]; return '';}); s = s.replace(/~(\d+)/, (_,n) => {est = +n; return '';}); s = s.replace(/#(\S+)/, (_,n) => {const p = alive(S.projects).find(p => !p.archived && !p.completedAt && p.n.toLowerCase().startsWith(n.toLowerCase())); if (p) proj = p.id; return p ? '' : '#' + n;}); s = s.replace(/@(\d{1,2}:\d{2})/, (_,t) => {time = t.padStart(5,'0'); return '';}); const title = s.trim(); if (!title) return null; return mkTask(title, {pr, est, proj, time, day: d, scheduled_date: d != null ? isoForWeekday(+d, (typeof viewRefDate === 'function' ? viewRefDate() : undefined)) : '', area: S.projects.find(p => p.id === proj)?.area || 'Carreira', order: d != null ? dayTasks(d).length : 0});}
 function addQuick(d, text) {const t = parseQuickLine(text, d); if (t) S.tasks.push(t); return t;}
 function addBulk(d, text) {text.split('\n').map(x => x.trim()).filter(Boolean).forEach(l => {const t = parseQuickLine(l, d); if (t) S.tasks.push(t);});}
+
+/* --- v191: CÓPIA INDEPENDENTE, CLIPBOARD E RECORRÊNCIA SIMPLES ---
+   Regra de recorrência (task.recurrence): {freq:'daily'|'weekly'|'monthly', interval, until?, seriesId}.
+   Semântica: a regra vive na tarefa; ao CONCLUIR uma ocorrência, a próxima é
+   criada (uma só, após a última data da série, pulando datas já passadas).
+   O id da próxima é determinístico (série + data): dois aparelhos que concluam
+   a mesma série geram o mesmo id e o merge não duplica. Cópias (menu/Ctrl+C/
+   agente duplicar) nascem sem recorrência — repetição é opt-in de cada série. */
+function cloneTaskData(obj) { return obj == null ? obj : JSON.parse(JSON.stringify(obj)); }
+function normRecurrence(rec) {
+  if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return null;
+  const freq = ['daily', 'weekly', 'monthly'].includes(rec.freq) ? rec.freq : '';
+  if (!freq) return null;
+  let interval = parseInt(rec.interval, 10);
+  if (!isFinite(interval) || interval < 1) interval = 1;
+  if (interval > 52) interval = 52;
+  const out = {freq, interval};
+  if (isIsoDate(rec.until)) out.until = rec.until;
+  const sid = String(rec.seriesId || '').trim();
+  if (sid) out.seriesId = sid;
+  return out;
+}
+function recurrenceShort(rec) {
+  rec = normRecurrence(rec); if (!rec) return '';
+  const n = rec.interval;
+  if (rec.freq === 'daily') return n === 1 ? 'diária' : 'a cada ' + n + ' dias';
+  if (rec.freq === 'weekly') return n === 1 ? 'semanal' : n === 2 ? 'quinzenal' : 'a cada ' + n + ' semanas';
+  return n === 1 ? 'mensal' : 'a cada ' + n + ' meses';
+}
+function recurrenceLabel(rec) {
+  rec = normRecurrence(rec); if (!rec) return '';
+  const n = rec.interval;
+  let base;
+  if (rec.freq === 'daily') base = n === 1 ? 'todos os dias' : 'a cada ' + n + ' dias';
+  else if (rec.freq === 'weekly') base = n === 1 ? 'toda semana' : 'a cada ' + n + ' semanas';
+  else base = n === 1 ? 'todo mês' : 'a cada ' + n + ' meses';
+  if (rec.until) base += ' · até ' + fmtPtBrDate(rec.until);
+  return base;
+}
+function recurNextDate(fromIso, rec) {
+  rec = normRecurrence(rec); if (!rec) return '';
+  const d = parseIsoLocal(fromIso); if (!d) return '';
+  const n = rec.interval;
+  if (rec.freq === 'daily') d.setDate(d.getDate() + n);
+  else if (rec.freq === 'weekly') d.setDate(d.getDate() + 7 * n);
+  else if (rec.freq === 'monthly') {
+    const day = d.getDate();
+    d.setDate(1); d.setMonth(d.getMonth() + n);
+    const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    d.setDate(Math.min(day, lastDay));
+  } else return '';
+  return iso(d);
+}
+/* Traduz termos livres (PT/EN) para a regra canônica. Aceita:
+   freq/frequencia: diario|diária|daily|semanal|weekly|quinzenal|mensal|monthly
+   intervalo/interval: 1..52 · ate/until/fim: ISO, dd/mm/aaaa, +Nd, +Nm, hoje/amanha */
+function _normWord(v) { return String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim(); }
+function recurrenceFromInput(a) {
+  if (!a) return {ok: false, error: 'missing_rule'};
+  if (typeof a === 'string') a = {freq: a};
+  const raw = _normWord(a.freq != null ? a.freq : (a.frequencia != null ? a.frequencia : (a.recurrence != null ? a.recurrence : a.rec)));
+  if (!raw || ['none', 'off', 'nunca', 'nao', 'parar'].includes(raw)) return {ok: false, error: 'invalid_freq'};
+  let freq = '', interval = null;
+  if (['diario', 'diaria', 'daily', 'dia', 'dias', 'todo dia', 'todos os dias'].includes(raw)) freq = 'daily';
+  else if (['semanal', 'weekly', 'semana', 'semanas', 'toda semana'].includes(raw)) freq = 'weekly';
+  else if (['quinzenal', 'quinzena', '2sem', '2 semanas', 'a cada 2 semanas'].includes(raw)) { freq = 'weekly'; interval = 2; }
+  else if (['mensal', 'monthly', 'mes', 'meses', 'todo mes'].includes(raw)) freq = 'monthly';
+  else if (['bimestral'].includes(raw)) { freq = 'monthly'; interval = 2; }
+  else if (['trimestral'].includes(raw)) { freq = 'monthly'; interval = 3; }
+  else if (['semestral'].includes(raw)) { freq = 'monthly'; interval = 6; }
+  else if (['anual', 'anualmente', 'yearly'].includes(raw)) { freq = 'monthly'; interval = 12; }
+  else {
+    // "a cada N dias/semanas/meses"
+    const m = raw.match(/(\d+)\s*(dias?|semanas?|meses?|mês|dia|semana|mes)/);
+    if (m) {
+      const n = parseInt(m[1], 10) || 1;
+      freq = /dia/.test(m[2]) ? 'daily' : (/semana/.test(m[2]) ? 'weekly' : 'monthly');
+      interval = n;
+    }
+  }
+  if (!freq) return {ok: false, error: 'invalid_freq'};
+  const iv = a.interval != null ? a.interval : (a.intervalo != null ? a.intervalo : interval);
+  if (iv != null && iv !== '') {
+    interval = parseInt(iv, 10);
+    if (!isFinite(interval) || interval < 1 || interval > 52) return {ok: false, error: 'invalid_interval'};
+  } else if (!interval) interval = 1;
+  let until = a.until != null ? a.until : (a.ate != null ? a.ate : (a.fim != null ? a.fim : ''));
+  until = String(until || '').trim();
+  if (until) {
+    let isoU = '';
+    const w = _normWord(until);
+    if (isIsoDate(until)) isoU = until;
+    else if (typeof parsePtBrDate === 'function' && parsePtBrDate(until)) isoU = parsePtBrDate(until);
+    else if (w === 'hoje' || w === 'today') isoU = iso(new Date());
+    else if (w === 'amanha' || w === 'tomorrow') { const d = new Date(); d.setDate(d.getDate() + 1); isoU = iso(d); }
+    else if (/^\+\d+\s*(d|dias?|sem|semanas?|m|mes|meses?)$/.test(w)) {
+      const mm = w.match(/^\+(\d+)\s*(d|dias?|sem|semanas?|m|mes|meses?)$/);
+      const n2 = parseInt(mm[1], 10) || 0; const d = new Date();
+      if (/^d/.test(mm[2])) d.setDate(d.getDate() + n2);
+      else if (/^sem/.test(mm[2])) d.setDate(d.getDate() + 7 * n2);
+      else { const day0 = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n2); const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); d.setDate(Math.min(day0, last)); }
+      isoU = iso(d);
+    }
+    if (!isoU) return {ok: false, error: 'invalid_until'};
+    until = isoU;
+  }
+  return {ok: true, freq, interval, until: until || ''};
+}
+
+function nextOrderForDate(isoStr) {
+  const target = (isoStr === '' || isoStr == null) ? '' : String(isoStr);
+  return (S.tasks || []).filter(x => x && !x.deletedAt && taskDate(x) === target).reduce((m, x) => Math.max(m, (+x.order || 0) + 1), 0);
+}
+function setTaskRecurrence(t, rule) {
+  if (!t) return {ok: false, error: 'not_found'};
+  rule = rule || {};
+  const freq = String(rule.freq || rule.frequencia || '').toLowerCase();
+  if (!['daily', 'weekly', 'monthly'].includes(freq)) return {ok: false, error: 'invalid_freq'};
+  let interval = parseInt(rule.interval != null ? rule.interval : (rule.intervalo != null ? rule.intervalo : 1), 10);
+  if (!isFinite(interval) || interval < 1 || interval > 52) return {ok: false, error: 'invalid_interval'};
+  let until = rule.until || rule.ate || '';
+  if (until) {
+    if (!isIsoDate(until)) {
+      const p = (typeof parsePtBrDate === 'function') ? parsePtBrDate(String(until)) : '';
+      if (!p) return {ok: false, error: 'invalid_until'};
+      until = p;
+    }
+  }
+  let scheduledToday = false;
+  if (!taskDate(t)) { setTaskDate(t, iso(new Date())); t.order = nextOrderForDate(iso(new Date())); scheduledToday = true; }
+  const start = taskDate(t);
+  if (until && until < start) return {ok: false, error: 'until_before_start'};
+  const sid = (t.recurrence && t.recurrence.seriesId) || t.id;
+  const rec = normRecurrence({freq, interval, until, seriesId: sid});
+  if (!rec) return {ok: false, error: 'invalid_freq'};
+  t.recurrence = rec;
+  // Pendências futuras da mesma série seguem a regra nova (histórico concluído fica como estava).
+  (S.tasks || []).forEach(x => {
+    if (!x || x === t || x.deletedAt || x.done || !x.recurrence) return;
+    const xsid = (x.recurrence && x.recurrence.seriesId) || x.id;
+    if (xsid === sid) { x.recurrence = cloneTaskData(rec); touch(x); }
+  });
+  return {ok: true, rec, scheduledToday};
+}
+function stopTaskRecurrence(t) {
+  if (!t) return 0;
+  const sid = (t.recurrence && t.recurrence.seriesId) || t.id;
+  let n = 0;
+  (S.tasks || []).forEach(x => {
+    if (!x || x.deletedAt) return;
+    const xsid = (x.recurrence && x.recurrence.seriesId) || x.id;
+    if (x === t || (!x.done && x.recurrence && xsid === sid)) {
+      if (x.recurrence) { x.recurrence = null; touch(x); n++; }
+    }
+  });
+  return n;
+}
+function pendingSeriesSiblings(t) {
+  if (!t || !t.recurrence) return [];
+  const sid = (t.recurrence && t.recurrence.seriesId) || t.id;
+  return (S.tasks || []).filter(x => x && x !== t && !x.deletedAt && !x.done && x.recurrence && ((x.recurrence && x.recurrence.seriesId) || x.id) === sid);
+}
+function createNextOccurrence(t) {
+  if (!t || !t.recurrence) return null;
+  const rec = normRecurrence(t.recurrence); if (!rec) return null;
+  const sid = rec.seriesId || t.id; rec.seriesId = sid;
+  const all = (S.tasks || []).filter(x => x && !x.deletedAt && x.recurrence && ((x.recurrence && x.recurrence.seriesId) || x.id) === sid);
+  // v191b — idempotente: se a série já tem uma ocorrência pendente, concluir
+  // outra (ou repetir a chamada) não cria uma segunda frente aberta.
+  if (all.some(x => x !== t && !x.done)) return null;
+  let last = taskDate(t) || iso(new Date());
+  all.forEach(x => { const d = taskDate(x); if (d && d > last) last = d; });
+  const today = iso(new Date());
+  let next = recurNextDate(last, rec);
+  let guard = 0;
+  while (next && next <= today && guard++ < 400) next = recurNextDate(next, rec);
+  if (!next) return null;
+  if (rec.until && next > rec.until) return null;
+  const newId = 'rec_' + sid.replace(/[^A-Za-z0-9_-]/g, '') + '_' + next.replace(/-/g, '');
+  if ((S.tasks || []).some(x => x.id === newId)) return null;
+  const src = (all.length ? all.slice().sort((a, b) => String(taskDate(b) || '').localeCompare(String(taskDate(a) || '')) || ((b.updatedAt || 0) - (a.updatedAt || 0)))[0] : t) || t;
+  const now = Date.now();
+  const copy = cloneTaskData(src);
+  copy.id = newId; copy.done = false; copy.doneAt = null; copy.xpClaimed = false; copy.next = false;
+  copy.spent = 0; copy.logs = []; copy.postponedCount = 0; copy.lastPostponedAt = null;
+  copy.createdAt = now; copy.updatedAt = now; copy.deletedAt = null;
+  copy.skills = Array.isArray(src.skills) ? src.skills.slice() : [];
+  copy.labels = Array.isArray(src.labels) ? src.labels.slice() : [];
+  copy.subs = (src.subs || []).filter(sb => sb && !sb.deletedAt).map(sb => ({...cloneTaskData(sb), id: (typeof uid === 'function') ? uid() : ('s-' + now.toString(36) + Math.random().toString(36).slice(2, 7)), d: false, xpClaimed: false, logs: [], deletedAt: null}));
+  copy.recurrence = cloneTaskData(rec);
+  setTaskDate(copy, next);
+  copy.order = nextOrderForDate(next);
+  S.tasks = S.tasks || []; S.tasks.push(copy);
+  return copy;
+}
+function buildCopiedTask(src, targetIso, opts) {
+  opts = opts || {};
+  if (!src || typeof src !== 'object') return null;
+  const target = (targetIso === '' || targetIso == null) ? '' : String(targetIso);
+  if (target && !isIsoDate(target)) return null;
+  const now = Date.now();
+  const copy = cloneTaskData(src);
+  copy.id = (typeof uid === 'function') ? uid() : ('t-' + now.toString(36) + Math.random().toString(36).slice(2, 8));
+  copy.done = false; copy.doneAt = null; copy.xpClaimed = false; copy.next = false; copy.spent = 0;
+  copy.logs = []; copy.postponedCount = 0; copy.lastPostponedAt = null;
+  copy.createdAt = now; copy.updatedAt = now; copy.deletedAt = null;
+  copy.skills = Array.isArray(src.skills) ? src.skills.slice() : [];
+  copy.labels = Array.isArray(src.labels) ? src.labels.slice() : [];
+  copy.subs = (src.subs || []).filter(sb => sb && !sb.deletedAt).map(sb => ({...cloneTaskData(sb), id: (typeof uid === 'function') ? uid() : ('s-' + now.toString(36) + Math.random().toString(36).slice(2, 7)), d: false, xpClaimed: false, logs: [], deletedAt: null}));
+  copy.recurrence = opts.keepRecurrence ? normRecurrence(src.recurrence) : null;
+  setTaskDate(copy, target);
+  copy.order = nextOrderForDate(target);
+  return copy;
+}
+function duplicateTaskTo(src, targetIso, opts) {
+  const copy = buildCopiedTask(src, targetIso, opts);
+  if (!copy) return null;
+  S.tasks = S.tasks || []; S.tasks.push(copy);
+  return copy;
+}
+const TASK_CLIP_KEY = 'atelier_task_clip_v1';
+let _taskClipCache;
+function _clipStoreRead() {
+  try {
+    const raw = (typeof localStorage !== 'undefined') ? localStorage.getItem(TASK_CLIP_KEY) : null;
+    if (!raw) return null;
+    const c = JSON.parse(raw);
+    if (!c || !c.src || typeof c.src.t !== 'string' || !c.src.t.trim()) return null;
+    return c;
+  } catch (e) { return null; }
+}
+function getTaskClip() {
+  if (_taskClipCache === undefined) _taskClipCache = _clipStoreRead();
+  return _taskClipCache;
+}
+function copyTaskToClipboard(task) {
+  if (!task || typeof task.t !== 'string') return null;
+  const src = cloneTaskData(task); src.recurrence = null;
+  const clip = {src, title: String(task.t), copiedAt: Date.now(), fromId: task.id || ''};
+  _taskClipCache = clip;
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(TASK_CLIP_KEY, JSON.stringify(clip)); } catch (e) {}
+  return clip;
+}
+function clearTaskClipboard() {
+  _taskClipCache = null;
+  try { if (typeof localStorage !== 'undefined') localStorage.removeItem(TASK_CLIP_KEY); } catch (e) {}
+}
+function pasteTaskClip(targetIso) {
+  const clip = getTaskClip(); if (!clip) return null;
+  const target = (targetIso === '' || targetIso == null) ? '' : String(targetIso);
+  if (target && !isIsoDate(target)) return null;
+  return duplicateTaskTo(clip.src, target, {keepRecurrence: false});
+}
+function pasteDateLabel(targetIso) {
+  if (!targetIso) return 'Fila';
+  const d = parseIsoLocal(targetIso);
+  const wd = d && (typeof DAYS_FULL !== 'undefined' && Array.isArray(DAYS_FULL)) ? DAYS_FULL[isoWeekdayOf(d)] : '';
+  return fmtPtBrDate(targetIso) + (wd ? ' · ' + wd : '');
+}
 
 /* --- BLOCO DA IA (v160) ---
    A IA externa devolve um bloco de texto; o app lê, mostra a prévia e cria a

@@ -5,7 +5,7 @@
 // =========================================================
 
 /* --- VERSÃO E CHAVES DE ARMAZENAMENTO --- */
-const VERSION = 15.10;
+const VERSION = 15.11;
 const LS_KEY = 'atelier';
 const LS_BACKUP = 'atelier_backup_prev';
 const SNAP_KEY = 'atelier_auto_snapshot';
@@ -514,6 +514,8 @@ let subsShowAll = new Set();
 // Mantém aberto o grupo "+ Editar" de pills durante o re-render do formulário.
 const openPillGroups = new Set();
 let forcedCompact = null;
+/* v191: cartão sob o ponteiro / último clicado — base do Ctrl+C hierárquico. */
+let hoveredTaskId = null;
 let selectedTaskId = null;
 let mobileFiltersOpen = false;
 let showQuickAdd = false;
@@ -659,7 +661,7 @@ function themeArtVars(t) {
 
 /* --- MODELOS (fábricas de objetos) --- */
 function mkTask(t, o={}) {
-  const task = {id: uid(), t, desc:'', pr:1, est:0, spent:0, day:null, scheduled_date:'', order:0, next:false, done:false, doneAt:null, area:'Carreira', skills:[], proj:'', due:'', time:'', section:'', subs:[], logs:[], xpClaimed:false, type:'', color:'', labels:[], createdAt: Date.now(), updatedAt: Date.now(), postponedCount: 0, lastPostponedAt: null, ...o};
+  const task = {id: uid(), t, desc:'', pr:1, est:0, spent:0, day:null, scheduled_date:'', order:0, next:false, done:false, doneAt:null, area:'Carreira', skills:[], proj:'', due:'', time:'', section:'', subs:[], logs:[], xpClaimed:false, type:'', color:'', labels:[], createdAt: Date.now(), updatedAt: Date.now(), postponedCount: 0, lastPostponedAt: null, recurrence: null, ...o};
   // ETAPA 1: scheduled_date manda; sem ela, deriva do `day` (semana corrente).
   // `day` é sempre re-espelhado a partir da data real quando ela existe.
   if (isIsoDate(task.scheduled_date)) task.day = isoWeekdayOf(parseIsoLocal(task.scheduled_date));
@@ -1017,6 +1019,12 @@ function migrate(raw) {
     }
     if (t.time === undefined) t.time = '';
     if (t.section === undefined) t.section = '';
+    // v191: recorrência aditiva e idempotente — normaliza regra vinda do sync
+    // ou de backup antigo; tarefas sem regra ficam com null (nunca undefined).
+    if (t.recurrence !== null && t.recurrence !== undefined) {
+      var _recNorm = (typeof normRecurrence === 'function') ? normRecurrence(t.recurrence) : (typeof t.recurrence === 'object' ? t.recurrence : null);
+      t.recurrence = _recNorm || null;
+    } else t.recurrence = null;
   });
   s.xpPool = num(s.xpPool);
   (s.skills || []).forEach(sk => {sk.xp = num(sk.xp);});
