@@ -1772,10 +1772,6 @@ function updateLiveTaskTime() {
   });
 }
 
-function taskSelBadgeHtml() {
-  return `<span class="tag sel-badge" data-testid="sel-badge" title="Tarefa selecionada — Ctrl+C copia, Ctrl+V cola">${ico('copy')} Selecionada</span>`;
-}
-
 function cardTaskCompact(t, score) {
   const skillObjs = (t.skills || []).map(id => S.skills.find(s => s.id === id)).filter(Boolean);
   const borderColor = themeColor(t.color || (skillObjs[0]?.color) || areaColor(t.area));
@@ -1792,7 +1788,6 @@ function cardTaskCompact(t, score) {
         <div class="compact-tt">${t.time?`<span style="color:var(--wr)">${ico('clock')} ${esc(t.time)} </span>`:''}${esc(t.t)}</div>
         <div class="compact-meta">
           ${prMark(t.pr)}
-          ${taskSelBadgeHtml()}
           <span><span data-live-spent="${t.id}">${fmtMin(spent)}</span>${t.est?'/'+fmtMin(t.est):''}</span>${(typeof dueStatus==='function' && dueStatus(t)) ? `<span class="tag due-badge due-${dueStatus(t).k}" data-testid="due-badge">${esc(dueStatus(t).label)}</span>` : ''}
           ${subsTotal?`<span>· ${subsDone}/${subsTotal} sub</span>`:''}
           ${!doneNow ? taskRecurrenceBadge(t) : ''}
@@ -1905,7 +1900,7 @@ function cardTask(t, score) {
       <div class="ti" data-a="expandTask" data-id="${t.id}" style="cursor:pointer;">
         <div class="tt">${type ? `<span class="type-icon ${type.id}" title="${esc(taskTypeOption(type))}" aria-hidden="true">${ico(TASK_TYPE_ICON[type.id] || 'flag')}</span>` : ''}<span class="tt-title-text">${esc(t.t)}</span><button type="button" class="tt-edit" data-a="editInline" data-kind="title" data-id="${t.id}" title="Editar título" aria-label="Editar título">${ico('edit')}</button>${isQuick ? `<span class="quick-ind">${ico('bolt')}</span>` : ''}${t.time ? `<span class="tag" style="color:var(--wr)">${ico('clock')} ${esc(t.time)}</span>` : ''}</div>
         ${t.desc ? `<div class="tdesc">${esc(t.desc)}</div>` : ''}
-        <div class="meta">${prMark(t.pr)}${taskSelBadgeHtml()}${PR[t.pr]}<span class="tag tag-area" style="--c:${areaColor(t.area)}">${esc(areaLabel(t.area))}</span>${flagsHtml ? `<span class="task-flags task-flags--inline">${flagsHtml}</span>` : ''}${skillObjs.map(s => `<span class="tag tag-skill" style="--c:${themeColor(s.color)}">${esc(s.n)}</span>`).join('')}${proj ? `<span class="tag">${esc(proj.n)}</span>` : ''}${dueInfo ? `<span class="tag due-badge due-${dueInfo.k}" data-testid="due-badge">${esc(dueInfo.label)}</span>` : ''}${!doneNow ? taskRecurrenceBadge(t) : ''}${t.next ? `<span class="tag" style="color:var(--ac)">${ico('star', 'ico--on')}</span>` : ''}${labels.slice(0,4).map(l => `<span class="label-pill" style="--lc:${themeColor(l.color)}">${esc(l.n)}</span>`).join('')}${labels.length>4 ? `<span class="label-pill">+${labels.length-4}</span>` : ''}</div>
+        <div class="meta">${prMark(t.pr)}${PR[t.pr]}<span class="tag tag-area" style="--c:${areaColor(t.area)}">${esc(areaLabel(t.area))}</span>${flagsHtml ? `<span class="task-flags task-flags--inline">${flagsHtml}</span>` : ''}${skillObjs.map(s => `<span class="tag tag-skill" style="--c:${themeColor(s.color)}">${esc(s.n)}</span>`).join('')}${proj ? `<span class="tag">${esc(proj.n)}</span>` : ''}${dueInfo ? `<span class="tag due-badge due-${dueInfo.k}" data-testid="due-badge">${esc(dueInfo.label)}</span>` : ''}${!doneNow ? taskRecurrenceBadge(t) : ''}${t.next ? `<span class="tag" style="color:var(--ac)">${ico('star', 'ico--on')}</span>` : ''}${labels.slice(0,4).map(l => `<span class="label-pill" style="--lc:${themeColor(l.color)}">${esc(l.n)}</span>`).join('')}${labels.length>4 ? `<span class="label-pill">+${labels.length-4}</span>` : ''}</div>
       </div>
       <div class="tm" data-a="expandTask" data-id="${t.id}" style="cursor:pointer;">
         <div class="tm-time"><b data-live-spent="${t.id}">${fmtMin(spent)}</b><span class="tm-sep">/</span><button type="button" class="tm-est" data-a="editInline" data-kind="est" data-id="${t.id}" title="Editar tempo estimado" aria-label="Editar tempo estimado">${t.est ? fmtMin(t.est) : '—'}</button><button type="button" class="tm-chev" data-a="collapseCard" data-id="${t.id}" title="Recolher tarefa" aria-label="Recolher tarefa">${ico('chevron-up')}</button></div>
@@ -2066,7 +2061,6 @@ function cardQueue(t) {
         <div class="tt">${esc(t.t)}</div>
         <div class="meta">
           ${prMark(t.pr)}
-          ${taskSelBadgeHtml()}
           ${t.time ? `<span class="tag" style="color:var(--wr)">${ico('clock')} ${esc(t.time)}</span>` : ''}
           ${t.est ? `<span class="tag">${ico('timer')} ${fmtMin(t.est)}</span>` : ''}
           ${!isDone(t) ? taskRecurrenceBadge(t) : ''}

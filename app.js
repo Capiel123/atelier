@@ -70,8 +70,8 @@ function currentPasteTarget() {
   if (typeof tab !== 'undefined' && tab === 'q') return '';
   return isoForWeekday(day, viewRefDate());
 }
-/* v191b — seleção visível da tarefa: clique/toque marca o cartão; Ctrl+C copia
-   a seleção (o selo "Selecionada" aparece no cartão e sobrevive ao render). */
+/* v191b — seleção visível da tarefa: clique/toque destaca o cartão; Ctrl+C copia
+   a seleção (o destaque sobrevive ao render). */
 function setSelectedTask(id) {
   id = id || '';
   if (selectedTaskId === id) return;
