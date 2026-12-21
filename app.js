@@ -50,20 +50,27 @@ function isDuplicateSubmit(key, windowMs) {
   return false;
 }
 
-/* v191 — aplica a repetição a uma tarefa e, se ela já estiver concluída e
-   não houver ocorrência futura pendente na série, cria a próxima na hora.
-   Usado pelos botões do menu ⋮ (presets e formulário "Aplicar"). */
+/* v193 — aplica a repetição a uma tarefa e materializa imediatamente as
+   próximas ocorrências no horizonte da série. */
 function applyTaskRepeat(t, input) {
   if (!t) return {ok: false, error: 'not_found'};
   const parsed = (typeof recurrenceFromInput === 'function') ? recurrenceFromInput(input) : {ok: false, error: 'unavailable'};
   if (!parsed.ok) return parsed;
   const res = (typeof setTaskRecurrence === 'function') ? setTaskRecurrence(t, parsed) : null;
   if (!res || !res.ok) return res || {ok: false, error: 'invalid'};
-  let made = null;
-  try {
-    if (t.done && !(typeof pendingSeriesSiblings === 'function' ? pendingSeriesSiblings(t).length : 0)) made = createNextOccurrence(t);
-  } catch (e) { made = null; }
-  return {ok: true, made, rec: t.recurrence};
+  const curDate = (typeof taskDate === 'function') ? taskDate(t) : '';
+  const upcoming = (typeof pendingSeriesSiblings === 'function' ? pendingSeriesSiblings(t) : [])
+    .filter(x => { const d = taskDate(x); return d && (!curDate || d > curDate); })
+    .sort((a, b) => String(taskDate(a) || '').localeCompare(String(taskDate(b) || '')));
+  const nextDate = upcoming.length ? taskDate(upcoming[0]) : '';
+  return {
+    ok: true,
+    rec: res.rec,
+    scheduledToday: !!res.scheduledToday,
+    created: res.created || [],
+    removed: res.removed || [],
+    nextDate
+  };
 }
 /* Dia de destino para colar no contexto atual: dia aberto na semana ou Fila. */
 function currentPasteTarget() {
@@ -141,9 +148,15 @@ function saveAiTasks() {
 /* --- RASTREAR <details> ABERTOS (para persistir após render) --- */
 // 💡 Sem isso, cada re-render fecharia o painel "Editar" que o usuário abriu.
 document.addEventListener('toggle', ev => {
-  if (ev.target.tagName === 'DETAILS' && ev.target.dataset.eid) {
-    if (ev.target.open) openEdits.add(ev.target.dataset.eid);
-    else openEdits.delete(ev.target.dataset.eid);
+  const d = ev.target;
+  if (d.tagName === 'DETAILS' && d.dataset.eid) {
+    if (d.open) openEdits.add(d.dataset.eid);
+    else openEdits.delete(d.dataset.eid);
+  }
+  if (d.matches && d.matches('details.act-menu') && d.open) {
+    document.querySelectorAll('details.act-menu[open]').forEach(other => {
+      if (other !== d) other.open = false;
+    });
   }
 }, true);
 
@@ -168,6 +181,9 @@ document.addEventListener('click', ev => {
   }
   if (ev.target.classList.contains('search-modal')) {closeSearch(); return;}
   if (ev.target.classList.contains('more-sheet')) {hideMoreSheet(); return;}
+  if (!ev.target.closest || !ev.target.closest('details.act-menu')) {
+    document.querySelectorAll('details.act-menu[open]').forEach(m => { m.open = false; });
+  }
 
   // Inputs de edição inline (título/estimativa) não podem expandir o card.
   if (ev.target.closest && ev.target.closest('input.inline-edit, textarea.inline-edit')) return;
@@ -263,7 +279,14 @@ document.addEventListener('click', ev => {
     }
     case 'day': day = +i; if (S && S.cfg && S.cfg.sectionsCollapsed) S.cfg.sectionsCollapsed.done = true; break;
     case 'weekPrev': weekOffset = (weekOffset || 0) - 1; day = 0; break;
-    case 'weekNext': weekOffset = (weekOffset || 0) + 1; day = 0; break;
+    case 'weekNext': {
+      weekOffset = (weekOffset || 0) + 1;
+      day = 0;
+      if (typeof ensureAllRecurringHorizon === 'function') {
+        try { ensureAllRecurringHorizon(isoForWeekday(6, viewRefDate())); } catch (e) {}
+      }
+      break;
+    }
     case 'weekToday': weekOffset = 0; day = todayI(); break;
     case 'showShortcuts': showShortcutsHelp(); return;
     case 'closeShortcuts': document.getElementById('shortcutsModal')?.remove(); return;
@@ -813,7 +836,11 @@ document.addEventListener('click', ev => {
       if (!t) break;
       const res = applyTaskRepeat(t, {freq: btn.dataset.freq, interval: parseInt(btn.dataset.interval, 10) || 1});
       if (!res.ok) { toast('Repetição inválida', true); return; }
-      toast(res.made ? 'Próxima criada em ' + fmtPtBrDate(taskDate(res.made)) : 'Repete: ' + recurrenceLabel(res.rec));
+      const n = res.created.length;
+      const prefix = res.scheduledToday ? 'Agendada para hoje · ' : '';
+      if (n > 0) toast(prefix + 'Repete ' + recurrenceLabel(res.rec) + ' · ' + n + ' próxima' + (n > 1 ? 's' : '') + ' agendada' + (n > 1 ? 's' : '') + (res.nextDate ? ' (próxima em ' + fmtPtBrDate(res.nextDate) + ')' : ''));
+      else if (res.nextDate) toast(prefix + 'Repete ' + recurrenceLabel(res.rec) + ' · próxima em ' + fmtPtBrDate(res.nextDate));
+      else toast(prefix + 'Repete ' + recurrenceLabel(res.rec));
       break;
     }
     case 'applyRepeat': {
@@ -825,20 +852,24 @@ document.addEventListener('click', ev => {
       if (until && !isIsoDate(until)) { toast('Data "até" inválida', true); return; }
       const res = applyTaskRepeat(t, {freq: freqEl ? freqEl.value : 'weekly', intervalo: ivEl ? ivEl.value : 1, ate: until});
       if (!res.ok) {
-        const msg = res.error === 'invalid_interval' ? 'Intervalo deve ser de 1 a 52' : (res.error === 'until_before_start' ? 'A data "até" precisa ser hoje ou depois' : 'Repetição inválida');
+        const msg = res.error === 'invalid_interval' ? 'Intervalo deve ser de 1 a 52' : (res.error === 'until_before_start' ? 'A data "até" precisa ser igual ou posterior à data da tarefa' : 'Repetição inválida');
         toast(msg, true);
         return;
       }
-      toast(res.made ? 'Próxima criada em ' + fmtPtBrDate(taskDate(res.made)) : 'Repete: ' + recurrenceLabel(res.rec));
+      const n = res.created.length;
+      const prefix = res.scheduledToday ? 'Agendada para hoje · ' : '';
+      if (n > 0) toast(prefix + 'Repete ' + recurrenceLabel(res.rec) + ' · ' + n + ' próxima' + (n > 1 ? 's' : '') + ' agendada' + (n > 1 ? 's' : '') + (res.nextDate ? ' (próxima em ' + fmtPtBrDate(res.nextDate) + ')' : ''));
+      else if (res.nextDate) toast(prefix + 'Repete ' + recurrenceLabel(res.rec) + ' · próxima em ' + fmtPtBrDate(res.nextDate));
+      else toast(prefix + 'Repete ' + recurrenceLabel(res.rec));
       break;
     }
     case 'stopRepeat': {
       if (!t) break;
-      const stopped = stopTaskRecurrence(t);
-      toast(stopped > 1 ? 'Repetição encerrada nesta e nas próximas' : 'Repetição encerrada');
+      const det = (typeof stopTaskRecurrenceDetails === 'function') ? stopTaskRecurrenceDetails(t) : {stopped: stopTaskRecurrence(t), removedIds: []};
+      toast(det.removedIds.length ? ('Repetição encerrada · ' + det.removedIds.length + ' futura' + (det.removedIds.length > 1 ? 's' : '') + ' removida' + (det.removedIds.length > 1 ? 's' : '')) : 'Repetição encerrada');
       break;
     }
-    case 'del': if (!t) break; if (S.timer && S.timer.taskId === id) stopTimer(); if (window.__sync && window.__sync.markDeleted) window.__sync.markDeleted('tasks', id); S.trash = S.trash || []; S.trash.unshift({id: uid(), task: t, deletedAt: Date.now()}); S.tasks = S.tasks.filter(x => x.id !== id); if (focusTaskId === id) { focusTaskId = null; document.getElementById('focusOverlay')?.remove(); } break;
+    case 'del': if (!t) break; if (S.timer && S.timer.taskId === id) stopTimer(); if (t.recurrence && typeof recordSeriesExdate === 'function') recordSeriesExdate(t); if (window.__sync && window.__sync.markDeleted) window.__sync.markDeleted('tasks', id); S.trash = S.trash || []; S.trash.unshift({id: uid(), task: t, deletedAt: Date.now()}); S.tasks = S.tasks.filter(x => x.id !== id); if (focusTaskId === id) { focusTaskId = null; document.getElementById('focusOverlay')?.remove(); } break;
     case 'sdel': {
       if (!t) break;
       const sb = (t.subs||[]).find(x => x.id === sub); if (!sb) break;
@@ -1122,7 +1153,7 @@ document.addEventListener('click', ev => {
       toast(on ? '★ Favorito' : 'Favorito removido');
       return;
     }
-    case 'contactOrbitRing': {
+    case 'orbitRing': case 'contactOrbitRing': {
       const tp = btn.dataset.type || 'pro';
       const d = +btn.dataset.depth || 0;
       orbitDepthFilter[tp] = orbitDepthFilter[tp] === d ? 0 : d;
@@ -1226,6 +1257,7 @@ document.addEventListener('click', ev => {
           // voltar — sem isso o LWW do push descartava a restauração.
           S.tasks = S.tasks.filter(x => x.id !== tr.task.id);
           touch(tr.task);
+          if (tr.task.recurrence && typeof clearSeriesExdate === 'function') clearSeriesExdate(tr.task);
           S.tasks.push(tr.task);
           S.trash = S.trash.filter(x => x.id !== tr.id);
         }
@@ -1847,6 +1879,8 @@ document.addEventListener('keydown', ev => {
     }
     // v159 — flyout do rail aberto sem foco dentro dele (hover): Esc fecha.
     if (typeof sideFlyoutIsOpen === 'function' && sideFlyoutIsOpen()) {hideAreaMenu(); return;}
+    const openActMenus = document.querySelectorAll('details.act-menu[open]');
+    if (openActMenus.length) { openActMenus.forEach(m => { m.open = false; }); return; }
     if (document.getElementById('searchModal')) {closeSearch(); return;}
     if (document.getElementById('closeFocusModal')) {document.getElementById('closeFocusModal').remove(); return;}
     if (focusTaskId) {closeFocus(); return;}
@@ -2117,7 +2151,12 @@ function doImport(text) {
   const loaded = loadStateSafely();
   S = loaded.state;
   if (loaded.mode === 'blocked') setSaveState('blocked');
-  else {save(); autoSnapshotWrite();}
+  else {
+    let horizonAdded = 0;
+    try { if (typeof ensureAllRecurringHorizon === 'function') horizonAdded = ensureAllRecurringHorizon(); } catch (e) {}
+    save(); autoSnapshotWrite();
+    if (horizonAdded > 0) try { autoSnapshotWrite(); } catch (e) {}
+  }
   applyTheme();
   lastSlot = currentEnergySlot();
   focusTargetMin = S.cfg.defaultFocus || 25;

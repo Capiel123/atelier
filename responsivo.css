@@ -1496,3 +1496,213 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .queue-copy{width:100%}
   .queue-copy button{flex:1;justify-content:center}
 }
+
+/* =========================================================
+   v193 — MOBILE-FIRST REAL (≤640px)
+   Corrige cortes de texto, menus fora da tela, torre de badges,
+   stepper apertado, faixa de dias, banner redundante e alvos
+   de toque em todas as telas. Zero hex hardcoded; só tokens.
+   Blocos anteriores e desktop (≥641px) intocados.
+   ========================================================= */
+@media(max-width:640px){
+  /* --- 1. Topo limpo e respiro para o FAB --- */
+  #backupBanner .backup-banner[data-testid="backup-banner"]{display:none}
+  #syncPill[data-state="saved"],
+  #syncPill[data-state="saving"]{width:32px;height:32px;min-height:32px;padding:0}
+  .search-btn{width:34px;height:34px}
+  .search-btn::after{inset:-5px}
+  .wrap{padding-bottom:calc(120px + env(safe-area-inset-bottom,0px))}
+
+  /* --- 2. Card compacto: título inteiro, nunca cortado --- */
+  .card.compact > .row{align-items:flex-start !important;gap:10px}
+  .card.compact .chk{margin-top:1px}
+  .compact-tt{
+    white-space:normal;
+    overflow:visible;
+    text-overflow:clip;
+    overflow-wrap:break-word;
+    line-height:1.35;
+    font-size:14.5px;
+    margin-bottom:4px;
+  }
+  .compact-meta{
+    flex-wrap:wrap;
+    gap:4px 8px;
+    font-size:11.5px;
+    line-height:1.3;
+  }
+  .card.compact .chev{margin-top:2px;padding:0 2px;opacity:.65}
+
+  /* --- 3. Card expandido: grid 2 linhas, menos ruído --- */
+  .card > .task-header{
+    display:grid;
+    grid-template-columns:28px minmax(0,1fr);
+    gap:8px 10px;
+    align-items:start;
+  }
+  .card > .task-header > .chk{grid-column:1;grid-row:1;margin-top:2px}
+  .card > .task-header > .ti{grid-column:2;grid-row:1;min-width:0}
+  .card > .task-header > .tm{
+    grid-column:1/-1;
+    grid-row:2;
+    display:flex;
+    align-items:center;
+    gap:10px;
+    min-width:0;
+    text-align:left;
+    padding-top:6px;
+    border-top:1px solid color-mix(in srgb,var(--bd) 50%,transparent);
+  }
+  .card > .task-header > .tm .tm-time{display:contents}
+  .card > .task-header > .tm .tm-time b{order:1;font-size:12.5px}
+  .card > .task-header > .tm .tm-sep{order:2}
+  .card > .task-header > .tm .tm-est{order:3;font-size:12px}
+  .card > .task-header > .tm .mini{order:4;flex:1 1 auto;margin-top:0;height:5px}
+  .card > .task-header > .tm .tm-chev{order:5;margin-left:auto;min-width:34px;min-height:34px}
+
+  /* Esconde metadados densos no mobile (continuam em Editar detalhes e no desktop) */
+  .card > .task-header .meta .score-badge,
+  .card > .task-header .meta .tag-skill,
+  .card > .task-header .meta .label-pill{display:none}
+  .card > .task-header .meta{gap:5px 6px;margin-top:6px}
+
+  /* Barra segmentada em 2 linhas: play + stepper sem corte; adiar full-width */
+  .timer-segmented-bar{flex-wrap:wrap}
+  .timer-segmented-bar .act-play{flex:0 0 auto}
+  .timer-segmented-bar .time-stepper{flex:1 1 160px;border-right:0}
+  .timer-segmented-bar .time-stepper button{min-width:42px;padding:0 6px;font-size:12px}
+  .timer-segmented-bar .time-stepper-value{flex:1 1 auto;min-width:max-content;padding:0 6px;font-size:12px}
+  .timer-segmented-bar select.postpone-sel{
+    flex:1 1 100%;
+    width:100%;
+    min-height:44px;
+    padding:0 12px;
+    border-right:0;
+    border-top:1px solid color-mix(in srgb,var(--bd) 60%,transparent);
+    font-size:14px !important;
+    text-align:left;
+    color:var(--tx);
+  }
+  .card-toolbar .acts{justify-content:space-between}
+
+  /* Menus ⋮ e ❐ viram bottom sheet dentro da tela (nunca cortam à esquerda) */
+  .act-menu:not([open]) > .act-menu-panel{display:none}
+  .act-menu[open] > .act-menu-panel{
+    position:fixed;
+    left:10px;
+    right:10px;
+    top:auto;
+    bottom:calc(64px + env(safe-area-inset-bottom,0px));
+    width:auto;
+    min-width:0;
+    max-width:none;
+    max-height:72vh;
+    overflow-y:auto;
+    z-index:95;
+    padding:12px;
+    border-radius:var(--radius,12px);
+    box-shadow:0 -10px 36px rgba(0,0,0,.68);
+  }
+  .act-menu-panel .more-sub > summary{min-height:44px;font-size:13.5px}
+  .act-menu-panel > button{min-height:44px;font-size:13.5px}
+
+  /* Subtarefas respiram no mobile */
+  .subs{padding-left:6px}
+  .sub{flex-wrap:wrap;row-gap:4px;padding:6px 4px}
+  .sub .sub-txt{flex:1 1 180px}
+  .sub .btn-sm{min-width:36px;min-height:36px;padding:4px}
+
+  /* --- 4. Cabeçalho do dia, navegação semanal e dias --- */
+  .day-head{margin:4px 0 10px}
+  .days{
+    position:static !important;
+    height:auto !important;
+    display:flex !important;
+    flex-wrap:nowrap !important;
+    justify-content:flex-start !important;
+    overflow-x:auto !important;
+    gap:6px !important;
+    margin-bottom:6px !important;
+    padding:2px 0 4px !important;
+    scroll-snap-type:x mandatory;
+    -webkit-overflow-scrolling:touch;
+    scrollbar-width:none;
+  }
+  .days button{
+    flex:0 0 auto !important;
+    min-width:54px !important;
+    min-height:52px !important;
+    padding:6px 8px !important;
+    gap:2px;
+    justify-content:center;
+    white-space:nowrap;
+    scroll-snap-align:center;
+  }
+  .days small{font-size:10.5px !important;line-height:1.1}
+  .week-nav{
+    display:grid;
+    grid-template-columns:auto 1fr auto;
+    align-items:center;
+    gap:6px;
+  }
+  .week-nav > span{text-align:center;font-size:11.5px;line-height:1.25;min-width:0}
+  .week-nav button{min-height:40px;padding:6px 10px;font-size:12px;white-space:nowrap}
+  .week-nav [data-a="weekToday"]{grid-column:1/-1;min-height:36px}
+  .week-nav [data-a="weekToday"][disabled]{display:none}
+  .next-card{padding:10px;gap:8px}
+  .next-card .nc-title{font-size:15px}
+  .next-card .nc-actions{display:flex;gap:6px}
+  .next-card .nc-actions .go{flex:1 1 auto;min-height:44px}
+  .next-card .nc-actions [data-a="setnext"]{flex:0 0 44px;min-width:44px;min-height:44px}
+
+  /* --- 5. Pessoas: nome completo e chips roláveis --- */
+  .contact-card .big{flex-wrap:wrap;align-items:center;gap:6px}
+  .contact-card .big > input[data-p]{order:-2;flex:1 1 calc(100% - 54px) !important;min-width:0;font-size:16px !important;font-weight:600}
+  .contact-card .contact-fav{order:-1;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+  .contact-card .contact-invest{min-height:34px;padding:4px 10px;font-size:11.5px}
+  .contact-invest-bar{
+    display:flex;
+    flex-wrap:nowrap;
+    overflow-x:auto;
+    gap:6px;
+    padding-bottom:2px;
+    scrollbar-width:none;
+    -webkit-overflow-scrolling:touch;
+  }
+  .contact-invest-bar::-webkit-scrollbar{display:none}
+  .invest-chip{flex:0 0 auto;min-height:38px;white-space:nowrap}
+  .contact-controls .view-toggle button{min-height:42px}
+  .contact-card .contact-notes{display:none}
+  .contact-card .quick-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .contact-card .quick-actions [data-a="contactConvert"]{grid-column:1/-1}
+
+  /* --- 6. Histórico: ações abaixo do item, filtros confortáveis --- */
+  .history-row{flex-direction:column;align-items:stretch;gap:8px;padding:10px 0}
+  .history-actions{width:100%;justify-content:stretch;gap:6px}
+  .history-actions button{flex:1;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+  .history-week-row{grid-template-columns:52px 1fr auto;gap:6px}
+  .filter-bar button[data-a="histFilter"],
+  .filter-bar button[data-a="earnFilter"],
+  button[data-a="skillPeriod"]{min-height:40px;padding:6px 12px;flex:1}
+
+  /* --- 7. Vagas: menos ruído e ações proporcionais --- */
+  .job-hint{display:none}
+  .job-card .score-badge{display:none}
+  .job-controls > details > summary,
+  .job-controls > button{min-height:40px;padding:6px 10px;font-size:12px}
+  .job-card .acts{gap:6px}
+  .job-card .acts select.postpone-sel{flex:1 1 100%;font-size:14px !important;min-height:44px}
+  .job-card .acts button{flex:1 1 auto;min-height:44px}
+  .job-card .acts button[data-a="jobDel"]{flex:0 0 44px;min-width:44px}
+
+  /* --- 8. Fila, Revisão, Calendário, Config e summaries --- */
+  .queue-ai-bar .msg{display:none}
+  .review-head button,
+  .review-actions button{min-height:40px;min-width:40px;padding:6px 10px;font-size:12.5px}
+  button[data-a="cm"]{min-width:44px;min-height:44px}
+  .area-row button{min-width:40px;min-height:40px}
+  button[data-a="focusDurRem"]{min-width:32px;min-height:32px}
+  .job-card > details > summary,
+  .contact-card > details > summary,
+  .client-card > details > summary{min-height:40px;display:flex;align-items:center}
+}

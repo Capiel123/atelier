@@ -952,6 +952,7 @@ function taskDupKey(t) { return String((t && t.t) || '').trim().toLowerCase().re
 function dupGroupKey(t) {
   var base = taskDupKey(t); if (!base) return '';
   var scope = (t && t.proj) ? 'p:' + t.proj : 'a:' + String((t && t.area) || '').trim().toLowerCase();
+  if (t && t.recurrence) scope += '|rec:' + (typeof taskDate === 'function' ? taskDate(t) : (t.scheduled_date || ''));
   return base + '|' + scope;
 }
 /* ETAPA 1.1: quem é a cópia "manter" de um grupo. Concluída COM histórico/XP
@@ -1328,6 +1329,11 @@ function normRecurrence(rec) {
   if (isIsoDate(rec.until)) out.until = rec.until;
   const sid = String(rec.seriesId || '').trim();
   if (sid) out.seriesId = sid;
+  if (isIsoDate(rec.anchorDate)) out.anchorDate = rec.anchorDate;
+  if (Array.isArray(rec.exdates) && rec.exdates.length) {
+    const clean = [...new Set(rec.exdates.filter(d => isIsoDate(d)))].sort().slice(-60);
+    if (clean.length) out.exdates = clean;
+  }
   return out;
 }
 function recurrenceShort(rec) {
@@ -1421,6 +1427,166 @@ function nextOrderForDate(isoStr) {
   const target = (isoStr === '' || isoStr == null) ? '' : String(isoStr);
   return (S.tasks || []).filter(x => x && !x.deletedAt && taskDate(x) === target).reduce((m, x) => Math.max(m, (+x.order || 0) + 1), 0);
 }
+function recurrenceHorizonCount(rec) {
+  rec = normRecurrence(rec); if (!rec) return 0;
+  if (rec.freq === 'daily') return rec.interval === 1 ? 14 : 8;
+  if (rec.freq === 'weekly') return rec.interval === 1 ? 8 : 6;
+  return 6;
+}
+function isAutoUntouchedOccurrence(x, anchorDate) {
+  if (!x || x.deletedAt || x.done) return false;
+  if (!String(x.id || '').startsWith('rec_')) return false;
+  const xd = taskDate(x);
+  if (!xd || (anchorDate && xd <= anchorDate)) return false;
+  if (x.logs && x.logs.length) return false;
+  if ((x.subs || []).some(sb => sb && sb.d)) return false;
+  return true;
+}
+function seriesDatesFrom(startIso, rec, opts) {
+  opts = opts || {};
+  rec = normRecurrence(rec); if (!rec || !isIsoDate(startIso)) return [];
+  const todayIso = iso(new Date());
+  const maxDate = addDaysIso(todayIso, 366);
+  const throughIso = (opts.throughIso && isIsoDate(opts.throughIso)) ? (opts.throughIso < maxDate ? opts.throughIso : maxDate) : '';
+  const targetCount = recurrenceHorizonCount(rec);
+  const dates = [];
+  let cand = recurNextDate(startIso, rec);
+  let guard = 0;
+  while (cand && cand <= todayIso && guard++ < 400) cand = recurNextDate(cand, rec);
+  while (cand && guard++ < 450 && dates.length < 26) {
+    if (cand > maxDate) break;
+    if (rec.until && cand > rec.until) break;
+    dates.push(cand);
+    const hitCount = dates.length >= targetCount;
+    const hitThrough = !throughIso || cand >= throughIso;
+    if (hitCount && hitThrough) break;
+    cand = recurNextDate(cand, rec);
+  }
+  return dates;
+}
+function buildOccurrenceTask(src, targetIso, rec, sid) {
+  const safeSid = String(sid || src.id || '').replace(/[^A-Za-z0-9_-]/g, '');
+  const newId = 'rec_' + safeSid + '_' + targetIso.replace(/-/g, '');
+  const now = Date.now();
+  const copy = cloneTaskData(src);
+  copy.id = newId; copy.done = false; copy.doneAt = null; copy.xpClaimed = false; copy.next = false;
+  copy.spent = 0; copy.logs = []; copy.postponedCount = 0; copy.lastPostponedAt = null;
+  copy.createdAt = now; copy.updatedAt = now; copy.deletedAt = null;
+  copy.skills = Array.isArray(src.skills) ? src.skills.slice() : [];
+  copy.labels = Array.isArray(src.labels) ? src.labels.slice() : [];
+  const srcDate = taskDate(src);
+  if (src.due && isIsoDate(src.due) && srcDate && isIsoDate(srcDate) && src.due >= srcDate) {
+    copy.due = addDaysIso(targetIso, daysBetween(srcDate, src.due));
+  } else {
+    copy.due = '';
+  }
+  copy.subs = (src.subs || []).filter(sb => sb && !sb.deletedAt).map((sb, idx) => ({
+    ...cloneTaskData(sb),
+    id: 'recsub_' + newId + '_' + idx,
+    d: false, xpClaimed: false, logs: [], deletedAt: null
+  }));
+  copy.recurrence = cloneTaskData(rec);
+  setTaskDate(copy, targetIso);
+  copy.order = nextOrderForDate(targetIso);
+  return copy;
+}
+function ensureSeriesOccurrences(t, opts) {
+  if (!t || !t.recurrence) return [];
+  const rec = normRecurrence(t.recurrence); if (!rec) return [];
+  const sid = rec.seriesId || t.id; rec.seriesId = sid;
+  const seriesAll = (S.tasks || []).filter(x => x && !x.deletedAt && x.recurrence && ((x.recurrence && x.recurrence.seriesId) || x.id) === sid);
+  const existingIds = new Set();
+  (S.tasks || []).forEach(x => { if (x && x.id) existingIds.add(x.id); });
+  (S.trash || []).forEach(tr => { if (tr && tr.task && tr.task.id) existingIds.add(tr.task.id); });
+  const existingDates = new Set();
+  const excluded = new Set();
+  seriesAll.forEach(x => {
+    const d = taskDate(x); if (d) existingDates.add(d);
+    if (x.recurrence && Array.isArray(x.recurrence.exdates)) {
+      x.recurrence.exdates.forEach(ed => { if (isIsoDate(ed)) excluded.add(ed); });
+    }
+  });
+  if (Array.isArray(rec.exdates)) rec.exdates.forEach(ed => { if (isIsoDate(ed)) excluded.add(ed); });
+  const anchor = rec.anchorDate || taskDate(t) || iso(new Date());
+  const desired = seriesDatesFrom(anchor, rec, opts);
+  const templateSrc = (seriesAll.length
+    ? seriesAll.slice().sort((a, b) => String(taskDate(b) || '').localeCompare(String(taskDate(a) || '')) || ((b.updatedAt || 0) - (a.updatedAt || 0)))[0]
+    : t) || t;
+  const safeSid = String(sid).replace(/[^A-Za-z0-9_-]/g, '');
+  const created = [];
+  S.tasks = S.tasks || [];
+  desired.forEach(cand => {
+    if (existingDates.has(cand) || excluded.has(cand)) return;
+    const candId = 'rec_' + safeSid + '_' + cand.replace(/-/g, '');
+    if (existingIds.has(candId)) return;
+    const copy = buildOccurrenceTask(templateSrc, cand, rec, sid);
+    S.tasks.push(copy);
+    existingIds.add(copy.id);
+    existingDates.add(cand);
+    created.push(copy);
+  });
+  return created;
+}
+function ensureAllRecurringHorizon(throughIso) {
+  if (typeof S === 'undefined' || !S || !Array.isArray(S.tasks)) return 0;
+  const bySeries = new Map();
+  S.tasks.forEach(t => {
+    if (!t || t.deletedAt || !t.recurrence) return;
+    const rec = normRecurrence(t.recurrence); if (!rec) return;
+    const sid = rec.seriesId || t.id;
+    if (!bySeries.has(sid)) bySeries.set(sid, []);
+    bySeries.get(sid).push(t);
+  });
+  let total = 0;
+  bySeries.forEach(list => {
+    const sorted = list.slice().sort((a, b) => String(taskDate(b) || '').localeCompare(String(taskDate(a) || '')) || ((b.updatedAt || 0) - (a.updatedAt || 0)));
+    const anchor = sorted[0];
+    if (anchor) total += ensureSeriesOccurrences(anchor, throughIso ? {throughIso} : undefined).length;
+  });
+  return total;
+}
+function recordSeriesExdate(t) {
+  if (!t || !t.recurrence) return 0;
+  const td = taskDate(t); if (!isIsoDate(td)) return 0;
+  const sid = (t.recurrence && t.recurrence.seriesId) || t.id;
+  let n = 0;
+  (S.tasks || []).forEach(x => {
+    if (!x || x === t || x.deletedAt || x.done || !x.recurrence) return;
+    const xsid = (x.recurrence && x.recurrence.seriesId) || x.id;
+    if (xsid !== sid) return;
+    const cur = normRecurrence(x.recurrence); if (!cur) return;
+    const ex = new Set(Array.isArray(cur.exdates) ? cur.exdates : []);
+    if (!ex.has(td)) {
+      ex.add(td);
+      cur.exdates = [...ex].sort().slice(-60);
+      x.recurrence = cur;
+      touch(x);
+      n++;
+    }
+  });
+  return n;
+}
+function clearSeriesExdate(t) {
+  if (!t || !t.recurrence) return 0;
+  const td = taskDate(t); if (!isIsoDate(td)) return 0;
+  const sid = (t.recurrence && t.recurrence.seriesId) || t.id;
+  let n = 0;
+  (S.tasks || []).forEach(x => {
+    if (!x || x.deletedAt || !x.recurrence) return;
+    const xsid = (x.recurrence && x.recurrence.seriesId) || x.id;
+    if (xsid !== sid) return;
+    const cur = normRecurrence(x.recurrence); if (!cur || !Array.isArray(cur.exdates)) return;
+    const next = cur.exdates.filter(d => d !== td);
+    if (next.length !== cur.exdates.length) {
+      if (next.length) cur.exdates = next;
+      else delete cur.exdates;
+      x.recurrence = cur;
+      touch(x);
+      n++;
+    }
+  });
+  return n;
+}
 function setTaskRecurrence(t, rule) {
   if (!t) return {ok: false, error: 'not_found'};
   rule = rule || {};
@@ -1440,30 +1606,71 @@ function setTaskRecurrence(t, rule) {
   if (!taskDate(t)) { setTaskDate(t, iso(new Date())); t.order = nextOrderForDate(iso(new Date())); scheduledToday = true; }
   const start = taskDate(t);
   if (until && until < start) return {ok: false, error: 'until_before_start'};
-  const sid = (t.recurrence && t.recurrence.seriesId) || t.id;
-  const rec = normRecurrence({freq, interval, until, seriesId: sid});
+  const prevRec = normRecurrence(t.recurrence);
+  const sid = (prevRec && prevRec.seriesId) || t.id;
+  const sameCadence = !!(prevRec && prevRec.freq === freq && prevRec.interval === interval);
+  let exdates = [];
+  if (sameCadence) {
+    const exSet = new Set();
+    (S.tasks || []).forEach(x => {
+      if (!x || x.deletedAt || !x.recurrence) return;
+      const xsid = (x.recurrence && x.recurrence.seriesId) || x.id;
+      if (xsid !== sid) return;
+      if (Array.isArray(x.recurrence.exdates)) x.recurrence.exdates.forEach(ed => { if (isIsoDate(ed)) exSet.add(ed); });
+    });
+    exdates = [...exSet].sort().slice(-60);
+  }
+  const rec = normRecurrence({freq, interval, until, seriesId: sid, anchorDate: start, exdates});
   if (!rec) return {ok: false, error: 'invalid_freq'};
   t.recurrence = rec;
-  // Pendências futuras da mesma série seguem a regra nova (histórico concluído fica como estava).
-  (S.tasks || []).forEach(x => {
+  touch(t);
+  const validDates = new Set(seriesDatesFrom(start, rec));
+  const removed = [];
+  (S.tasks || []).slice().forEach(x => {
     if (!x || x === t || x.deletedAt || x.done || !x.recurrence) return;
     const xsid = (x.recurrence && x.recurrence.seriesId) || x.id;
-    if (xsid === sid) { x.recurrence = cloneTaskData(rec); touch(x); }
+    if (xsid !== sid) return;
+    const xd = taskDate(x);
+    if (isAutoUntouchedOccurrence(x, start) && (!validDates.has(xd) || (until && xd > until))) {
+      removed.push(x.id);
+      if (typeof window !== 'undefined' && window.__sync && typeof window.__sync.markDeleted === 'function') {
+        try { window.__sync.markDeleted('tasks', x.id); } catch (e) {}
+      }
+      S.tasks = S.tasks.filter(y => y !== x);
+      return;
+    }
+    x.recurrence = cloneTaskData(rec);
+    touch(x);
   });
-  return {ok: true, rec, scheduledToday};
+  const created = ensureSeriesOccurrences(t);
+  return {ok: true, rec, scheduledToday, created, removed};
 }
-function stopTaskRecurrence(t) {
-  if (!t) return 0;
+function stopTaskRecurrenceDetails(t) {
+  if (!t) return {stopped: 0, removedIds: []};
   const sid = (t.recurrence && t.recurrence.seriesId) || t.id;
-  let n = 0;
-  (S.tasks || []).forEach(x => {
+  const anchorDate = taskDate(t) || iso(new Date());
+  let stopped = 0;
+  const removedIds = [];
+  (S.tasks || []).slice().forEach(x => {
     if (!x || x.deletedAt) return;
     const xsid = (x.recurrence && x.recurrence.seriesId) || x.id;
+    if (xsid !== sid && x !== t) return;
+    if (x !== t && isAutoUntouchedOccurrence(x, anchorDate)) {
+      removedIds.push(x.id);
+      if (typeof window !== 'undefined' && window.__sync && typeof window.__sync.markDeleted === 'function') {
+        try { window.__sync.markDeleted('tasks', x.id); } catch (e) {}
+      }
+      S.tasks = S.tasks.filter(y => y !== x);
+      return;
+    }
     if (x === t || (!x.done && x.recurrence && xsid === sid)) {
-      if (x.recurrence) { x.recurrence = null; touch(x); n++; }
+      if (x.recurrence) { x.recurrence = null; touch(x); stopped++; }
     }
   });
-  return n;
+  return {stopped, removedIds};
+}
+function stopTaskRecurrence(t) {
+  return stopTaskRecurrenceDetails(t).stopped;
 }
 function pendingSeriesSiblings(t) {
   if (!t || !t.recurrence) return [];
@@ -1472,36 +1679,8 @@ function pendingSeriesSiblings(t) {
 }
 function createNextOccurrence(t) {
   if (!t || !t.recurrence) return null;
-  const rec = normRecurrence(t.recurrence); if (!rec) return null;
-  const sid = rec.seriesId || t.id; rec.seriesId = sid;
-  const all = (S.tasks || []).filter(x => x && !x.deletedAt && x.recurrence && ((x.recurrence && x.recurrence.seriesId) || x.id) === sid);
-  // v191b — idempotente: se a série já tem uma ocorrência pendente, concluir
-  // outra (ou repetir a chamada) não cria uma segunda frente aberta.
-  if (all.some(x => x !== t && !x.done)) return null;
-  let last = taskDate(t) || iso(new Date());
-  all.forEach(x => { const d = taskDate(x); if (d && d > last) last = d; });
-  const today = iso(new Date());
-  let next = recurNextDate(last, rec);
-  let guard = 0;
-  while (next && next <= today && guard++ < 400) next = recurNextDate(next, rec);
-  if (!next) return null;
-  if (rec.until && next > rec.until) return null;
-  const newId = 'rec_' + sid.replace(/[^A-Za-z0-9_-]/g, '') + '_' + next.replace(/-/g, '');
-  if ((S.tasks || []).some(x => x.id === newId)) return null;
-  const src = (all.length ? all.slice().sort((a, b) => String(taskDate(b) || '').localeCompare(String(taskDate(a) || '')) || ((b.updatedAt || 0) - (a.updatedAt || 0)))[0] : t) || t;
-  const now = Date.now();
-  const copy = cloneTaskData(src);
-  copy.id = newId; copy.done = false; copy.doneAt = null; copy.xpClaimed = false; copy.next = false;
-  copy.spent = 0; copy.logs = []; copy.postponedCount = 0; copy.lastPostponedAt = null;
-  copy.createdAt = now; copy.updatedAt = now; copy.deletedAt = null;
-  copy.skills = Array.isArray(src.skills) ? src.skills.slice() : [];
-  copy.labels = Array.isArray(src.labels) ? src.labels.slice() : [];
-  copy.subs = (src.subs || []).filter(sb => sb && !sb.deletedAt).map(sb => ({...cloneTaskData(sb), id: (typeof uid === 'function') ? uid() : ('s-' + now.toString(36) + Math.random().toString(36).slice(2, 7)), d: false, xpClaimed: false, logs: [], deletedAt: null}));
-  copy.recurrence = cloneTaskData(rec);
-  setTaskDate(copy, next);
-  copy.order = nextOrderForDate(next);
-  S.tasks = S.tasks || []; S.tasks.push(copy);
-  return copy;
+  const created = ensureSeriesOccurrences(t);
+  return created.length ? created[0] : null;
 }
 function buildCopiedTask(src, targetIso, opts) {
   opts = opts || {};

@@ -1203,10 +1203,13 @@ function undo() {
     before.forEach(id => {
       if (!after.has(id) && window.__sync && window.__sync.markDeleted) window.__sync.markDeleted('tasks', id);
     });
-    /* v161: desfazer uma conclusão é uma reabertura explícita. Marca doneAt para
-       o merge não tratar a tarefa como uma cópia pendente antiga. */
+    /* v193: tarefas ressuscitadas pelo undo (ex.: após excluir ou parar repetição)
+       recebem touch() para vencer o tombstone no LWW do sync. */
     const undoAt = Date.now();
     (S.tasks || []).forEach(t => {
+      if (!before.has(t.id)) touch(t);
+      /* v161: desfazer uma conclusão é uma reabertura explícita. Marca doneAt para
+         o merge não tratar a tarefa como uma cópia pendente antiga. */
       if (beforeDone.get(t.id) && !t.done) { t.doneAt = undoAt; touch(t); }
     });
     applyTheme(); save(); render(); toast('Desfeito');

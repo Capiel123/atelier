@@ -488,7 +488,10 @@
     var byId = tasks.find(function (t) { return t.id === ref; });
     if (byId) return byId;
     var nt = normTitle(ref);
-    return tasks.find(function (t) { return normTitle(t.t) === nt; }) || null;
+    var byTitle = tasks.filter(function (t) { return normTitle(t.t) === nt; });
+    if (!byTitle.length) return null;
+    var pend = byTitle.filter(function (t) { return !t.done; }).sort(byDateThenOrder);
+    return pend.length ? pend[0] : byTitle.sort(byDateThenOrder)[0];
   }
   function resolveProj(ref) {
     if (!ref) return '';
@@ -686,6 +689,8 @@
     if (!mk) return err('mk_unavailable', 'Não foi possível criar a tarefa (mkTask indisponível).');
     s.tasks.push(mk);
     var recIn = recurrenceInput(args);
+    var createdIds = [];
+    var extraOut = { task: compactTask(mk) };
     if (recIn) {
       var parsedRec = (typeof recurrenceFromInput === 'function') ? recurrenceFromInput(recIn) : { ok: false, error: 'unavailable' };
       var setRec = parsedRec.ok && (typeof setTaskRecurrence === 'function') ? setTaskRecurrence(mk, parsedRec) : null;
@@ -694,8 +699,14 @@
         return err('invalid_args', 'Recorrência inválida: ' + ((setRec && setRec.error) || parsedRec.error || 'invalid') + '. Use freq=diario|semanal|quinzenal|mensal e ate=YYYY-MM-DD (opcional).');
       }
       touchTask(mk);
+      createdIds = (setRec.created || []).map(function (x) { return x.id; });
+      extraOut.task = compactTask(mk);
+      if (createdIds.length) {
+        extraOut.scheduledCount = createdIds.length;
+        extraOut.nextDates = (setRec.created || []).map(function (x) { return taskDateOf(x); });
+      }
     }
-    return finishWrite('criarTarefa', b.operationId, 'tasks', mk.id, null, captureXp(s), { task: compactTask(mk) });
+    return finishWrite('criarTarefa', b.operationId, 'tasks', mk.id, null, captureXp(s), extraOut, createdIds.length ? { createdTaskIds: createdIds } : null);
   }
   function wEditarTarefa(args) {
     var b = beginWrite('editarTarefa', args); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
@@ -712,6 +723,7 @@
     if (patch.projeto || patch.proj) { var pid = resolveProj(patch.projeto || patch.proj); if (!pid) return err('invalid_args', 'Projeto não encontrado.'); t.proj = pid; }
     if (patch.prazo || patch.due) t.due = patch.prazo || patch.due;
     if (patch.data || patch.date || patch.data === 'fila') { var d = parseDateArg(patch.data || patch.date); if (d === '') return err('invalid_args', 'Data inválida.'); setDate(t, d); t.order = d ? orderFor(d, s, t.id) : 0; }
+    var editCreatedIds = [];
     if (recIn) {
       var wrec = String((typeof recIn === 'object' ? (recIn.freq != null ? recIn.freq : recIn.frequencia) : recIn) || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
       if (['none', 'off', 'nunca', 'nao', 'parar', 'remover'].indexOf(wrec) >= 0) {
@@ -723,10 +735,12 @@
           (seriesSnap || []).forEach(function (r) { var cur = (s.tasks || []).find(function (x) { return x.id === r.id; }); if (cur) { Object.keys(cur).forEach(function (k) { delete cur[k]; }); Object.assign(cur, clone(r.before)); } });
           return err('invalid_args', 'Recorrência inválida: ' + ((sr && sr.error) || pr.error || 'invalid') + '.');
         }
+        editCreatedIds = (sr.created || []).map(function (x) { return x.id; });
       }
     }
     touchTask(t);
-    return finishWrite('editarTarefa', b.operationId, 'tasks', t.id, before, xpB, { task: compactTask(t) }, recIn ? { related: seriesRelated(seriesSnap, t.id) } : null);
+    var editExtra = recIn ? { createdTaskIds: editCreatedIds, related: seriesRelated(seriesSnap, t.id) } : null;
+    return finishWrite('editarTarefa', b.operationId, 'tasks', t.id, before, xpB, { task: compactTask(t) }, editExtra);
   }
   function wMoverTarefa(args, op) {
     op = op || 'moverTarefa';
@@ -763,11 +777,14 @@
     try { if (s.timer && s.timer.taskId === t.id && typeof stopTimer === 'function') stopTimer(); } catch (e) {}
     t.done = true; t.doneAt = Date.now(); t.next = false; touchTask(t);
     try { if (typeof awardTaskXp === 'function') awardTaskXp(t); } catch (e) {}
-    var nextT = null;
-    try { if (typeof createNextOccurrence === 'function') nextT = createNextOccurrence(t); } catch (e) { nextT = null; }
+    var createdTail = null;
+    try { if (typeof createNextOccurrence === 'function') createdTail = createNextOccurrence(t); } catch (e) { createdTail = null; }
+    var upcoming = [];
+    try { if (typeof pendingSeriesSiblings === 'function') upcoming = pendingSeriesSiblings(t).sort(byDateThenOrder); } catch (e) { upcoming = []; }
+    var nextT = upcoming[0] || createdTail || null;
     var out = { task: compactTask(t) };
     if (nextT) { out.nextTask = compactTask(nextT); out.nextTaskId = nextT.id; }
-    return finishWrite('concluirTarefa', b.operationId, 'tasks', t.id, before, xpB, out, nextT ? { createdTaskIds: [nextT.id] } : null);
+    return finishWrite('concluirTarefa', b.operationId, 'tasks', t.id, before, xpB, out, createdTail ? { createdTaskIds: [createdTail.id] } : null);
   }
   function wDuplicarTarefa(args) {
     var b = beginWrite('duplicarTarefa', args); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
@@ -804,19 +821,31 @@
     var snap = seriesSnapshot(t);
     var sr = (typeof setTaskRecurrence === 'function') ? setTaskRecurrence(t, pr) : null;
     if (!sr || !sr.ok) return err('invalid_args', 'repetirTarefa: ' + ((sr && sr.error) || 'invalid') + '.');
+    var createdIds = (sr.created || []).map(function (x) { return x.id; });
+    var nextDates = (sr.created || []).map(function (x) { return taskDateOf(x); });
     touchTask(t);
-    return finishWrite('repetirTarefa', b.operationId, 'tasks', t.id, before, xpB, { task: compactTask(t), scheduledToday: !!sr.scheduledToday, note: 'A próxima ocorrência é criada ao concluir a atual (uma por vez, id determinístico).' }, { related: seriesRelated(snap, t.id) });
+    return finishWrite('repetirTarefa', b.operationId, 'tasks', t.id, before, xpB, {
+      task: compactTask(t),
+      scheduledToday: !!sr.scheduledToday,
+      createdCount: createdIds.length,
+      createdTaskIds: createdIds,
+      nextDates: nextDates,
+      note: 'Próximas ocorrências agendadas automaticamente no horizonte da série (ids determinísticos rec_<serie>_<data>).'
+    }, { createdTaskIds: createdIds, related: seriesRelated(snap, t.id) });
   }
   function wPararRecorrencia(args) {
     var b = beginWrite('pararRecorrencia', args, 'pararrecorrencia'); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
     var s = getS(); var f = needTask(args); if (f.error) return f.error;
     var t = f.task, before = clone(t), xpB = captureXp(s);
-    if (!t.recurrence) return finishWrite('pararRecorrencia', b.operationId, 'tasks', t.id, before, xpB, { task: compactTask(t), stopped: 0, note: 'A tarefa não tinha recorrência.' });
+    if (!t.recurrence) return finishWrite('pararRecorrencia', b.operationId, 'tasks', t.id, before, xpB, { task: compactTask(t), stopped: 0, removedFuture: 0, note: 'A tarefa não tinha recorrência.' });
     var snap = seriesSnapshot(t);
-    var stopped = 0;
-    try { stopped = (typeof stopTaskRecurrence === 'function') ? stopTaskRecurrence(t) : 0; } catch (e) { stopped = 0; }
+    var det = { stopped: 0, removedIds: [] };
+    try {
+      if (typeof stopTaskRecurrenceDetails === 'function') det = stopTaskRecurrenceDetails(t);
+      else if (typeof stopTaskRecurrence === 'function') det.stopped = stopTaskRecurrence(t);
+    } catch (e) { det = { stopped: 0, removedIds: [] }; }
     touchTask(t);
-    return finishWrite('pararRecorrencia', b.operationId, 'tasks', t.id, before, xpB, { task: compactTask(t), stopped: stopped }, { related: seriesRelated(snap, t.id) });
+    return finishWrite('pararRecorrencia', b.operationId, 'tasks', t.id, before, xpB, { task: compactTask(t), stopped: det.stopped, removedFuture: det.removedIds.length }, { related: seriesRelated(snap, t.id) });
   }
 
   function wRegistrarVaga(args) {
@@ -931,10 +960,17 @@
     if (!args.token && !args.tokenConfirmacao) return err('confirmation_required', 'Exclusão exige o token de confirmação da proposta (confirmação explícita do dono).');
     if ((args.token || args.tokenConfirmacao) !== prop.token) return err('invalid_args', 'Token de confirmação inválido.');
     var beforeAll = [];
+    var exRelated = [];
     prop.items.forEach(function (it) {
       var t = (s.tasks || []).find(function (x) { return x.id === it.id; });
       if (!t) return;
       beforeAll.push(clone(t));
+      if (t.recurrence && typeof recordSeriesExdate === 'function') {
+        seriesSnapshot(t).forEach(function (sr) {
+          if (sr.id !== t.id && !exRelated.some(function (e) { return e.id === sr.id; })) exRelated.push(sr);
+        });
+        try { recordSeriesExdate(t); } catch (e) {}
+      }
       try { var w = (typeof window !== 'undefined') ? window : null; if (w && w.__sync && typeof w.__sync.markDeleted === 'function') w.__sync.markDeleted('tasks', t.id); } catch (e) {}
       s.trash = s.trash || []; s.trash.unshift({ id: newId(), task: clone(t), deletedAt: Date.now() });
     });
@@ -942,7 +978,7 @@
     s.tasks = (s.tasks || []).filter(function (x) { return ids.indexOf(x.id) < 0; });
     delete props[args.proposalId]; lsSet(PROP_KEY, props);
     var first = beforeAll[0] || null;
-    return finishWrite('confirmarExclusao', b.operationId, 'tasks', first && first.id, first, captureXp(s), { deletedIds: ids, deleted: ids.length, restoredViaTrash: true, note: 'Itens vão para a lixeira do app e podem ser restaurados pela UI ou por undo.' });
+    return finishWrite('confirmarExclusao', b.operationId, 'tasks', first && first.id, first, captureXp(s), { deletedIds: ids, deleted: ids.length, restoredViaTrash: true, note: 'Itens vão para a lixeira do app e podem ser restaurados pela UI ou por undo.' }, exRelated.length ? { related: exRelated } : null);
   }
   function wUndo(args) {
     var unauth = requireAuth(); if (unauth) return unauth;
@@ -1052,7 +1088,7 @@
       writeOps: ['criarTarefa', 'editarTarefa', 'moverTarefa', 'adiarTarefa', 'concluirTarefa', 'duplicarTarefa', 'repetirTarefa', 'pararRecorrencia', 'registrarVaga', 'editarVaga', 'registrarFollowUp', 'proporExclusao', 'confirmarExclusao', 'desfazer'],
       textCommands: ['[ATELIER:HOJE]', '[ATELIER:SEMANA]', '[ATELIER:ATRASADAS]', '[ATELIER:FILA]', '[ATELIER:PROJETOS]', '[ATELIER:CONTATOS]', '[ATELIER:VAGAS]', '[ATELIER:VAGAS followup=vencido]', '[ATELIER:VAGAS stage=applied priority=alta]', '[ATELIER:HISTORICO dias=7]', '[ATELIER:SEMANA-HISTORICO]', '[ATELIER:AUDITORIA dias=7]', '[ATELIER:RESUMO]', '[ATELIER:TAREFA texto livre]', '[ATELIER:ADIAR id=... em=+7d]', '[ATELIER:DUPLICAR id=... para=+7d]', '[ATELIER:REPETIR id=... freq=semanal intervalo=2 ate=2027-01-31]', '[ATELIER:PARARREPETICAO id=...]'],
       duplicateTargets: 'duplicarTarefa aceita data/date/para/destino/dia: YYYY-MM-DD, dd/mm/aaaa, hoje, amanha, +Nd, +Ns, +Nm, proximaSemana, segunda..domingo (próxima ocorrência) ou fila. A cópia nasce sem recorrência.',
-      recurrence: 'repetirTarefa define {freq: daily|weekly|monthly, interval: 1..52, until?} (aceita diario, semanal, quinzenal, mensal). A próxima ocorrência só é criada ao concluir a atual, com id determinístico rec_<serie>_<data>; pararRecorrencia encerra a série.',
+      recurrence: 'repetirTarefa define {freq: daily|weekly|monthly, interval: 1..52, until?} (aceita diario, semanal, quinzenal, mensal). As próximas ocorrências são agendadas automaticamente no horizonte da série (estendidas ao avançar semanas ou concluir), com ids determinísticos rec_<serie>_<data>; pararRecorrencia encerra a série e remove futuras intocadas.',
       rules: 'Toda escrita exige login, aceita operationId idempotente, grava auditoria (antes/depois) e pode ser desfeita. Delecao e em 2 fases: proporExclusao -> confirmarExclusao com token.',
       limits: { maxItemsDefault: MAX_ITEMS_DEFAULT, maxItemsCap: MAX_ITEMS_CAP, ratePerMinute: RATE_LIMIT_PER_MIN, writePerMinute: WRITE_LIMIT_PER_MIN }
     };

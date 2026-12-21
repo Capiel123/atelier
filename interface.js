@@ -1462,11 +1462,12 @@ function viewWeek() {
 
 function adder(d) {
   const dd = d ?? '';
+  const showClose = d !== null && d !== undefined && d !== '';
   return `<div style="margin-bottom:12px; background:var(--s1); padding:10px; border-radius:12px; border:1px solid var(--bd);">
     <div class="add">
       <input id="qa" data-d="${dd}" placeholder="Nova tarefa rápida… (ex: ~30 !a #proj @14:30)">
       <button data-a="qa" data-d="${dd}" aria-label="Adicionar tarefa">${ico('plus')}</button>
-      <button data-a="toggleQuickAdd" title="Fechar" aria-label="Fechar" style="background:transparent; border-color:transparent; color:var(--mu); width:auto; padding:0 8px;">${ico('x')}</button>
+      ${showClose ? `<button data-a="toggleQuickAdd" title="Fechar" aria-label="Fechar" style="background:transparent; border-color:transparent; color:var(--mu); width:auto; padding:0 8px;">${ico('x')}</button>` : ''}
     </div>
     <details><summary style="font-size:11px;opacity:0.8">${ico('sparkle')} Dica: atalhos, várias tarefas e IA</summary>
       <div style="font-size:11.5px;color:var(--mu);padding:8px;background:var(--s2);border-radius:8px;margin-top:4px;margin-bottom:8px;line-height:1.5">
@@ -1866,7 +1867,7 @@ function cardRepeatMenuHtml(t) {
           ${r ? `<button type="button" class="repeat-stop" data-a="stopRepeat" data-id="${t.id}">${ico('x')} Parar</button>` : ''}
         </div>
       </div>
-      <div class="repeat-hint">A próxima é criada ao concluir esta (sem copiar histórico nem XP).</div>
+      <div class="repeat-hint">Agenda as próximas ocorrências automaticamente (sem copiar histórico nem XP).</div>
     </div>
   </details>`;
 }
@@ -2600,7 +2601,8 @@ function viewHistory() {
   const histWeek = (typeof window !== 'undefined' && window.ATELIER_AGENT && window.ATELIER_AGENT.weekByWeekday) ? window.ATELIER_AGENT.weekByWeekday(S.tasks, range.start) : null;
   const hwMaxMin = histWeek ? Math.max(1, ...histWeek.days.map(x => x.minutes)) : 1;
   const hwMin = m => m ? fmtMin(m) : '0min';
-  const weekHtml = histWeek ? `<div class="history-week" data-testid="history-week"><div class="history-week-title">Semana por dia <span>${range.start.split('-').reverse().join('/')} – ${range.end.split('-').reverse().join('/')}</span></div>${histWeek.days.map(d => { const isToday = d.date === iso(new Date()); const pct = Math.round((d.minutes / hwMaxMin) * 100); return `<div class="history-week-row${isToday ? ' today' : ''}"><span class="hw-day">${d.weekdayName} ${d.date.split('-')[2]}</span><span class="hw-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="hw-nums">${d.tasks} tarefa${d.tasks === 1 ? '' : 's'} · ${hwMin(d.minutes)} · +${d.xp} XP</span></div>`; }).join('')}<div class="history-week-avg">Média por dia (7 dias): ${histWeek.totals.tasks} tarefas · ${hwMin(histWeek.totals.minutes)} · +${histWeek.totals.xp} XP${histWeek.activeDays ? ' · ' + histWeek.activeDays + ' dia(s) ativo(s)' : ''}</div></div>` : '';
+  const hwAvg = histWeek && histWeek.averages && histWeek.averages.perDay7 ? histWeek.averages.perDay7 : {tasks: 0, minutes: 0, xp: 0};
+  const weekHtml = histWeek ? `<div class="history-week" data-testid="history-week"><div class="history-week-title">Semana por dia <span>${range.start.split('-').reverse().join('/')} – ${range.end.split('-').reverse().join('/')}</span></div>${histWeek.days.map(d => { const isToday = d.date === iso(new Date()); const pct = Math.round((d.minutes / hwMaxMin) * 100); return `<div class="history-week-row${isToday ? ' today' : ''}"><span class="hw-day">${d.weekdayName} ${d.date.split('-')[2]}</span><span class="hw-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="hw-nums">${d.tasks} tarefa${d.tasks === 1 ? '' : 's'} · ${hwMin(d.minutes)} · +${d.xp} XP</span></div>`; }).join('')}<div class="history-week-avg">Total da semana: ${histWeek.totals.tasks} tarefa${histWeek.totals.tasks === 1 ? '' : 's'} · ${hwMin(histWeek.totals.minutes)} · +${histWeek.totals.xp} XP · Média/dia: ${hwAvg.tasks} · ${hwMin(Math.round(hwAvg.minutes))} · +${hwAvg.xp} XP${histWeek.activeDays ? ' (' + histWeek.activeDays + 'd ativo' + (histWeek.activeDays === 1 ? '' : 's') + ')' : ''}</div></div>` : '';
   const knownHtml = days.length ? days.map(d => { const ds = sumByDay[d]; const dsTxt = ds ? ` · ${fmtMin(ds.minutes)}${ds.xp?' · +'+ds.xp+' XP':''}` : ''; return `<div class="history-day"><div class="history-day-header"><b>${d.split('-').reverse().join('/')}</b><span class="msg" style="margin:0">${byDay[d].length} registro${byDay[d].length!==1?'s':''}${dsTxt}</span></div>${byDay[d].map(entry => historyEntryHTML(entry, d, logsByTask)).join('')}</div>`; }).join('') : '';
   const unknownHtml = unknown.length ? `<div class="history-day history-day--unknown"><div class="history-day-header"><b>Data desconhecida</b><span class="msg" style="margin:0">${unknown.length} registro${unknown.length!==1?'s':''} · concluídas sem data registrada</span></div>${unknown.map(t => historyEntryHTML({type:'task', t}, 'unknown', logsByTask)).join('')}</div>` : '';
   const daysHtml = knownHtml || unknownHtml ? `<div class="history-days">${knownHtml}${unknownHtml}</div>` : '';
@@ -3128,7 +3130,7 @@ function agentBridgeRun(raw) {
     if (raw.startsWith('{')) { cmd = JSON.parse(raw); op = cmd.op || cmd.command || ''; }
     else { const p = (typeof AG.parseText === 'function') ? AG.parseText(raw) : null; op = p ? p.op : ''; }
   } catch (e) { return fail('invalid_args', 'Comando inválido: ' + e.message); }
-  const WRITE = ['criar','criartarefa','tarefa','create','editar','editartarefa','editarvaga','mover','moverdata','movertarefa','adiar','adiartarefa','postpone','concluir','concluirtarefa','complete','duplicar','duplicartarefa','registrarvaga','criarvaga','vaga','registrarfollowup','followup','faleihoje','proporexclusao','confirmarexclusao','apagar','apagartarefa','excluir','excluirtarefa','deletar','deletartarefa','limpar','delete','desfazer','undo'];
+  const WRITE = ['criar','criartarefa','tarefa','create','editar','editartarefa','editarvaga','mover','moverdata','movertarefa','adiar','adiartarefa','postpone','concluir','concluirtarefa','complete','duplicar','duplicartarefa','copiar','copiartarefa','repetir','repetirtarefa','recorrencia','recorrenciatarefa','definirrecorrencia','pararrecorrencia','pararrecorrencias','pararrepeticao','pararrepetir','removerrecorrencia','removerrepeticao','registrarvaga','criarvaga','vaga','registrarfollowup','followup','faleihoje','proporexclusao','confirmarexclusao','apagar','apagartarefa','excluir','excluirtarefa','deletar','deletartarefa','limpar','delete','desfazer','undo'];
   const n = String(op || '').toLowerCase().replace(/[^a-z]/g, '');
   if (WRITE.indexOf(n) >= 0) return fail('read_only_bridge', 'A ponte da UI é somente leitura. Para escrever, use o console/MCP com o app logado (operação auditada).');
   return AG.execute(cmd);
