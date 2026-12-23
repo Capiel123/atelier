@@ -8,10 +8,11 @@
 const VERSION = 15.11;
 /* Versão de entrega exibida em Config (independente do schema VERSION). */
 const APP_RELEASE = {
-  version: 'v197',
-  build: '2026-12-23.197',
+  version: 'v198',
+  build: '2026-12-23.198',
   date: '2026-12-23',
   changelog: [
+    'v198: rail lateral 1-clique mais ampla e amigável (84 px, todas as 14 abas + Config visíveis, sem hover/dropdown), 9 novos ícones SVG temáticos nas 12 famílias (504 símbolos no sprite) e nova aba Metas orientada pela ciência (WOOP, marcos, indicador semanal, compras com ritmo mensal, anos 2026/2027+, clareza 0–5 e vínculos com tarefas/projetos/habilidades).',
     'v197: contador único da outbox em todos os painéis (Sincronização, Agente e Backup): pendente > 0 nunca aparece sincronizado, os três atualizam juntos ao drenar/reenviar e mostram o mesmo erro quando a confirmação falha.',
     'v196: sync único e honesto (fila sempre drenada antes de dizer sincronizado, erro visível no painel, último erro no status), versão e build na Config com changelog, VAGAS com contato sempre presente (vazio explícito), e-mail só válido com email_valid/canal e handle no contato_info/canal, documentação da API externa/MCP na Config.',
     'v195: sync com estado único e honesto e confirmação no Supabase, outbox com cópia de segurança, modo agente externo (API HTTP + MCP) com dry-run/confirm, validação de e-mail e versão na Config.',
@@ -299,6 +300,25 @@ const SECTION_META = {
   personal:   {n:'Pessoal',      icon:'☾',  color:'#a08fc0'}
 };
 const SECTION_ORDER = ['commitment','work','personal'];
+/* --- METAS CIENTÍFICAS (v198) --- */
+const GOAL_KINDS = [
+  {id:'milestone', n:'Marco / Projeto', short:'Marco',    icon:'flag',    desc:'Etapas claras até concluir a entrega'},
+  {id:'purchase',  n:'Compra',          short:'Compra',   icon:'wallet',  desc:'Valor alvo, aportes e ritmo mensal'},
+  {id:'numeric',   n:'Numérica',        short:'Número',   icon:'chart',   desc:'Meta mensurável com unidade própria'},
+  {id:'habit',     n:'Hábito semanal',  short:'Hábito',   icon:'repeat',  desc:'Frequência semanal com consistência'},
+  {id:'learning',  n:'Estudo / Skill',  short:'Estudo',   icon:'sparkle', desc:'Marcos de domínio ligados a habilidade'}
+];
+const GOAL_HORIZONS = [
+  {id:'sprint',  n:'Curto prazo (≤30d)', short:'≤30d',     order:0},
+  {id:'quarter', n:'Ciclo (90 dias)',    short:'90 dias',  order:1},
+  {id:'year',    n:'Anual',              short:'Anual',    order:2},
+  {id:'multi',   n:'Longo prazo',        short:'2+ anos',  order:3}
+];
+const GOAL_CONFIDENCE = [
+  {id:'on_track', n:'No trilho', color:'var(--ok)'},
+  {id:'risk',     n:'Atenção',   color:'var(--wr)'},
+  {id:'off',      n:'Travada',   color:'var(--er)'}
+];
 
 /* --- UTILITÁRIOS GERAIS (atalhos muito usados) --- */
 const $ = s => document.querySelector(s);
@@ -477,6 +497,12 @@ let earningsFilter = 'month';
 let historyFilter = '30d';
 let reportWeekOffset = 0;
 let toastTmr = null;
+/* v198 — filtros e estado efêmero da aba Metas (fora de S/sync) */
+let goalFilter = {year:'all', horizon:'all', kind:'all', area:'', status:'active', text:''};
+let goalAddOpen = false;
+let goalDraftKind = 'milestone';
+let goalCheckInId = null;
+let goalContribId = null;
 let filterState = {text:'', type:'', area:'', proj:'', labels:[], showLabels:false};
 let jobFilter = {stage:'active', area:'', priority:'all', platform:'', text:''};
 let contactFilterState = {
@@ -729,7 +755,90 @@ function normalizeStudy(st) {
   };
 }
 function mkProject(o={}) {return {id: uid(), n:'', area:'Carreira', due:'', reward:'', claimed:false, archived:false, clientId:'', client:'', billingType:'none', billingValue:0, actualValue:null, completedAt:null, manualHours:null, currency:'BRL', goals:[], kind:'project', study:null, deletedAt:null, createdAt:Date.now(), updatedAt:Date.now(), ...o};}
-function mkGoal(o={}) {return {id: uid(), t:'', p:0, due:'', deletedAt:null, createdAt:Date.now(), updatedAt:Date.now(), ...o};}
+function mkGoal(o={}) {
+  const now = Date.now();
+  const base = {
+    id: uid(), t: '', p: 0, due: '',
+    kind: 'milestone', horizon: 'year', year: null, area: '', status: 'active', pinned: false,
+    outcome: '', obstacle: '', ifThen: '',
+    targetVal: 0, currentVal: 0, unit: '', currency: 'BRL', url: '', contributions: [],
+    leadAction: '', leadPerWeek: 0, leadLogs: [],
+    milestones: [], projectIds: [], skillIds: [], taskIds: [], parentId: '',
+    confidence: 'on_track', checkIns: [], completedAt: null, order: 0,
+    deletedAt: null, createdAt: now, updatedAt: now,
+    ...o
+  };
+  return normalizeGoal(base);
+}
+function normalizeGoal(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const g = raw;
+  const validKinds = GOAL_KINDS.map(x => x.id);
+  const validHorizons = GOAL_HORIZONS.map(x => x.id);
+  const validStatus = ['active','paused','done','archived'];
+  const validConf = GOAL_CONFIDENCE.map(x => x.id);
+  g.id = g.id || uid();
+  g.t = String(g.t || '');
+  g.p = Math.max(0, Math.min(100, Math.round(num(g.p))));
+  g.due = (typeof g.due === 'string' && isIsoDate(g.due)) ? g.due : '';
+  g.kind = validKinds.includes(g.kind) ? g.kind : 'milestone';
+  g.horizon = validHorizons.includes(g.horizon) ? g.horizon : 'year';
+  const yRaw = g.year === '' || g.year == null ? null : Math.round(Number(g.year));
+  g.year = (yRaw && isFinite(yRaw) && yRaw >= 2020 && yRaw <= 2100) ? yRaw : null;
+  g.area = String(g.area || '');
+  if (!validStatus.includes(g.status)) g.status = g.p >= 100 ? 'done' : 'active';
+  g.pinned = !!g.pinned;
+  g.outcome = String(g.outcome || '');
+  g.obstacle = String(g.obstacle || '');
+  g.ifThen = String(g.ifThen || '');
+  g.targetVal = Math.max(0, num(g.targetVal));
+  g.currentVal = Math.max(0, num(g.currentVal));
+  g.unit = String(g.unit || '');
+  g.currency = (g.currency && typeof CURRENCIES !== 'undefined' && CURRENCIES[g.currency]) ? g.currency : 'BRL';
+  g.url = String(g.url || '');
+  g.contributions = Array.isArray(g.contributions) ? g.contributions.filter(x => x && typeof x === 'object').map(x => ({
+    id: x.id || uid(),
+    date: (typeof x.date === 'string' && isIsoDate(x.date)) ? x.date : iso(new Date()),
+    amount: num(x.amount),
+    note: String(x.note || '')
+  })) : [];
+  g.leadAction = String(g.leadAction || '');
+  g.leadPerWeek = Math.max(0, Math.round(num(g.leadPerWeek)));
+  g.leadLogs = Array.isArray(g.leadLogs) ? g.leadLogs.filter(x => x && typeof x === 'object').map(x => ({
+    id: x.id || uid(),
+    date: (typeof x.date === 'string' && isIsoDate(x.date)) ? x.date : iso(new Date()),
+    week: String(x.week || ''),
+    count: Math.max(1, Math.round(num(x.count) || 1)),
+    note: String(x.note || '')
+  })) : [];
+  g.milestones = Array.isArray(g.milestones) ? g.milestones.filter(x => x && typeof x === 'object').map((m, mi) => ({
+    id: m.id || uid(),
+    t: String(m.t || ''),
+    d: !!m.d,
+    due: (typeof m.due === 'string' && isIsoDate(m.due)) ? m.due : '',
+    order: m.order != null && isFinite(Number(m.order)) ? Number(m.order) : mi,
+    doneAt: m.doneAt ? Number(m.doneAt) || null : null
+  })) : [];
+  const uniqStr = a => Array.isArray(a) ? [...new Set(a.map(x => String(x || '')).filter(Boolean))] : [];
+  g.projectIds = uniqStr(g.projectIds);
+  g.skillIds = uniqStr(g.skillIds);
+  g.taskIds = uniqStr(g.taskIds);
+  g.parentId = (g.parentId && g.parentId !== g.id) ? String(g.parentId) : '';
+  g.confidence = validConf.includes(g.confidence) ? g.confidence : 'on_track';
+  g.checkIns = Array.isArray(g.checkIns) ? g.checkIns.filter(x => x && typeof x === 'object').map(x => ({
+    id: x.id || uid(),
+    at: Number(x.at) || Date.now(),
+    confidence: validConf.includes(x.confidence) ? x.confidence : 'on_track',
+    note: String(x.note || ''),
+    p: Math.max(0, Math.min(100, Math.round(num(x.p))))
+  })) : [];
+  g.completedAt = g.completedAt ? Number(g.completedAt) || null : null;
+  g.order = num(g.order);
+  if (g.deletedAt === undefined) g.deletedAt = null;
+  if (g.createdAt === undefined) g.createdAt = Date.now();
+  if (g.updatedAt === undefined) g.updatedAt = g.createdAt;
+  return g;
+}
 function mkWorkLog(o={}) {return {id: uid(), date:'', ts: Date.now(), taskId:'', taskTitle:'', projId:'', projName:'', area:'', text:'', ...o};}
 function defaultLabels() {return [
   {id:'l_easy',n:'fácil',color:'#6a8560',order:0},
@@ -838,6 +947,8 @@ function migrate(raw) {
   s.tasks = dedupeById(s.tasks, mergeDupTask);
   s.skills = dedupeById(s.skills, (kept, other) => { kept.xp = Math.max(num(kept.xp), num(other.xp)); return kept; });
   ['projects','clients','contacts','applications','goals'].forEach(k => { s[k] = dedupeById(s[k]); });
+  // v198 — normalização aditiva e idempotente de metas (não toca updatedAt).
+  s.goals = s.goals.map(g => normalizeGoal(g)).filter(Boolean);
   s.commands = s.commands || defaultCommands();
   s.labels = Array.isArray(s.labels) && s.labels.length ? s.labels : defaultLabels();
   // v173 — acrescenta os labels contextuais novos sem remover os antigos

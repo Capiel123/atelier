@@ -59,7 +59,7 @@ function taskTypeOption(x) {
 }
 const ENERGY_ICON = {low:'clock',med:'timer',high:'bolt'};
 const INTERACTION_ICON = {msg:'mail',call:'bell',email:'mail',meet:'calendar',other:'more'};
-const TRASH_ICON = {task:'check',project:'briefcase',client:'user',contact:'mail',application:'mail',skill:'sparkle',goal:'flag'};
+const TRASH_ICON = {task:'check',project:'folder',client:'building',contact:'mail',application:'briefcase',skill:'sparkle',goal:'target'};
 
 // Header, timer e FAB não passam pelo render(); applyTheme() chama esta função.
 function refreshStaticIcons() {
@@ -367,7 +367,7 @@ function renderSearchResults(q) {
     ['contacts','Contatos','mail','#e0626a', c => ({title: discreet ? maskContactName(c.n) : c.n, sub: discreet ? (c.type==='pro'?'Rede':'Amizade') : `${c.cat} · ${c.type==='pro'?'Rede':'Amizade'}`, tab:'people', seg: c.type, target:`[data-p="contacts:${c.id}:n"]`})],
     ['applications','Vagas','mail','#c9764a', a => ({title: `${a.client} — ${a.role||''}`, sub: jobStage(a).n, tab:'jobs', target:`[data-p="applications:${a.id}:client"]`})],
     ['skills','Habilidades','sparkle','#a374d4', s => ({title: s.n, sub: '', tab:'skills', target:`[data-p="skills:${s.id}:n"]`})],
-    ['goals','Metas','flag','#b8a9c4', g => ({title: g.t, sub: '', tab:'goal', target:`[data-p="goals:${g.id}:t"]`})]
+    ['goals','Metas','target','var(--ac)', g => ({title: g.t, sub: [g.year || '', g.area ? areaLabel(g.area) : ''].filter(Boolean).join(' · '), tab:'goal', target:`[data-p="goals:${g.id}:t"]`})]
   ];
   let html = '<div class="search-counter">' + [
     tabHits.length ? tabHits.length + ' tela' + (tabHits.length > 1 ? 's' : '') : '',
@@ -491,14 +491,14 @@ function reviewHintHTML(now = new Date()) {
    Grupos, rótulos, ícones e aliases vivem aqui. A faixa plana do desktop ainda usa a
    ordem atual (R3 troca por 6 áreas); o sheet, a busca e a linha de contexto derivam daqui. */
 const NAV_GROUPS = [
-  {id: 'today',    n: 'Hoje',      icon: 'calendar',  def: 'week',   tabs: ['week']},
+  {id: 'today',    n: 'Hoje',      icon: 'today',     def: 'week',   tabs: ['week']},
   {id: 'plan',     n: 'Planejar',  icon: 'inbox',     def: 'q',      tabs: ['q', 'cal', 'goal']},
   {id: 'work',     n: 'Trabalho',  icon: 'briefcase', def: 'proj',   tabs: ['proj', 'clients', 'jobs', 'earn', 'skills']},
   {id: 'people',   n: 'Pessoas',   icon: 'user',      def: 'people', tabs: ['people']},
-  {id: 'progress', n: 'Progresso', icon: 'clock',     def: 'stats',  tabs: ['stats', 'history']},
-  {id: 'review',   n: 'Revisar',   icon: 'check',     def: 'review', tabs: ['review', 'cmds']}
+  {id: 'progress', n: 'Progresso', icon: 'chart',     def: 'stats',  tabs: ['stats', 'history']},
+  {id: 'review',   n: 'Revisar',   icon: 'checklist', def: 'review', tabs: ['review', 'cmds']}
 ];
-/* v157 — descrição curta de cada área: tooltip do rail e apoio do aria-label. */
+/* v157 — descrição curta de cada área: tooltip e apoio do aria-label. */
 const NAV_DESC = {
   today:    'Semana e tarefas do dia',
   plan:     'Fila, prazos e metas',
@@ -509,21 +509,21 @@ const NAV_DESC = {
   config:   'Tema, logo, backup e preferências'
 };
 const TAB_META = {
-  week:    {n: 'Hoje',        group: 'today',    icon: 'calendar',  aliases: ['hoje', 'dia', 'semana', 'tarefas', 'week']},
-  q:       {n: 'Fila',        group: 'plan',     icon: 'inbox',     aliases: ['fila', 'backlog', 'inbox', 'queue']},
-  cal:     {n: 'Prazos',      group: 'plan',     icon: 'calendar',  aliases: ['prazos', 'calendario', 'datas', 'cal']},
-  goal:    {n: 'Metas',       group: 'plan',     icon: 'flag',      aliases: ['metas', 'objetivos', 'goals']},
-  proj:    {n: 'Projetos',    group: 'work',     icon: 'briefcase', aliases: ['projetos', 'projeto', 'proj', 'disciplina', 'disciplinas']},
-  clients: {n: 'Clientes',    group: 'work',     icon: 'user',      aliases: ['clientes', 'cliente', 'clients']},
-  jobs:    {n: 'Vagas',       group: 'work',     icon: 'briefcase', aliases: ['vagas', 'vaga', 'candidaturas', 'jobs']},
-  earn:    {n: 'Rendimento',  group: 'work',     icon: 'star',      aliases: ['rendimento', 'ganhos', 'receita', 'dinheiro', 'earn']},
-  skills:  {n: 'Habilidades', group: 'work',     icon: 'sparkle',   aliases: ['habilidades', 'skill', 'skills', 'xp']},
-  people:  {n: 'Pessoas',     group: 'people',   icon: 'user',      aliases: ['pessoas', 'rede', 'pessoal', 'amizades', 'contatos', 'people']},
-  stats:   {n: 'Stats',       group: 'progress', icon: 'clock',     aliases: ['stats', 'estatisticas', 'numeros']},
-  history: {n: 'Histórico',   group: 'progress', icon: 'repeat',    aliases: ['historico', 'concluidas', 'logs', 'history']},
-  review:  {n: 'Revisão',     group: 'review',   icon: 'check',     aliases: ['revisao', 'semanal', 'review']},
-  cmds:    {n: 'Comandos',    group: 'review',   icon: 'menu',      aliases: ['comandos', 'atalhos', 'referencia', 'cmds']},
-  config:  {n: 'Config',      group: 'util',     icon: 'sliders',   aliases: ['config', 'configuracoes', 'ajustes', 'tema', 'backup']}
+  week:    {n: 'Hoje',        short: 'Hoje',      group: 'today',    icon: 'today',     desc: 'Semana e tarefas do dia',       aliases: ['hoje', 'dia', 'semana', 'tarefas', 'week']},
+  q:       {n: 'Fila',        short: 'Fila',      group: 'plan',     icon: 'inbox',     desc: 'Tarefas sem data (backlog)',    aliases: ['fila', 'backlog', 'inbox', 'queue']},
+  cal:     {n: 'Prazos',      short: 'Prazos',    group: 'plan',     icon: 'calendar',  desc: 'Calendário mensal de prazos',   aliases: ['prazos', 'calendario', 'datas', 'cal']},
+  goal:    {n: 'Metas',       short: 'Metas',     group: 'plan',     icon: 'target',    desc: 'Metas por ano, WOOP e marcos',  aliases: ['metas', 'objetivos', 'goals', 'woop']},
+  proj:    {n: 'Projetos',    short: 'Projetos',  group: 'work',     icon: 'folder',    desc: 'Projetos ativos e disciplinas', aliases: ['projetos', 'projeto', 'proj', 'disciplina', 'disciplinas']},
+  clients: {n: 'Clientes',    short: 'Clientes',  group: 'work',     icon: 'building',  desc: 'Clientes e projetos ligados',   aliases: ['clientes', 'cliente', 'clients']},
+  jobs:    {n: 'Vagas',       short: 'Vagas',     group: 'work',     icon: 'briefcase', desc: 'Funil de vagas e follow-ups',   aliases: ['vagas', 'vaga', 'candidaturas', 'jobs']},
+  earn:    {n: 'Rendimento',  short: 'Ganhos',    group: 'work',     icon: 'wallet',    desc: 'Receita por cliente e hora',    aliases: ['rendimento', 'ganhos', 'receita', 'dinheiro', 'earn']},
+  skills:  {n: 'Habilidades', short: 'Skills',    group: 'work',     icon: 'sparkle',   desc: 'XP e evolução por habilidade',  aliases: ['habilidades', 'skill', 'skills', 'xp']},
+  people:  {n: 'Pessoas',     short: 'Pessoas',   group: 'people',   icon: 'user',      desc: 'Rede, pessoal e órbitas',       aliases: ['pessoas', 'rede', 'pessoal', 'amizades', 'contatos', 'people']},
+  stats:   {n: 'Stats',       short: 'Stats',     group: 'progress', icon: 'chart',     desc: 'Estatísticas e mapa de calor',  aliases: ['stats', 'estatisticas', 'numeros']},
+  history: {n: 'Histórico',   short: 'Histór.',   group: 'progress', icon: 'history',   desc: 'Concluídas e relatório semanal',aliases: ['historico', 'concluidas', 'logs', 'history']},
+  review:  {n: 'Revisão',     short: 'Revisão',   group: 'review',   icon: 'checklist', desc: 'Ritual semanal e prioridades',  aliases: ['revisao', 'semanal', 'review']},
+  cmds:    {n: 'Comandos',    short: 'Comand.',   group: 'review',   icon: 'terminal',  desc: 'Atalhos e guia rápido',         aliases: ['comandos', 'atalhos', 'referencia', 'cmds']},
+  config:  {n: 'Config',      short: 'Config',    group: 'util',     icon: 'sliders',   desc: 'Tema, logo, sync e backup',     aliases: ['config', 'configuracoes', 'ajustes', 'tema', 'backup']}
 };
 const GROUP_BY_ID = {};
 NAV_GROUPS.forEach(g => {GROUP_BY_ID[g.id] = g;});
@@ -535,7 +535,7 @@ const TAB_ORDER = ['week', 'q', 'jobs', 'proj', 'clients', 'earn', 'cal', 'goal'
 const TABS = TAB_ORDER.map(id => [id, TAB_META[id].n]);
 const BOTTOM_TABS = ['week', 'q', 'proj', 'people', 'more'];
 const BOTTOM_LABELS = {week: 'Hoje', q: 'Fila', proj: 'Projetos', people: 'Pessoas', more: 'Mais'};
-const BOTTOM_ICONS = {week: 'calendar', q: 'inbox', proj: 'briefcase', people: 'user', more: 'menu'};
+const BOTTOM_ICONS = {week: 'today', q: 'inbox', proj: 'folder', people: 'user', more: 'menu'};
 
 /* D9 — clique na área abre a última tela usada do grupo; na primeira vez, o padrão. */
 function lastTabForGroup(g) {
@@ -678,11 +678,12 @@ function sideTip(name, desc) {
 function sideSubHtml(g) {
   if (g.id === 'people') {
     const seg = peopleMode === 'personal' ? 'personal' : 'pro';
-    return `<button class="side-subitem${seg === 'pro' ? ' on' : ''}" data-a="peopleSeg" data-type="pro" aria-pressed="${seg === 'pro'}">Rede</button><button class="side-subitem${seg === 'personal' ? ' on' : ''}" data-a="peopleSeg" data-type="personal" aria-pressed="${seg === 'personal'}">Pessoal</button>`;
+    return `<button class="side-subitem${seg === 'pro' ? ' on' : ''}" data-a="peopleSeg" data-type="pro" aria-pressed="${seg === 'pro'}">${ico('briefcase', 'side-sub-ico')}<span>Rede</span></button><button class="side-subitem${seg === 'personal' ? ' on' : ''}" data-a="peopleSeg" data-type="personal" aria-pressed="${seg === 'personal'}">${ico('user', 'side-sub-ico')}<span>Pessoal</span></button>`;
   }
   return g.tabs.map(id => {
     const on = id === tab;
-    return `<button class="side-subitem${on ? ' on' : ''}" data-a="tab" data-t="${id}"${on ? ' aria-current="page"' : ''}>${esc(TAB_META[id].n)}</button>`;
+    const m = TAB_META[id];
+    return `<button class="side-subitem${on ? ' on' : ''}" data-a="tab" data-t="${id}"${on ? ' aria-current="page"' : ''} title="${esc(m.desc || m.n)}">${ico(m.icon, 'side-sub-ico')}<span>${esc(m.n)}</span></button>`;
   }).join('');
 }
 /* v158 — o chevron abre/fecha os destinos de qualquer grupo sem trocar de tela.
@@ -717,6 +718,22 @@ function sideGroupAriaExpanded(g, expanded) {
   return !!expanded;
 }
 function sideNavHtml() {
+  // v198 — Rail recolhida: TODAS as 14 abas em 1 clique com ícone temático,
+  // micro-rótulo e separadores entre grupos (sem hover/dropdown).
+  if (isSidebarCollapsed()) {
+    return `<div class="side-rail">${NAV_GROUPS.map((g, gi) => {
+      const sep = gi > 0 ? '<div class="side-rail-sep" aria-hidden="true"></div>' : '';
+      const btns = g.tabs.map(id => {
+        const m = TAB_META[id];
+        if (!m) return '';
+        const on = id === tab;
+        const shortLbl = m.short || m.n;
+        const desc = m.desc || '';
+        return `<button class="side-rail-btn${on ? ' on' : ''}" data-a="tab" data-t="${id}"${on ? ' aria-current="page"' : ''} aria-label="${esc(m.n + (desc ? ': ' + desc : ''))}">${ico(m.icon, 'side-ico side-rail-ico')}<span class="side-rail-lbl">${esc(shortLbl)}</span>${sideTip(m.n, desc)}</button>`;
+      }).join('');
+      return sep + btns;
+    }).join('')}</div>`;
+  }
   const active = GROUP_OF_TAB[tab] || '';
   return NAV_GROUPS.map(g => {
     const on = g.id === active;
@@ -738,9 +755,16 @@ function sideFootHtml() {
   const side = sidebarSideState();
   const cfgOn = tab === 'config';
   const collapseLabel = collapsed ? 'Expandir' : 'Recolher';
-  const collapseDesc = collapsed ? 'Mostrar os nomes' : 'Deixar só os ícones';
+  const collapseDesc = collapsed ? 'Mostrar menu completo' : 'Mostrar todas as abas em ícones';
   const flipLabel = side === 'left' ? 'Direita' : 'Esquerda';
   const flipDesc = 'Mover o menu para a ' + (side === 'left' ? 'direita' : 'esquerda');
+  if (collapsed) {
+    return `<button class="side-rail-btn${cfgOn ? ' on' : ''}" data-a="tab" data-t="config"${cfgOn ? ' aria-current="page"' : ''} aria-label="Config: ${esc(NAV_DESC.config)}">${ico('sliders', 'side-ico side-rail-ico')}<span class="side-rail-lbl">Config</span>${sideTip('Config', NAV_DESC.config)}</button>
+    <div class="side-toggle side-toggle--rail">
+      <button class="side-tool" data-a="sideCollapse" aria-label="${esc(collapseLabel)} o menu — ${esc(collapseDesc)}">${ico('chevron-down', 'side-ico side-collapse-ico')}${sideTip(collapseLabel, collapseDesc)}</button>
+      <button class="side-tool" data-a="sideFlip" aria-label="${esc(flipDesc)}">${ico('repeat', 'side-ico')}${sideTip(flipLabel, flipDesc)}</button>
+    </div>`;
+  }
   return `<button class="side-tool${cfgOn ? ' on' : ''}" data-a="tab" data-t="config"${cfgOn ? ' aria-current="page"' : ''} aria-label="Config: ${esc(NAV_DESC.config)}">${ico('sliders', 'side-ico')}<span class="side-label">Config</span>${sideTip('Config', NAV_DESC.config)}</button>
   <div class="side-toggle">
     <button class="side-tool" data-a="sideCollapse" aria-label="${esc(collapseLabel)} o menu — ${esc(collapseDesc)}">${ico('chevron-down', 'side-ico side-collapse-ico')}<span class="side-label">${esc(collapseLabel)}</span>${sideTip(collapseLabel, collapseDesc)}</button>
@@ -993,39 +1017,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
     if (t && t.closest && (t.closest('#nav') || t.closest('#subnav'))) return;
     hideAreaMenu();
   }, true);
-  /* v159 — rail: hover abre o flyout depois de um respiro; foco abre direto.
-     O clique na área não é interceptado: continua indo para a última tela (D9). */
-  const sideAreaOf = el => (el && el.closest) ? el.closest('#sideNav .side-group-btn') : null;
-  document.addEventListener('mouseover', ev => {
-    const g = sideAreaOf(ev.target);
-    if (!g || !desktopNav() || !isSidebarCollapsed()) return;
-    clearTimeout(sideFlyoutTimer);
-    sideFlyoutTimer = setTimeout(() => showSideFlyout(g.dataset.group, g), 130);
-  });
-  document.addEventListener('mouseout', ev => {
-    const g = sideAreaOf(ev.target);
-    if (!g || !desktopNav() || !isSidebarCollapsed()) return;
-    const to = ev.relatedTarget;
-    if (to && to.closest && (to.closest('#sideNav .side-group-btn') || to.closest('#subnav'))) return;
-    scheduleHideSideFlyout(170);
-  });
-  document.addEventListener('focusin', ev => {
-    const g = sideAreaOf(ev.target);
-    if (!g || !desktopNav() || !isSidebarCollapsed()) return;
-    // Escolher um destino devolve o foco à área; não reabre o flyout na sequência.
-    if (Date.now() < sideFlyoutFocusLock) return;
-    showSideFlyout(g.dataset.group, g);
-  });
-  document.addEventListener('focusout', ev => {
-    if (!sideFlyoutIsOpen()) return;
-    const t = ev.target;
-    if (!t || !t.closest || (!t.closest('#sideNav .side-group-btn') && !t.closest('#subnav'))) return;
-    setTimeout(() => {
-      const ae = document.activeElement;
-      if (ae && ae.closest && (ae.closest('#sideNav') || ae.closest('#subnav'))) return;
-      scheduleHideSideFlyout(0);
-    }, 0);
-  });
+  /* v198 — na rail todas as abas estão visíveis em 1 clique; sem flyout no hover/foco. */
   if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('scroll', () => { if (areaMenuIsOpen()) hideAreaMenu(); }, { passive: true });
     window.addEventListener('resize', () => { if (areaMenuIsOpen()) hideAreaMenu(); });
@@ -2665,7 +2657,444 @@ function viewCalendar() {
   return `<div class="big"><button data-a="cm" data-i="-1" aria-label="Mês anterior" title="Mês anterior">${ico('chevron-down','ico--prev')}</button><b style="text-transform:capitalize">${cal.toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}</b><button data-a="cm" data-i="1" aria-label="Próximo mês" title="Próximo mês">${ico('chevron-down','ico--next')}</button></div><div class="grid-cal">${DAYS.map(d => `<div class="h">${d}</div>`).join('')}${cells}</div><h3>Próximos</h3>${upcoming.length ? upcoming.map(e => {const n = daysBetween(td, e.d); return `<div class="card"><div class="big" style="margin:0"><span>${esc(e.t)}</span><span class="badge ${n<0?'late':n<=3?'soon':''}">${n<0?'atrasado '+(-n)+'d':n===0?'hoje':'em '+n+'d'} · ${fmtDate(e.d)}</span></div></div>`;}).join('') : '<div class="msg">Sem prazos.</div>'}`;
 }
 
-function viewGoals() {const goals = alive(S.goals); return `<div class="add"><input id="gn" placeholder="Nova meta"><input id="gd" type="date" style="max-width:150px"><button data-a="gadd" aria-label="Adicionar meta" title="Adicionar meta">${ico('plus')}</button></div>${goals.map(g => `<div class="card" style="--c:var(--ac)"><div class="big"><input data-p="goals:${g.id}:t" value="${esc(g.t)}"><button data-a="gdel" data-id="${g.id}" aria-label="Excluir meta" title="Excluir meta">${ico('x')}</button></div>${bar(g.p, g.p+'%', '')}<input type="range" min="0" max="100" step="5" value="${g.p}" data-p="goals:${g.id}:p"><div class="form"><label>Prazo<input type="date" data-p="goals:${g.id}:due" value="${esc(g.due||'')}"></label></div></div>`).join('')}`;}
+/* =========================================================
+   METAS CIENTÍFICAS (v198)
+   Locke & Latham (meta específica + prazo) · WOOP (resultado,
+   obstáculo, plano Se–Então) · Indicador semanal · Marcos ·
+   Compras com aportes e ritmo mensal · Anos 2026 / 2027+.
+   ========================================================= */
+function goalKindMeta(id) {
+  return (typeof GOAL_KINDS !== 'undefined' ? GOAL_KINDS : []).find(x => x.id === id) || {id:'milestone', n:'Marco / Projeto', short:'Marco', icon:'flag', desc:''};
+}
+function goalHorizonMeta(id) {
+  return (typeof GOAL_HORIZONS !== 'undefined' ? GOAL_HORIZONS : []).find(x => x.id === id) || {id:'year', n:'Anual', short:'Anual', order:2};
+}
+function goalConfMeta(id) {
+  return (typeof GOAL_CONFIDENCE !== 'undefined' ? GOAL_CONFIDENCE : []).find(x => x.id === id) || {id:'on_track', n:'No trilho', color:'var(--ok)'};
+}
+function safeGoalUrl(url) {
+  const s = String(url || '').trim();
+  return /^https?:\/\//i.test(s) ? s : '';
+}
+function goalYearsList(goals) {
+  const curY = new Date().getFullYear();
+  const base = new Set([curY, curY + 1, curY + 2]);
+  (goals || []).forEach(g => {
+    const y = goalEffectiveYear(g);
+    if (y && y >= 2020 && y <= 2100) base.add(y);
+  });
+  return [...base].sort((a, b) => a - b);
+}
+function goalMatchesFilter(g) {
+  if (!g) return false;
+  const f = goalFilter || {year:'all', horizon:'all', kind:'all', area:'', status:'active', text:''};
+  const st = g.status || 'active';
+  if (f.status === 'active') {
+    if (st !== 'active' && st !== 'paused') return false;
+  } else if (f.status !== 'all' && st !== f.status) {
+    return false;
+  }
+  if (f.year !== 'all') {
+    const y = goalEffectiveYear(g);
+    if (f.year === 'none') { if (y) return false; }
+    else if (String(y || '') !== String(f.year)) return false;
+  }
+  if (f.horizon !== 'all' && g.horizon !== f.horizon) return false;
+  if (f.kind !== 'all' && g.kind !== f.kind) return false;
+  if (f.area && g.area !== f.area) return false;
+  if (f.text && String(f.text).trim()) {
+    const nq = normalize(f.text);
+    const hay = normalize([g.t, g.outcome, g.obstacle, g.ifThen, g.area ? areaLabel(g.area) : '', g.unit, g.leadAction, String(goalEffectiveYear(g) || '')].join(' '));
+    if (!hay.includes(nq)) return false;
+  }
+  return true;
+}
+function goalComposerHtml(allGoals) {
+  const curY = new Date().getFullYear();
+  const dk = goalDraftKind || 'milestone';
+  const areas = getAreas();
+  const skills = alive(S.skills).filter(s => !s.archived);
+  const parents = allGoals.filter(g => g.status !== 'archived' && !g.parentId);
+  const kindBtns = GOAL_KINDS.map(k => `<button type="button" class="goal-kind-pill${dk === k.id ? ' on' : ''}" data-a="goalDraftKind" data-kind="${esc(k.id)}" aria-pressed="${dk === k.id}">${ico(k.icon)}<span>${esc(k.short)}</span></button>`).join('');
+
+  let typeFields = '';
+  if (dk === 'purchase') {
+    typeFields = `<label>Valor alvo<input id="gTargetVal" type="number" step="0.01" min="0" placeholder="Ex.: 4500"></label>
+      <label>Já guardado<input id="gCurrentVal" type="number" step="0.01" min="0" placeholder="0"></label>
+      <label>Moeda<select id="gCurrency">${selOptions(Object.keys(CURRENCIES).map(c => [c, CURRENCIES[c].sym + ' ' + c]), 'BRL')}</select></label>
+      <label>Link (opcional)<input id="gUrl" type="url" placeholder="https://..."></label>`;
+  } else if (dk === 'numeric') {
+    typeFields = `<label>Valor alvo<input id="gTargetVal" type="number" step="1" min="0" placeholder="Ex.: 12"></label>
+      <label>Valor atual<input id="gCurrentVal" type="number" step="1" min="0" placeholder="0"></label>
+      <label>Unidade<input id="gUnit" placeholder="Ex.: clientes, livros, vídeos"></label>`;
+  } else if (dk === 'habit') {
+    typeFields = `<label class="full">Ação semanal (o que você controla)<input id="gLeadAction" placeholder="Ex.: Estudar 45min de animação"></label>
+      <label>Vezes por semana<input id="gLeadPerWeek" type="number" min="1" max="14" value="3"></label>`;
+  } else if (dk === 'learning') {
+    typeFields = `<label>Habilidade ligada<select id="gSkillId"><option value="">—</option>${skills.map(s => `<option value="${esc(s.id)}">${esc(s.n)}</option>`).join('')}</select></label>
+      <label class="full">Primeiros marcos (1 por linha)<textarea id="gInitMilestones" rows="2" placeholder="Concluir módulo 1&#10;Fazer projeto prático"></textarea></label>`;
+  } else {
+    typeFields = `<label class="full">Primeiros marcos (1 por linha)<textarea id="gInitMilestones" rows="2" placeholder="Definir escopo&#10;Entregar versão inicial"></textarea></label>`;
+  }
+
+  return `<div class="card goal-composer">
+    <div class="goal-composer-head">
+      <b>Nova meta</b>
+      <button type="button" class="btn-sm" data-a="goalToggleAdd" aria-label="Fechar criação de meta">${ico('x')}</button>
+    </div>
+    <div class="goal-kind-picker" role="group" aria-label="Tipo de meta">${kindBtns}</div>
+    <div class="form">
+      <label class="full">Título claro e específico<input id="gn" placeholder="${dk === 'purchase' ? 'Ex.: Comprar monitor 4K para edição' : dk === 'habit' ? 'Ex.: Praticar portfólio toda semana' : dk === 'numeric' ? 'Ex.: Fechar 5 clientes recorrentes' : 'Ex.: Lançar portfólio 2026 atualizado'}"></label>
+      <label>Horizonte<select id="gHorizon">${selOptions(GOAL_HORIZONS.map(h => [h.id, h.n]), 'quarter')}</select></label>
+      <label>Ano alvo<select id="gYear"><option value="">Sem ano</option><option value="${curY}" selected>${curY}</option><option value="${curY + 1}">${curY + 1}</option><option value="${curY + 2}">${curY + 2}</option></select></label>
+      <label>Área<select id="gArea"><option value="">—</option>${areas.map(a => `<option value="${esc(a.id)}">${esc(a.n)}</option>`).join('')}</select></label>
+      <label>Prazo exato<input id="gd" type="date"></label>
+      ${typeFields}
+    </div>
+    <details class="goal-woop-details">
+      <summary>${ico('sparkle')} Tornar científica (WOOP + ritmo semanal)</summary>
+      <div class="form" style="margin-top:8px">
+        <label class="full">Resultado desejado (por que importa?)<input id="gOutcome" placeholder="O que melhora de verdade quando você conseguir?"></label>
+        <label class="full">Principal obstáculo interno/externo<input id="gObstacle" placeholder="Ex.: Cansaço no fim do dia, falta de foco..."></label>
+        <label class="full">Plano Se–Então (WOOP)<input id="gIfThen" placeholder="Ex.: Se eu sentir cansaço às 18h, então faço só 15min antes de parar."></label>
+        ${dk !== 'habit' ? `<label>Ação semanal<input id="gLeadAction" placeholder="Ex.: Guardar R$ 150 ou prospectar 3 estúdios"></label>
+        <label>Vezes/semana<input id="gLeadPerWeek" type="number" min="0" max="14" value="0"></label>` : ''}
+        ${parents.length ? `<label class="full">Meta maior (pai, opcional)<select id="gParentId"><option value="">— Independente —</option>${parents.map(p => `<option value="${esc(p.id)}">${esc(p.t)}</option>`).join('')}</select></label>` : ''}
+      </div>
+    </details>
+    <div class="acts" style="margin-top:10px">
+      <button type="button" class="goal-btn-primary" data-a="gadd">${ico('plus')} Criar meta</button>
+      <button type="button" data-a="goalToggleAdd">Cancelar</button>
+    </div>
+  </div>`;
+}
+function goalCardHtml(g, ctx) {
+  const km = goalKindMeta(g.kind);
+  const hm = goalHorizonMeta(g.horizon);
+  const cm = goalConfMeta(g.confidence);
+  const prog = goalProgress(g);
+  const clarity = goalClarity(g);
+  const yr = goalEffectiveYear(g);
+  const stale = goalStaleDays(g);
+  const isDone = g.status === 'done';
+  const isPaused = g.status === 'paused';
+  const aCol = g.area ? areaColor(g.area) : 'var(--ac)';
+  const safeUrl = safeGoalUrl(g.url);
+  const ms = (g.milestones || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+  const nextMs = ms.find(m => !m.d) || null;
+  const parent = g.parentId ? ctx.byId[g.parentId] : null;
+  const children = ctx.childrenOf[g.id] || [];
+  const linkedProjs = (g.projectIds || []).map(id => ctx.projById[id]).filter(Boolean);
+  const linkedSkills = (g.skillIds || []).map(id => ctx.skillById[id]).filter(Boolean);
+  const linkedTasks = (g.taskIds || []).map(id => ctx.taskById[id]).filter(Boolean);
+  const doneTasks = linkedTasks.filter(t => t.done).length;
+  const leadDone = g.leadAction ? goalWeekLeadCount(g) : 0;
+  const leadTarget = Math.max(0, Math.round(num(g.leadPerWeek)));
+  const dueBadge = (!isDone && g.due && isIsoDate(g.due))
+    ? (() => {
+        const d = daysBetween(iso(new Date()), g.due);
+        return `<span class="badge ${d < 0 ? 'late' : d <= 14 ? 'soon' : ''}">${d < 0 ? 'atrasada ' + (-d) + 'd' : d === 0 ? 'vence hoje' : fmtDate(g.due) + ' (' + d + 'd)'}</span>`;
+      })()
+    : (g.due ? `<span class="badge">${fmtDate(g.due)}</span>` : '');
+
+  let bodyProgress = '';
+  if (g.kind === 'habit') {
+    const cons = goalWeeklyConsistency(g, 6);
+    const target = Math.max(1, cons.target);
+    const dots = Array.from({length: Math.min(target, 10)}, (_, i) => `<i class="goal-week-dot${i < leadDone ? ' hit' : ''}"></i>`).join('');
+    const hist = cons.series.map(s => `<span class="goal-cons-bar${s.hit ? ' hit' : ''}${s.isCurrent ? ' cur' : ''}" title="${esc(fmtDate(s.week))}: ${s.count}/${s.target}"><i style="height:${Math.min(100, Math.round((s.count / s.target) * 100))}%"></i></span>`).join('');
+    bodyProgress = `<div class="goal-habit-row">
+      <div class="goal-habit-main">
+        <div class="goal-week-dots" aria-label="${leadDone} de ${target} esta semana">${dots}<span class="goal-prog-label">${esc(prog.label)}</span></div>
+        <div class="goal-prog-sub">${esc(prog.sublabel)}</div>
+      </div>
+      <div class="goal-cons-chart" aria-label="Consistência das últimas 6 semanas">${hist}</div>
+      ${!isDone ? `<button type="button" class="goal-quick-plus" data-a="glead" data-id="${esc(g.id)}" title="Registrar +1 execução esta semana">${ico('plus')} 1</button>` : ''}
+    </div>`;
+  } else {
+    bodyProgress = `<div class="goal-prog-head"><span class="goal-prog-label">${esc(prog.label)}</span><span class="goal-prog-sub">${esc(prog.sublabel)}</span></div>
+      ${bar(prog.pct, prog.pct + '%', '')}`;
+    if (!isDone && g.kind === 'purchase') {
+      const openContrib = goalContribId === g.id;
+      bodyProgress += `<div class="goal-inline-ctrl">
+        <button type="button" class="btn-sm" data-a="gcontrib" data-id="${esc(g.id)}" data-amt="100">+100</button>
+        <button type="button" class="btn-sm" data-a="gcontrib" data-id="${esc(g.id)}" data-amt="500">+500</button>
+        <button type="button" class="btn-sm" data-a="goalOpenContrib" data-id="${esc(g.id)}">${openContrib ? 'Fechar aporte' : '+ Aporte'}</button>
+        ${safeUrl ? `<a class="btn-sm goal-ext-link" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">Ver produto ↗</a>` : ''}
+      </div>
+      ${openContrib ? `<div class="goal-inline-form">
+        <input id="gcAmt_${esc(g.id)}" type="number" step="0.01" placeholder="Valor (${esc(g.currency)})" aria-label="Valor do aporte">
+        <input id="gcNote_${esc(g.id)}" type="text" placeholder="Nota (opcional)" aria-label="Nota do aporte">
+        <button type="button" class="goal-btn-primary" data-a="gcontrib" data-id="${esc(g.id)}">Salvar</button>
+      </div>` : ''}`;
+    } else if (!isDone && g.kind === 'numeric') {
+      bodyProgress += `<div class="goal-inline-ctrl">
+        <button type="button" class="btn-sm" data-a="gstep" data-id="${esc(g.id)}" data-delta="-1" aria-label="Diminuir 1">−1</button>
+        <button type="button" class="btn-sm" data-a="gstep" data-id="${esc(g.id)}" data-delta="1" aria-label="Aumentar 1">+1</button>
+        <button type="button" class="btn-sm" data-a="gstep" data-id="${esc(g.id)}" data-delta="5" aria-label="Aumentar 5">+5</button>
+      </div>`;
+    } else if (!isDone && prog.mode === 'manual') {
+      bodyProgress += `<input type="range" min="0" max="100" step="5" value="${g.p}" data-p="goals:${esc(g.id)}:p" aria-label="Progresso de ${esc(g.t)}">`;
+    }
+  }
+
+  const nextMsHtml = (!isDone && nextMs)
+    ? `<div class="goal-next-ms">
+        <button type="button" class="chk s" data-a="gmtog" data-id="${esc(g.id)}" data-m="${esc(nextMs.id)}" aria-label="Concluir próximo marco"></button>
+        <span class="goal-next-ms-txt"><b>Próximo marco:</b> ${esc(nextMs.t)}${nextMs.due ? ` · ${fmtDate(nextMs.due)}` : ''}</span>
+        <button type="button" class="btn-sm" data-a="gmToTask" data-id="${esc(g.id)}" data-m="${esc(nextMs.id)}" title="Mandar marco para Hoje">→ Hoje</button>
+      </div>`
+    : '';
+
+  const leadStrip = (g.kind !== 'habit' && g.leadAction)
+    ? `<div class="goal-lead-strip">
+        <span class="goal-lead-txt">${ico('repeat')} <b>${esc(g.leadAction)}</b> · ${leadDone}${leadTarget ? '/' + leadTarget : ''} esta semana</span>
+        ${!isDone ? `<button type="button" class="btn-sm" data-a="glead" data-id="${esc(g.id)}">+1</button>` : ''}
+      </div>`
+    : '';
+
+  const obsTrim = (g.obstacle || '').trim();
+  const ifTrim = (g.ifThen || '').trim();
+  let woopHtml = '';
+  if (obsTrim && ifTrim) {
+    if (/^se\b/i.test(ifTrim)) {
+      woopHtml = `<div class="goal-woop-strip"><b>Obstáculo:</b> ${esc(obsTrim)} · <b>Plano:</b> ${esc(ifTrim)}</div>`;
+    } else {
+      const obsClean = obsTrim.replace(/^se\s+/i, '');
+      const ifClean = ifTrim.replace(/^ent[aã]o\s+/i, '');
+      woopHtml = `<div class="goal-woop-strip"><b>Se</b> ${esc(obsClean)} <b>→ então</b> ${esc(ifClean)}</div>`;
+    }
+  } else if (obsTrim) {
+    woopHtml = `<div class="goal-woop-strip"><b>Obstáculo:</b> ${esc(obsTrim)}</div>`;
+  } else if (ifTrim) {
+    woopHtml = `<div class="goal-woop-strip"><b>Plano:</b> ${esc(ifTrim)}</div>`;
+  }
+
+  const linksSummary = [
+    parent ? `<span class="tag">${ico('target')} ${esc(parent.t)}</span>` : '',
+    children.length ? `<span class="tag">${children.length} submeta${children.length === 1 ? '' : 's'}</span>` : '',
+    linkedProjs.length ? `<span class="tag">${ico('folder')} ${linkedProjs.length} projeto${linkedProjs.length === 1 ? '' : 's'}</span>` : '',
+    linkedSkills.length ? `<span class="tag">${ico('sparkle')} ${esc(linkedSkills[0].n)}${linkedSkills.length > 1 ? ' +' + (linkedSkills.length - 1) : ''}</span>` : '',
+    linkedTasks.length ? `<span class="tag">${ico('check')} ${doneTasks}/${linkedTasks.length} tarefas</span>` : ''
+  ].filter(Boolean).join('');
+
+  const checkInOpen = goalCheckInId === g.id;
+  const checkInHtml = checkInOpen ? `<div class="goal-inline-form goal-checkin-form">
+    <select id="gciConf_${esc(g.id)}" aria-label="Confiança na meta">${GOAL_CONFIDENCE.map(c => `<option value="${esc(c.id)}" ${g.confidence === c.id ? 'selected' : ''}>${esc(c.n)}</option>`).join('')}</select>
+    <input id="gciNote_${esc(g.id)}" type="text" placeholder="O que avançou ou travou?" aria-label="Nota do check-in">
+    <button type="button" class="goal-btn-primary" data-a="gcheckin" data-id="${esc(g.id)}">Registrar</button>
+    <button type="button" class="btn-sm" data-a="goalCloseInline">Cancelar</button>
+  </div>` : '';
+
+  const msRows = ms.map((m, mi) => `<div class="sub">
+    <button type="button" class="chk s" data-a="gmtog" data-id="${esc(g.id)}" data-m="${esc(m.id)}" title="${m.d ? 'Reabrir marco' : 'Concluir marco'}">${m.d ? '✓' : ''}</button>
+    <span class="sub-txt${m.d ? ' x' : ''}" contenteditable="true" data-gmedit="${esc(g.id)}:${esc(m.id)}">${esc(m.t)}</span>
+    ${!m.d ? `<button type="button" class="btn-sm" data-a="gmToTask" data-id="${esc(g.id)}" data-m="${esc(m.id)}" title="Criar tarefa hoje">→ Hoje</button>` : ''}
+    <button type="button" class="btn-sm" data-a="gmup" data-id="${esc(g.id)}" data-m="${esc(m.id)}" data-i="${mi}" aria-label="Subir marco">${ico('arrow-up')}</button>
+    <button type="button" class="btn-sm" data-a="gmdown" data-id="${esc(g.id)}" data-m="${esc(m.id)}" data-i="${mi}" aria-label="Descer marco">${ico('arrow-down')}</button>
+    <button type="button" class="btn-sm" data-a="gmdel" data-id="${esc(g.id)}" data-m="${esc(m.id)}" aria-label="Excluir marco">${ico('x')}</button>
+  </div>`).join('');
+
+  const availableProjs = ctx.allProjs.filter(p => !(g.projectIds || []).includes(p.id));
+  const availableSkills = ctx.allSkills.filter(s => !(g.skillIds || []).includes(s.id));
+  const curY = new Date().getFullYear();
+  const yrOptions = [...new Set([curY, curY + 1, curY + 2].concat(yr ? [yr] : []))].sort((a, b) => a - b);
+
+  return `<article class="card goal-card${isDone ? ' is-done' : ''}${isPaused ? ' is-paused' : ''}${g.pinned && !isDone ? ' is-pinned' : ''}" style="--c:${aCol}">
+    <div class="goal-card-head">
+      <div class="goal-card-title-wrap">
+        <div class="goal-kicker">
+          <span class="goal-kind-badge">${ico(km.icon)} ${esc(km.short)}</span>
+          <span class="tag">${esc(hm.short)}${yr ? ' · ' + yr : ''}</span>
+          ${g.area ? `<span class="tag tag-area" style="--c:${aCol}">${esc(areaLabel(g.area))}</span>` : ''}
+          ${!isDone ? `<span class="goal-conf-pill" style="--gc:${cm.color}"><i></i>${esc(cm.n)}</span>` : '<span class="goal-conf-pill" style="--gc:var(--ok)"><i></i>Concluída</span>'}
+          ${!isDone ? `<span class="goal-clarity-pill${clarity.score === 5 ? ' full' : ''}" title="Critérios científicos preenchidos: ${clarity.score}/5">Clareza ${clarity.score}/5</span>` : ''}
+          ${dueBadge}
+          ${stale >= 14 && !isDone ? `<span class="badge soon">${stale}d sem check-in</span>` : ''}
+        </div>
+        <h3 class="goal-title">${esc(g.t || '(Sem título)')}</h3>
+        ${g.outcome ? `<div class="goal-outcome">${esc(g.outcome)}</div>` : ''}
+      </div>
+      <div class="goal-head-acts">
+        ${!isDone ? `<button type="button" class="goal-icon-btn${g.pinned ? ' on' : ''}" data-a="gpin" data-id="${esc(g.id)}" title="${g.pinned ? 'Tirar do foco' : 'Fixar no foco (até 3)'}" aria-label="${g.pinned ? 'Tirar do foco' : 'Fixar no foco'}">${ico('star', g.pinned ? 'ico--on' : '')}</button>` : ''}
+        ${isDone
+          ? `<button type="button" class="goal-icon-btn on" data-a="greopen" data-id="${esc(g.id)}" title="Reabrir meta" aria-label="Reabrir meta">${ico('repeat')}</button>`
+          : `<button type="button" class="goal-icon-btn" data-a="gdone" data-id="${esc(g.id)}" title="Concluir meta" aria-label="Concluir meta">${ico('check')}</button>`}
+      </div>
+    </div>
+    <div class="goal-body">
+      ${bodyProgress}
+      ${leadStrip}
+      ${nextMsHtml}
+      ${woopHtml}
+      ${linksSummary ? `<div class="goal-links-row">${linksSummary}</div>` : ''}
+    </div>
+    <div class="goal-card-foot">
+      ${!isDone ? `<button type="button" class="btn-sm" data-a="gToTask" data-id="${esc(g.id)}">${ico('plus')} Tarefa hoje</button>` : ''}
+      ${!isDone ? `<button type="button" class="btn-sm" data-a="goalOpenCheckIn" data-id="${esc(g.id)}">${ico('checklist')} Check-in</button>` : ''}
+      <span class="goal-foot-spacer"></span>
+    </div>
+    ${checkInHtml}
+    <details class="goal-details" data-eid="ge_${esc(g.id)}" ${openEdits.has('ge_' + g.id) ? 'open' : ''}>
+      <summary>${ico('chevron-down', 'goal-det-chev')} Detalhes, marcos e ciência (${clarity.score}/5)</summary>
+      <div class="goal-det-body">
+        <div class="goal-clarity-box">
+          <div class="goal-subhead">${ico('sparkle')} Checklist científico (${clarity.score}/5)</div>
+          <div class="goal-clarity-grid">${clarity.items.map(it => `<div class="goal-cl-item${it.ok ? ' ok' : ''}" title="${esc(it.tip)}">${ico(it.ok ? 'check' : 'alert')}<span>${esc(it.label)}</span></div>`).join('')}</div>
+        </div>
+        <div class="form" style="margin-top:10px">
+          <label class="full">Título<input data-p="goals:${esc(g.id)}:t" value="${esc(g.t)}"></label>
+          <label>Tipo<select data-p="goals:${esc(g.id)}:kind">${selOptions(GOAL_KINDS.map(k => [k.id, k.n]), g.kind)}</select></label>
+          <label>Horizonte<select data-p="goals:${esc(g.id)}:horizon">${selOptions(GOAL_HORIZONS.map(h => [h.id, h.n]), g.horizon)}</select></label>
+          <label>Ano alvo<select data-p="goals:${esc(g.id)}:year"><option value="">Sem ano</option>${yrOptions.map(y => `<option value="${y}" ${yr === y ? 'selected' : ''}>${y}</option>`).join('')}</select></label>
+          <label>Área<select data-p="goals:${esc(g.id)}:area"><option value="">—</option>${selOptions(getAreas().map(a => [a.id, a.n]), g.area)}</select></label>
+          <label>Prazo<input type="date" data-p="goals:${esc(g.id)}:due" value="${esc(g.due || '')}"></label>
+          <label>Confiança<select data-p="goals:${esc(g.id)}:confidence">${selOptions(GOAL_CONFIDENCE.map(c => [c.id, c.n]), g.confidence)}</select></label>
+          ${g.kind === 'purchase' || g.kind === 'numeric' ? `<label>Alvo<input type="number" step="0.01" min="0" data-p="goals:${esc(g.id)}:targetVal" value="${g.targetVal || 0}"></label>
+          <label>Atual<input type="number" step="0.01" min="0" data-p="goals:${esc(g.id)}:currentVal" value="${g.currentVal || 0}"></label>` : ''}
+          ${g.kind === 'purchase' ? `<label>Moeda<select data-p="goals:${esc(g.id)}:currency">${selOptions(Object.keys(CURRENCIES).map(c => [c, CURRENCIES[c].sym + ' ' + c]), g.currency)}</select></label>
+          <label>Link<input type="url" data-p="goals:${esc(g.id)}:url" value="${esc(g.url || '')}" placeholder="https://..."></label>` : ''}
+          ${g.kind === 'numeric' ? `<label>Unidade<input data-p="goals:${esc(g.id)}:unit" value="${esc(g.unit || '')}" placeholder="clientes, livros..."></label>` : ''}
+          <label class="full">Resultado desejado (WOOP)<input data-p="goals:${esc(g.id)}:outcome" value="${esc(g.outcome || '')}" placeholder="Por que essa meta importa?"></label>
+          <label class="full">Obstáculo principal (WOOP)<input data-p="goals:${esc(g.id)}:obstacle" value="${esc(g.obstacle || '')}" placeholder="O que costuma te travar?"></label>
+          <label class="full">Plano Se–Então (WOOP)<input data-p="goals:${esc(g.id)}:ifThen" value="${esc(g.ifThen || '')}" placeholder="Se acontecer X, então farei Y."></label>
+          <label>Ação semanal (Lead)<input data-p="goals:${esc(g.id)}:leadAction" value="${esc(g.leadAction || '')}" placeholder="O que você faz toda semana"></label>
+          <label>Vezes/semana<input type="number" min="0" max="14" data-p="goals:${esc(g.id)}:leadPerWeek" value="${g.leadPerWeek || 0}"></label>
+          <label class="full">Meta maior (pai)<select data-p="goals:${esc(g.id)}:parentId"><option value="">— Independente —</option>${ctx.allGoals.filter(x => x.id !== g.id && !x.parentId).map(x => `<option value="${esc(x.id)}" ${g.parentId === x.id ? 'selected' : ''}>${esc(x.t)}</option>`).join('')}</select></label>
+        </div>
+
+        <div class="goal-det-sec">
+          <div class="goal-subhead">${ico('flag')} Marcos (${prog.milestonesDone}/${ms.length})</div>
+          ${ms.length ? `<div class="subs">${msRows}</div>` : '<div class="msg">Quebre em passos pequenos e verificáveis.</div>'}
+          <div class="add" style="margin-top:6px">
+            <input data-gmadd="${esc(g.id)}" placeholder="Novo marco (Enter)">
+            <button type="button" data-a="gmadd" data-id="${esc(g.id)}" aria-label="Adicionar marco">${ico('plus')}</button>
+          </div>
+        </div>
+
+        <div class="goal-det-sec">
+          <div class="goal-subhead">${ico('folder')} Vínculos</div>
+          <div class="goal-link-chips">
+            ${linkedProjs.map(p => `<span class="tag">${ico('folder')} ${esc(p.n)} <button type="button" class="goal-chip-x" data-a="gUnlinkProj" data-id="${esc(g.id)}" data-ref="${esc(p.id)}" aria-label="Remover projeto">×</button></span>`).join('')}
+            ${linkedSkills.map(s => `<span class="tag">${ico('sparkle')} ${esc(s.n)} <button type="button" class="goal-chip-x" data-a="gUnlinkSkill" data-id="${esc(g.id)}" data-ref="${esc(s.id)}" aria-label="Remover habilidade">×</button></span>`).join('')}
+          </div>
+          <div class="goal-link-pickers">
+            ${availableProjs.length ? `<select id="gAddProj_${esc(g.id)}" aria-label="Vincular projeto"><option value="">+ Projeto…</option>${availableProjs.map(p => `<option value="${esc(p.id)}">${esc(p.n)}</option>`).join('')}</select><button type="button" class="btn-sm" data-a="gLinkProj" data-id="${esc(g.id)}">Ligar</button>` : ''}
+            ${availableSkills.length ? `<select id="gAddSkill_${esc(g.id)}" aria-label="Vincular habilidade"><option value="">+ Habilidade…</option>${availableSkills.map(s => `<option value="${esc(s.id)}">${esc(s.n)}</option>`).join('')}</select><button type="button" class="btn-sm" data-a="gLinkSkill" data-id="${esc(g.id)}">Ligar</button>` : ''}
+          </div>
+        </div>
+
+        ${(g.contributions || []).length ? `<div class="goal-det-sec">
+          <div class="goal-subhead">${ico('wallet')} Aportes (${g.contributions.length})</div>
+          <div class="goal-mini-list">${g.contributions.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 6).map(c => `<div class="goal-mini-row"><span>${esc(fmtDate(c.date))} ${c.note ? '· ' + esc(c.note) : ''}</span><b>${esc(fmtMoney(c.amount, g.currency))}</b></div>`).join('')}</div>
+        </div>` : ''}
+
+        ${(g.checkIns || []).length ? `<div class="goal-det-sec">
+          <div class="goal-subhead">${ico('history')} Check-ins (${g.checkIns.length})</div>
+          <div class="goal-mini-list">${g.checkIns.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 5).map(c => `<div class="goal-mini-row"><span>${new Date(c.at).toLocaleDateString('pt-BR')} · ${esc(goalConfMeta(c.confidence).n)}${c.note ? ' — ' + esc(c.note) : ''}</span><b>${c.p}%</b></div>`).join('')}</div>
+        </div>` : ''}
+
+        <div class="acts goal-det-acts">
+          ${!isDone ? `<button type="button" data-a="gpause" data-id="${esc(g.id)}">${isPaused ? 'Retomar' : 'Pausar'}</button>` : ''}
+          <button type="button" data-a="garch" data-id="${esc(g.id)}">${g.status === 'archived' ? 'Restaurar' : 'Arquivar'}</button>
+          <button type="button" class="proj-del" data-a="gdel" data-id="${esc(g.id)}" aria-label="Excluir meta">${ico('trash')} Excluir</button>
+        </div>
+      </div>
+    </details>
+  </article>`;
+}
+function viewGoals() {
+  const allGoals = alive(S.goals).map(g => normalizeGoal(g)).filter(Boolean);
+  const f = goalFilter || {year:'all', horizon:'all', kind:'all', area:'', status:'active', text:''};
+  const years = goalYearsList(allGoals);
+  const activeAll = allGoals.filter(g => g.status !== 'done' && g.status !== 'archived');
+  const pinnedAll = activeAll.filter(g => g.pinned);
+  const onTrackCount = activeAll.filter(g => g.confidence === 'on_track').length;
+  const attentionCount = activeAll.filter(g => g.confidence !== 'on_track').length;
+  const doneCount = allGoals.filter(g => g.status === 'done').length;
+  const weekLeadTotal = activeAll.reduce((sum, g) => sum + goalWeekLeadCount(g), 0);
+
+  const byId = {}, childrenOf = {}, projById = {}, skillById = {}, taskById = {};
+  allGoals.forEach(g => { byId[g.id] = g; });
+  allGoals.forEach(g => { if (g.parentId && byId[g.parentId]) (childrenOf[g.parentId] = childrenOf[g.parentId] || []).push(g); });
+  const allProjs = alive(S.projects).filter(p => !p.archived && p.kind !== 'course');
+  allProjs.forEach(p => { projById[p.id] = p; });
+  const allSkills = alive(S.skills).filter(s => !s.archived);
+  allSkills.forEach(s => { skillById[s.id] = s; });
+  alive(S.tasks).forEach(t => { taskById[t.id] = t; });
+  const ctx = {byId, childrenOf, allGoals, allProjs, allSkills, projById, skillById, taskById};
+
+  const filtered = allGoals.filter(goalMatchesFilter);
+  const filteredPinned = f.status === 'active' ? filtered.filter(g => g.pinned && g.status !== 'done' && g.status !== 'archived') : [];
+  const filteredRest = filtered.filter(g => !filteredPinned.includes(g));
+
+  const yearBar = `<div class="goal-year-bar" role="group" aria-label="Filtrar por ano">
+    <button type="button" class="goal-chip${f.year === 'all' ? ' on' : ''}" data-a="goalFilterYear" data-v="all">Todos</button>
+    ${years.map(y => `<button type="button" class="goal-chip${String(f.year) === String(y) ? ' on' : ''}" data-a="goalFilterYear" data-v="${y}">${y}</button>`).join('')}
+    <button type="button" class="goal-chip${f.year === 'none' ? ' on' : ''}" data-a="goalFilterYear" data-v="none">Sem ano</button>
+  </div>`;
+
+  const filtersBar = `<div class="goal-filter-bar">
+    <div class="goal-pill-scroll" role="group" aria-label="Status">
+      ${[['active','Ativas'],['done','Concluídas'],['paused','Pausadas'],['archived','Arquivadas'],['all','Todas']].map(([v, l]) => `<button type="button" class="goal-chip${f.status === v ? ' on' : ''}" data-a="goalFilterStatus" data-v="${v}">${l}</button>`).join('')}
+    </div>
+    <div class="goal-pill-scroll" role="group" aria-label="Horizonte">
+      <button type="button" class="goal-chip${f.horizon === 'all' ? ' on' : ''}" data-a="goalFilterHorizon" data-v="all">Todo horizonte</button>
+      ${GOAL_HORIZONS.map(h => `<button type="button" class="goal-chip${f.horizon === h.id ? ' on' : ''}" data-a="goalFilterHorizon" data-v="${h.id}">${esc(h.short)}</button>`).join('')}
+    </div>
+    <div class="goal-pill-scroll" role="group" aria-label="Tipo">
+      <button type="button" class="goal-chip${f.kind === 'all' ? ' on' : ''}" data-a="goalFilterKind" data-v="all">Todos tipos</button>
+      ${GOAL_KINDS.map(k => `<button type="button" class="goal-chip${f.kind === k.id ? ' on' : ''}" data-a="goalFilterKind" data-v="${k.id}">${ico(k.icon)} ${esc(k.short)}</button>`).join('')}
+    </div>
+    <select id="goalFilterArea" aria-label="Filtrar por área"><option value="">Todas áreas</option>${getAreas().map(a => `<option value="${esc(a.id)}" ${f.area === a.id ? 'selected' : ''}>${esc(a.n)}</option>`).join('')}</select>
+  </div>`;
+
+  const kpis = `<div class="goal-kpis">
+    <div class="kpi"><div class="kpi-label">Foco / Ativas</div><div class="kpi-value">${pinnedAll.length}/3 · ${activeAll.length}</div></div>
+    <div class="kpi"><div class="kpi-label">No trilho</div><div class="kpi-value" style="color:var(--ok)">${onTrackCount}</div></div>
+    <div class="kpi"><div class="kpi-label">Atenção</div><div class="kpi-value" style="color:${attentionCount ? 'var(--wr)' : 'var(--mu)'}">${attentionCount}</div></div>
+    <div class="kpi"><div class="kpi-label">Ações / Concluídas</div><div class="kpi-value">${weekLeadTotal} · ${doneCount}</div></div>
+  </div>`;
+
+  let listHtml = '';
+  if (!filtered.length) {
+    const emptyTemplates = !allGoals.length
+      ? `<div class="goal-templates">
+          <button type="button" class="goal-tpl" data-a="gTemplate" data-tpl="purchase">${ico('wallet')}<b>Compra planejada 2026</b><span>Valor alvo, aportes e ritmo mensal</span></button>
+          <button type="button" class="goal-tpl" data-a="gTemplate" data-tpl="quarter">${ico('target')}<b>Meta de 90 dias</b><span>Marcos claros + plano Se–Então</span></button>
+          <button type="button" class="goal-tpl" data-a="gTemplate" data-tpl="habit">${ico('repeat')}<b>Hábito semanal</b><span>Consistência visual de 6 semanas</span></button>
+          <button type="button" class="goal-tpl" data-a="gTemplate" data-tpl="career">${ico('sparkle')}<b>Visão 2026–2027</b><span>Meta maior com habilidade ligada</span></button>
+        </div>`
+      : '';
+    listHtml = `<div class="goal-empty">${motif() ? `<div class="empty-motif" aria-hidden="true">${motif()}</div>` : ''}
+      <p>${allGoals.length ? 'Nenhuma meta combina com estes filtros.' : 'Comece com metas específicas, prazo real e um plano Se–Então.'}</p>
+      ${emptyTemplates}
+    </div>`;
+  } else {
+    if (filteredPinned.length) {
+      listHtml += `<section class="goal-group"><h2 class="goal-group-title">${ico('star', 'ico--on')} Foco do ciclo <span class="count">${filteredPinned.length}/3</span></h2>${filteredPinned.map(g => goalCardHtml(g, ctx)).join('')}</section>`;
+    }
+    const order = GOAL_HORIZONS.map(h => h.id);
+    order.forEach(hid => {
+      const grp = filteredRest.filter(g => g.horizon === hid);
+      if (!grp.length) return;
+      const hm = goalHorizonMeta(hid);
+      listHtml += `<section class="goal-group"><h2 class="goal-group-title">${esc(hm.n)} <span class="count">${grp.length}</span></h2>${grp.map(g => goalCardHtml(g, ctx)).join('')}</section>`;
+    });
+  }
+
+  return `<div class="goals-view">
+    <div class="goal-topbar">
+      <div><h1 class="goal-page-title">Metas</h1><p class="goal-page-sub">Foco em clareza (Locke &amp; Latham), plano Se–Então (WOOP) e ações semanais que você controla.</p></div>
+      <button type="button" class="goal-btn-primary" data-a="goalToggleAdd">${ico(goalAddOpen ? 'x' : 'plus')} ${goalAddOpen ? 'Fechar' : 'Nova meta'}</button>
+    </div>
+    ${kpis}
+    ${yearBar}
+    ${filtersBar}
+    ${goalAddOpen ? goalComposerHtml(allGoals) : ''}
+    ${listHtml}
+  </div>`;
+}
 
 function viewSkills() {
   const periods = [['all','Tudo'],['30','30d'],['7','7d']]; const days = skillsFilter === 'all' ? null : +skillsFilter;

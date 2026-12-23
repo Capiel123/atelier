@@ -1240,21 +1240,19 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
 }
 
 /* =========================================================
-   v157 — MENU LATERAL DESKTOP (≥1024 px)
-   ≥1200 expandido (224 px) · 1024–1199 rail (64 px).
+   v157 / v198 — MENU LATERAL DESKTOP (≥1024 px)
+   ≥1200 expandido (236 px) · rail 1-clique (84 px, todas as 14 abas + Config).
    Abaixo de 1024 o topo atual (#nav + #subnav) continua.
-   A sidebar nasce recolhida só quando o viewport pede; um
-   clique em Recolher/Expandir grava a preferência local.
    ========================================================= */
 @media(min-width:1024px){
   .app-shell{display:flex;align-items:flex-start;min-height:100vh}
 
   .side-nav{
     display:flex;flex-direction:column;flex:none;
-    width:224px;height:100vh;height:100dvh;
+    width:236px;height:100vh;height:100dvh;
     position:sticky;top:0;align-self:flex-start;z-index:35;
     background:var(--s1);border-right:1px solid var(--bd);
-    padding:14px 10px 12px;overflow:visible;
+    padding:12px 10px 10px;overflow:visible;
     transition:width .16s var(--ease),padding .16s var(--ease);
   }
   html[data-sb-side="right"] .side-nav{order:2;border-right:0;border-left:1px solid var(--bd)}
@@ -1262,15 +1260,15 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .wrap{flex:1 1 auto;min-width:0;max-width:960px;margin:0 auto;padding:20px 28px 48px}
 
   /* Marca no topo: logo customizada + wordmark; no rail, monograma. */
-  .side-brand{display:flex;align-items:center;gap:9px;min-height:38px;padding:2px 6px 14px;color:var(--ac);text-decoration:none;cursor:pointer}
+  .side-brand{display:flex;align-items:center;gap:9px;min-height:38px;padding:2px 6px 12px;color:var(--ac);text-decoration:none;cursor:pointer}
   .side-brand:hover,.side-brand:focus-visible{color:var(--ac)}
   .side-brand-logo{display:flex;align-items:center;gap:8px;min-width:0}
   .side-brand-logo img{max-height:30px;max-width:170px;object-fit:contain;flex:none}
   .side-brand-logo .logo-text{font-size:20px;letter-spacing:.12em;line-height:1;white-space:nowrap}
-  .side-brand-mark{display:none;width:30px;height:30px;place-items:center;border:1px solid var(--ac);border-radius:var(--radius-sm);color:var(--ac);font-weight:700;font-size:14px;line-height:1;flex:none}
+  .side-brand-mark{display:none;width:36px;height:36px;place-items:center;border:1px solid var(--ac);border-radius:var(--radius-sm);color:var(--ac);font-weight:700;font-size:15px;line-height:1;flex:none}
 
-  /* Áreas + accordion guiado pela rota. */
-  .side-menu{display:flex;flex-direction:column;gap:2px;min-height:0}
+  /* Áreas + accordion guiado pela rota (modo expandido). */
+  .side-menu{display:flex;flex-direction:column;gap:2px;min-height:0;flex:1 1 auto}
   .side-group{display:flex;flex-direction:column;min-width:0;position:relative}
   .side-group-btn,.side-tool{
     position:relative;display:flex;align-items:center;gap:10px;width:100%;
@@ -1285,7 +1283,8 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .side-group-btn.on::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:2px;border-radius:2px;background:var(--ac)}
   html[data-sb-side="right"] .side-group-btn.on::before{left:auto;right:0}
   .side-tool.on{background:color-mix(in srgb,var(--ac) 10%,transparent);color:var(--ac)}
-  .side-ico{width:17px;height:17px}
+  .side-ico{width:19px;height:19px}
+  .side-sub-ico{width:15px;height:15px;flex:none;opacity:.85}
   .side-label{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .side-chev{width:12px;height:12px;opacity:.55;transition:transform .16s var(--ease)}
   /* v158 — chevron próprio: clique abre/fecha os destinos sem trocar de tela. */
@@ -1302,25 +1301,49 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   html[data-sb-side="right"] .side-collapse-ico{transform:rotate(-90deg)}
   html[data-sb-side="right"][data-sb-collapsed="true"] .side-collapse-ico{transform:rotate(90deg)}
 
-  .side-sub{display:flex;flex-direction:column;gap:1px;margin:2px 0 7px 18px;padding-left:10px;border-left:1px solid var(--bd)}
+  .side-sub{display:flex;flex-direction:column;gap:1px;margin:2px 0 7px 16px;padding-left:10px;border-left:1px solid var(--bd)}
   .side-subitem{
-    width:100%;min-height:30px;padding:5px 8px;border:0;border-radius:var(--radius-sm);
+    width:100%;min-height:32px;padding:5px 8px;border:0;border-radius:var(--radius-sm);
+    display:flex;align-items:center;gap:8px;
     background:none;color:var(--mu);font:inherit;font-size:12.5px;text-align:left;
     cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   }
   .side-subitem:hover{background:var(--s2);color:var(--tx)}
-  .side-subitem.on{background:color-mix(in srgb,var(--ac) 8%,transparent);color:var(--ac);font-weight:600}
+  .side-subitem.on{background:color-mix(in srgb,var(--ac) 10%,transparent);color:var(--ac);font-weight:600}
+
+  /* v198 — Rail 1-clique (todas as 14 abas + Config com ícones 21 px e micro-rótulo). */
+  .side-rail{display:flex;flex-direction:column;gap:2px;width:100%;align-items:stretch}
+  .side-rail-sep{height:1px;background:color-mix(in srgb,var(--bd) 85%,transparent);margin:4px 8px}
+  .side-rail-btn{
+    position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+    width:100%;height:44px;padding:4px 2px;
+    border:1px solid transparent;border-radius:var(--radius-sm);
+    background:transparent;color:var(--mu);font:inherit;cursor:pointer;text-decoration:none;
+    transition:background .12s ease,color .12s ease,border-color .12s ease;
+  }
+  .side-rail-btn:hover{background:var(--s2);color:var(--tx)}
+  .side-rail-btn.on{
+    background:color-mix(in srgb,var(--ac) 14%,transparent);
+    border-color:color-mix(in srgb,var(--ac) 38%,transparent);
+    color:var(--ac);font-weight:600;
+  }
+  .side-rail-btn.on::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:2.5px;border-radius:2px;background:var(--ac)}
+  html[data-sb-side="right"] .side-rail-btn.on::before{left:auto;right:0}
+  .side-rail-ico{width:21px;height:21px;flex:none}
+  .side-rail-lbl{font-size:9.5px;line-height:1;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;pointer-events:none}
 
   /* Rodapé: Config e os dois controles rápidos. */
-  .side-foot{margin-top:auto;padding-top:10px;border-top:1px solid var(--bd);display:flex;flex-direction:column;gap:2px}
-  .side-toggle{display:flex;gap:2px}
+  .side-foot{margin-top:auto;padding-top:8px;border-top:1px solid var(--bd);display:flex;flex-direction:column;gap:3px}
+  .side-toggle{display:flex;gap:3px}
   .side-toggle .side-tool{flex:1;min-width:0}
+  .side-toggle--rail{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+  .side-toggle--rail .side-tool{min-height:34px;padding:0;justify-content:center;background:var(--s2);border:1px solid color-mix(in srgb,var(--bd) 80%,transparent)}
 
   /* Tooltip fora do recorte: no rail mostra nome + descrição; expandido, só a descrição. */
   .side-tip{
     position:absolute;left:calc(100% + 10px);top:50%;transform:translateY(-50%);
     background:var(--surface-panel,var(--s1));border:1px solid var(--bd);color:var(--tx);
-    border-radius:var(--radius-sm);padding:6px 9px;font-size:11.5px;font-weight:400;line-height:1.35;
+    border-radius:var(--radius-sm);padding:6px 10px;font-size:11.5px;font-weight:400;line-height:1.35;
     white-space:nowrap;box-shadow:var(--sh);opacity:0;pointer-events:none;z-index:80;
     transition:opacity .1s ease;
   }
@@ -1328,27 +1351,25 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .side-tip b{display:none;color:var(--ac);font-weight:600;margin-right:4px}
   html[data-sb-collapsed="true"] .side-tip b{display:inline}
   .side-group-btn:hover .side-tip,.side-group-btn:focus-visible .side-tip,
-  .side-tool:hover .side-tip,.side-tool:focus-visible .side-tip{opacity:1;transition-delay:.22s}
+  .side-rail-btn:hover .side-tip,.side-rail-btn:focus-visible .side-tip,
+  .side-tool:hover .side-tip,.side-tool:focus-visible .side-tip{opacity:1;transition-delay:.08s}
 
-  /* Rail: 64 px, só ícones, filhos fechados. */
-  html[data-sb-collapsed="true"] .side-nav{width:64px;padding:14px 8px 12px}
-  html[data-sb-collapsed="true"] .side-brand{padding:2px 0 14px;justify-content:center}
+  /* Rail: 84 px, todas as 14 abas + Config visíveis em 1 clique. */
+  html[data-sb-collapsed="true"] .side-nav{width:84px;padding:10px 8px 8px}
+  html[data-sb-collapsed="true"] .side-brand{padding:2px 0 8px;justify-content:center;min-height:40px}
   html[data-sb-collapsed="true"] .side-brand-logo{display:none}
   html[data-sb-collapsed="true"] #sideBrand:not(.has-custom-logo) .side-brand-mark{display:grid}
   html[data-sb-collapsed="true"] #sideBrand.has-custom-logo .side-brand-logo{display:flex}
   html[data-sb-collapsed="true"] #sideBrand.has-custom-logo .side-brand-logo .logo-text{display:none}
-  html[data-sb-collapsed="true"] #sideBrand.has-custom-logo .side-brand-logo img{max-width:30px;max-height:30px}
+  html[data-sb-collapsed="true"] #sideBrand.has-custom-logo .side-brand-logo img{max-width:36px;max-height:36px}
   html[data-sb-collapsed="true"] .side-label,
   html[data-sb-collapsed="true"] .side-chev,
   html[data-sb-collapsed="true"] .side-chev-btn{display:none}
-  html[data-sb-collapsed="true"] .side-group-btn,
-  html[data-sb-collapsed="true"] .side-tool{justify-content:center;padding:9px 0}
+  html[data-sb-collapsed="true"] .side-group-btn{justify-content:center;padding:9px 0}
   html[data-sb-collapsed="true"] .side-sub{display:none}
-  html[data-sb-collapsed="true"] .side-toggle{flex-direction:column}
   html[data-sb-collapsed="true"] .side-group-btn.on::before{top:9px;bottom:9px}
 
-  /* Header compacto: sem logo/engrenagem; busca depois do nível e sempre curta.
-     O nível cede espaço e o timer cresce quando está em execução. */
+  /* Header compacto: sem logo/engrenagem; busca depois do nível e sempre curta. */
   header{display:flex;flex-wrap:nowrap;align-items:center;gap:10px;margin:0 0 16px}
   .logo,.gear-btn{display:none}
   .header-right{display:contents}
@@ -1364,9 +1385,6 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   #nav,#subnav{display:none!important}
   #backupBanner{margin-bottom:10px}
 
-  /* v159 — flyout do rail: os destinos da área flutuam ao lado da sidebar,
-     sem expandir o menu. #subnav.nav-dropdown-open vence o display:none
-     acima por especificidade (id + classe) e mantém a mesma fonte de abas. */
   #subnav.nav-dropdown-open{display:flex!important}
   #subnav.side-flyout{
     width:200px;max-width:min(70vw,240px);
@@ -1375,8 +1393,19 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   }
   #subnav.side-flyout .nav-sub{flex-direction:column;width:100%;gap:2px}
   #subnav.side-flyout .nav-subitem{width:100%;text-align:left}
-  /* Com o flyout aberto, o tooltip do rail não pode cobrir o painel. */
   html[data-sb-collapsed="true"] .side-group-btn[aria-expanded="true"] .side-tip{display:none}
+}
+
+/* Em telas mais baixas (laptops 720–840 px), oculta micro-rótulo e aperta altura sem cortar tooltips. */
+@media(min-width:1024px) and (max-height:840px){
+  html[data-sb-collapsed="true"] .side-rail-btn{height:36px;padding:2px 0;gap:0}
+  html[data-sb-collapsed="true"] .side-rail-lbl{display:none}
+  html[data-sb-collapsed="true"] .side-rail-sep{margin:3px 10px}
+  html[data-sb-collapsed="true"] .side-brand{padding:2px 0 6px;min-height:34px}
+  html[data-sb-collapsed="true"] .side-brand-mark{width:32px;height:32px}
+}
+@media(min-width:1024px) and (max-height:700px){
+  html[data-sb-collapsed="true"] .side-nav{overflow-y:auto}
 }
 
 @media(min-width:1024px) and (prefers-reduced-motion:reduce){
@@ -1705,4 +1734,28 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .job-card > details > summary,
   .contact-card > details > summary,
   .client-card > details > summary{min-height:40px;display:flex;align-items:center}
+}
+
+/* =========================================================
+   v198 — METAS CIENTÍFICAS NO MOBILE (≤640px)
+   Alvos ≥44px, KPIs 2×2, pills roláveis sem overflow e inputs 16px.
+   ========================================================= */
+@media(max-width:640px){
+  .goal-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .goal-kpis .kpi{padding:8px 10px}
+  .goal-topbar .goal-btn-primary{width:100%;min-height:44px}
+  .goal-year-bar,.goal-pill-scroll{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:2px;max-width:100%}
+  .goal-year-bar::-webkit-scrollbar,.goal-pill-scroll::-webkit-scrollbar{display:none}
+  .goal-filter-bar{flex-direction:column;align-items:stretch}
+  .goal-filter-bar select{max-width:none;min-height:44px;font-size:16px !important}
+  .goal-chip{min-height:44px;flex:none}
+  .goal-kind-picker{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+  .goal-kind-pill{min-height:44px;flex:none}
+  .goal-icon-btn{min-width:44px;min-height:44px}
+  .goal-card-foot .btn-sm,.goal-inline-ctrl .btn-sm,.goal-quick-plus,.goal-next-ms .btn-sm,.goal-lead-strip .btn-sm,.goal-det-acts button,.goal-link-pickers .btn-sm,.goal-inline-form button{min-height:44px;padding:6px 12px}
+  .goal-details>summary{min-height:44px}
+  .goal-inline-form input,.goal-inline-form select,.goal-link-pickers select{min-height:44px;font-size:16px !important}
+  .goal-templates{grid-template-columns:1fr}
+  .goal-tpl{min-height:56px}
+  .goal-card .subs .sub{flex-wrap:wrap}
 }

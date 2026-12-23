@@ -110,7 +110,47 @@
   }
 
   function goal(g, uid) {
-    return { user_id: uid, id: g.id, title: text(g.t), progress: int(g.p, 0), due_date: nullStr(g.due), deleted_at: iso(g.deletedAt), client_updated_at: int(g.updatedAt, 0) };
+    var yearNum = (g.year === '' || g.year == null) ? null : int(g.year, null);
+    var details = {
+      v: 2,
+      pinned: !!g.pinned,
+      outcome: text(g.outcome),
+      obstacle: text(g.obstacle),
+      ifThen: text(g.ifThen),
+      targetVal: num(g.targetVal, 0),
+      currentVal: num(g.currentVal, 0),
+      unit: text(g.unit),
+      currency: text(g.currency, 'BRL'),
+      url: text(g.url),
+      contributions: arr(g.contributions),
+      leadAction: text(g.leadAction),
+      leadPerWeek: int(g.leadPerWeek, 0),
+      leadLogs: arr(g.leadLogs),
+      milestones: arr(g.milestones),
+      projectIds: arr(g.projectIds),
+      skillIds: arr(g.skillIds),
+      taskIds: arr(g.taskIds),
+      parentId: text(g.parentId),
+      confidence: text(g.confidence, 'on_track'),
+      checkIns: arr(g.checkIns),
+      completedAt: iso(g.completedAt),
+      order: int(g.order, 0)
+    };
+    return {
+      user_id: uid,
+      id: g.id,
+      title: text(g.t),
+      progress: int(g.p, 0),
+      due_date: nullStr(g.due),
+      kind: text(g.kind, 'milestone'),
+      horizon: text(g.horizon, 'year'),
+      target_year: yearNum,
+      area: text(g.area),
+      status: text(g.status, 'active'),
+      details: details,
+      deleted_at: iso(g.deletedAt),
+      client_updated_at: int(g.updatedAt, 0)
+    };
   }
 
   function label(l, uid) {

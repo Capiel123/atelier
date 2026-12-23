@@ -279,6 +279,7 @@ function calendarEvents(state) {
   });
   (Array.isArray(st.goals) ? st.goals : []).forEach(g => {
     if (!g || g.deletedAt || !isIsoDate(g.due)) return;
+    if (g.status === 'done' || g.status === 'archived') return;
     if (num(g.p) >= 100) return;
     push(g.due, 'Meta: ' + (g.t || ''), 'goal', g.id);
   });
@@ -2073,7 +2074,7 @@ function globalSearch(q) {
   alive(S.contacts).forEach(c => {if (match(c.n) || match(c.notes) || match(c.lastConversation)) out.contacts.push(c);});
   alive(S.applications).forEach(a => {if (match(a.client) || match(a.role) || match(a.notes)) out.applications.push(a);});
   alive(S.skills).forEach(s => {if (match(s.n)) out.skills.push(s);});
-  alive(S.goals).forEach(g => {if (match(g.t)) out.goals.push(g);});
+  alive(S.goals).forEach(g => {if (match(g.t) || match(g.outcome) || match(g.area) || match(g.unit) || match(String(g.year || ''))) out.goals.push(g);});
   Object.keys(out).forEach(k => out[k] = out[k].slice(0, 5));
   return out;
 }
@@ -2291,4 +2292,173 @@ function weeklyReportMarkdown(r) {
   if (r.metrics.unknownCount) L.push('- ' + r.metrics.unknownCount + ' tarefa(s) concluída(s) sem data registrada (fora do período).');
   L.push('');
   return L.join('\n');
+}
+
+/* =========================================================
+   METAS CIENTÍFICAS (v198)
+   Locke & Latham (especificidade + prazo), WOOP / Gollwitzer
+   (resultado + obstáculo + plano Se–Então), indicadores de
+   entrada (semanais), marcos/submetas e aportes de compra.
+   ========================================================= */
+function goalEffectiveYear(g) {
+  if (!g) return null;
+  if (g.year && isFinite(Number(g.year))) return Math.round(Number(g.year));
+  if (g.due && isIsoDate(g.due)) return Number(g.due.slice(0, 4));
+  return null;
+}
+function goalCurrentWeekIso(refDate) {
+  const d = refDate instanceof Date ? refDate : new Date();
+  return iso(weekStart(d));
+}
+function goalWeekLeadCount(g, weekIso) {
+  if (!g) return 0;
+  const w = weekIso || goalCurrentWeekIso();
+  return (g.leadLogs || []).reduce((sum, l) => {
+    if (!l) return sum;
+    const lw = l.week || (l.date && isIsoDate(l.date) ? iso(weekStart(parseIsoLocal(l.date))) : '');
+    return lw === w ? sum + Math.max(1, Math.round(num(l.count) || 1)) : sum;
+  }, 0);
+}
+function goalWeeklyConsistency(g, weeks) {
+  const n = Math.max(1, Math.min(12, Math.round(weeks || 6)));
+  const target = Math.max(1, Math.round(num(g && g.leadPerWeek) || 1));
+  const curMon = weekStart(new Date());
+  const series = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const d = new Date(curMon);
+    d.setDate(d.getDate() - i * 7);
+    const w = iso(d);
+    const count = goalWeekLeadCount(g, w);
+    series.push({week: w, count, target, hit: count >= target, isCurrent: i === 0});
+  }
+  let streak = 0;
+  for (let i = series.length - 1; i >= 0; i--) {
+    if (series[i].hit) streak++;
+    else if (i === series.length - 1) continue;
+    else break;
+  }
+  const hitCount = series.filter(s => s.hit).length;
+  return {series, streak, hitCount, total: series.length, target};
+}
+function goalProgress(g, refDate) {
+  if (!g) return {pct: 0, mode: 'manual', label: '0%', sublabel: '', remaining: 0, monthlyPace: 0, milestonesDone: 0, milestonesTotal: 0};
+  const ms = Array.isArray(g.milestones) ? g.milestones : [];
+  const msDone = ms.filter(m => m && m.d).length;
+  const msTotal = ms.length;
+  const now = refDate instanceof Date ? refDate : new Date();
+  const monthsLeft = (g.due && isIsoDate(g.due)) ? Math.max(1, Math.ceil(daysBetween(iso(now), g.due) / 30)) : 0;
+
+  if (g.status === 'done') {
+    if (g.kind === 'purchase' && num(g.targetVal) > 0) {
+      return {pct: 100, mode: 'purchase', label: fmtMoney(Math.max(num(g.currentVal), num(g.targetVal)), g.currency || 'BRL'), sublabel: 'Meta concluída', remaining: 0, monthlyPace: 0, milestonesDone: msDone, milestonesTotal: msTotal};
+    }
+    return {pct: 100, mode: g.kind || 'manual', label: '100%', sublabel: 'Meta concluída', remaining: 0, monthlyPace: 0, milestonesDone: msDone, milestonesTotal: msTotal};
+  }
+
+  if (g.kind === 'purchase' && num(g.targetVal) > 0) {
+    const target = num(g.targetVal);
+    const cur = Math.max(0, num(g.currentVal));
+    const pct = Math.max(0, Math.min(100, Math.round((cur / target) * 100)));
+    const remaining = Math.max(0, target - cur);
+    const monthlyPace = (remaining > 0 && monthsLeft > 0) ? Math.ceil(remaining / monthsLeft) : 0;
+    const cSym = g.currency || 'BRL';
+    const sublabel = remaining <= 0
+      ? 'Valor atingido!'
+      : (monthlyPace > 0 ? `Faltam ${fmtMoney(remaining, cSym)} · ${fmtMoney(monthlyPace, cSym)}/mês` : `Faltam ${fmtMoney(remaining, cSym)}`);
+    return {pct, mode: 'purchase', label: `${fmtMoney(cur, cSym)} / ${fmtMoney(target, cSym)}`, sublabel, remaining, monthlyPace, milestonesDone: msDone, milestonesTotal: msTotal};
+  }
+
+  if (g.kind === 'numeric' && num(g.targetVal) > 0) {
+    const target = num(g.targetVal);
+    const cur = Math.max(0, num(g.currentVal));
+    const pct = Math.max(0, Math.min(100, Math.round((cur / target) * 100)));
+    const remaining = Math.max(0, target - cur);
+    const u = g.unit ? ' ' + g.unit : '';
+    const sublabel = remaining <= 0 ? 'Alvo atingido!' : `Faltam ${remaining}${u}`;
+    return {pct, mode: 'numeric', label: `${cur} / ${target}${u}`, sublabel, remaining, monthlyPace: 0, milestonesDone: msDone, milestonesTotal: msTotal};
+  }
+
+  if (g.kind === 'habit') {
+    const target = Math.max(1, Math.round(num(g.leadPerWeek) || 1));
+    const cur = goalWeekLeadCount(g, goalCurrentWeekIso(now));
+    const pct = Math.max(0, Math.min(100, Math.round((cur / target) * 100)));
+    const cons = goalWeeklyConsistency(g, 6);
+    const sublabel = `${cons.hitCount}/${cons.total} sem. na meta` + (cons.streak >= 2 ? ` · ${cons.streak} sem. seguidas` : '');
+    return {pct, mode: 'habit', label: `${cur}/${target} esta semana`, sublabel, remaining: Math.max(0, target - cur), monthlyPace: 0, milestonesDone: msDone, milestonesTotal: msTotal};
+  }
+
+  if (msTotal > 0) {
+    const pct = Math.max(0, Math.min(100, Math.round((msDone / msTotal) * 100)));
+    return {pct, mode: 'milestones', label: `${msDone}/${msTotal} marcos`, sublabel: msDone === msTotal ? 'Todos os marcos feitos' : `${msTotal - msDone} marco${msTotal - msDone === 1 ? '' : 's'} restante${msTotal - msDone === 1 ? '' : 's'}`, remaining: msTotal - msDone, monthlyPace: 0, milestonesDone: msDone, milestonesTotal: msTotal};
+  }
+
+  const p = Math.max(0, Math.min(100, Math.round(num(g.p))));
+  return {pct: p, mode: 'manual', label: `${p}%`, sublabel: 'Progresso manual', remaining: Math.max(0, 100 - p), monthlyPace: 0, milestonesDone: 0, milestonesTotal: 0};
+}
+function goalSyncProgressField(g) {
+  if (!g) return 0;
+  const info = goalProgress(g);
+  g.p = Math.max(0, Math.min(100, Math.round(num(info.pct))));
+  return g.p;
+}
+function goalClarity(g) {
+  if (!g) return {score: 0, max: 5, items: []};
+  const hasSpecific = (g.kind === 'purchase' || g.kind === 'numeric')
+    ? num(g.targetVal) > 0
+    : g.kind === 'habit'
+      ? (num(g.leadPerWeek) > 0 && !!String(g.leadAction || '').trim())
+      : ((Array.isArray(g.milestones) && g.milestones.length >= 1) || num(g.targetVal) > 0);
+  const hasTime = !!(goalEffectiveYear(g) || (g.due && isIsoDate(g.due)));
+  const hasOutcome = !!String(g.outcome || '').trim();
+  const hasWoop = !!(String(g.obstacle || '').trim() && String(g.ifThen || '').trim());
+  const hasAction = !!(
+    (String(g.leadAction || '').trim() && num(g.leadPerWeek) > 0) ||
+    (Array.isArray(g.projectIds) && g.projectIds.length > 0) ||
+    (Array.isArray(g.taskIds) && g.taskIds.length > 0)
+  );
+  const items = [
+    {key:'specific', ok:hasSpecific, label:'Específica e mensurável', tip:'Defina valor alvo, unidade, frequência ou ao menos 1 marco.'},
+    {key:'time',     ok:hasTime,     label:'Prazo ou ano definido',   tip:'Escolha o ano (ex.: 2026 ou 2027) ou uma data limite.'},
+    {key:'outcome',  ok:hasOutcome,  label:'Resultado desejado',      tip:'Escreva por que essa meta importa quando você conquistá-la (WOOP).'},
+    {key:'woop',     ok:hasWoop,     label:'Plano Se–Então (WOOP)',   tip:'Nomeie o principal obstáculo e sua reação automática.'},
+    {key:'action',   ok:hasAction,   label:'Ação semanal ou vínculo', tip:'Defina uma ação recorrente semanal ou ligue a um projeto/tarefa.'}
+  ];
+  return {score: items.filter(x => x.ok).length, max: 5, items};
+}
+function goalStaleDays(g, nowMs) {
+  if (!g || g.status === 'done' || g.status === 'archived') return 0;
+  const now = typeof nowMs === 'number' ? nowMs : Date.now();
+  const checks = Array.isArray(g.checkIns) ? g.checkIns : [];
+  const lastCheck = checks.reduce((mx, c) => Math.max(mx, num(c && c.at)), 0);
+  const base = lastCheck || num(g.updatedAt) || num(g.createdAt) || now;
+  return Math.max(0, Math.floor((now - base) / 86400000));
+}
+function goalPinnedCount() {
+  if (!S || !Array.isArray(S.goals)) return 0;
+  return alive(S.goals).filter(g => g.pinned && g.status !== 'done' && g.status !== 'archived').length;
+}
+function goalCreateLinkedTask(g, opts) {
+  if (!g || typeof mkTask !== 'function') return null;
+  opts = opts || {};
+  const title = String(opts.title || g.leadAction || g.t || '').trim();
+  if (!title) return null;
+  const queue = !!opts.queue;
+  const dayIdx = queue ? null : (opts.day != null ? +opts.day : todayI());
+  const projId = (Array.isArray(g.projectIds) && g.projectIds.length) ? g.projectIds[0] : '';
+  const area = g.area || 'Carreira';
+  const sched = queue ? '' : (typeof isoForWeekday === 'function' ? isoForWeekday(dayIdx, typeof viewRefDate === 'function' ? viewRefDate() : undefined) : iso(new Date()));
+  const task = mkTask(title, {
+    area,
+    proj: projId,
+    skills: (Array.isArray(g.skillIds) && g.skillIds.length) ? [g.skillIds[0]] : [],
+    day: dayIdx,
+    scheduled_date: sched,
+    pr: opts.pr != null ? +opts.pr : 1,
+    section: area === 'Pessoal' ? 'personal' : 'work'
+  });
+  S.tasks.push(task);
+  g.taskIds = Array.isArray(g.taskIds) ? g.taskIds : [];
+  if (!g.taskIds.includes(task.id)) g.taskIds.push(task.id);
+  touch(g);
+  return task;
 }

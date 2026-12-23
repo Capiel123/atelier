@@ -185,7 +185,68 @@
     };
   }
   function fromSkill(r) { return { id: r.id, n: str(r.name), color: str(r.color, '#9a94a3'), archived: !!r.archived, xp: num(r.xp, 0), order: num(r.sort_order, 0), deletedAt: isoMs(r.deleted_at), createdAt: isoMs(r.created_at) || Date.now(), updatedAt: num(r.client_updated_at, 0) }; }
-  function fromGoal(r) { return { id: r.id, t: str(r.title), p: num(r.progress, 0), due: nullStr(r.due_date) || '', deletedAt: isoMs(r.deleted_at), createdAt: isoMs(r.created_at) || Date.now(), updatedAt: num(r.client_updated_at, 0) }; }
+  function fromGoal(r) {
+    var det = (r.details && typeof r.details === 'object' && !Array.isArray(r.details)) ? r.details : {};
+    var yr = (r.target_year == null || r.target_year === '') ? null : num(r.target_year, null);
+    var status = str(r.status, num(r.progress, 0) >= 100 ? 'done' : 'active');
+    return {
+      id: r.id,
+      t: str(r.title),
+      p: num(r.progress, 0),
+      due: nullStr(r.due_date) || '',
+      kind: str(r.kind, 'milestone'),
+      horizon: str(r.horizon, 'year'),
+      year: yr,
+      area: str(r.area),
+      status: status,
+      pinned: !!det.pinned,
+      outcome: str(det.outcome),
+      obstacle: str(det.obstacle),
+      ifThen: str(det.ifThen),
+      targetVal: num(det.targetVal, 0),
+      currentVal: num(det.currentVal, 0),
+      unit: str(det.unit),
+      currency: str(det.currency, 'BRL'),
+      url: str(det.url),
+      contributions: arr(det.contributions),
+      leadAction: str(det.leadAction),
+      leadPerWeek: num(det.leadPerWeek, 0),
+      leadLogs: arr(det.leadLogs),
+      milestones: arr(det.milestones),
+      projectIds: arr(det.projectIds),
+      skillIds: arr(det.skillIds),
+      taskIds: arr(det.taskIds),
+      parentId: str(det.parentId),
+      confidence: str(det.confidence, 'on_track'),
+      checkIns: arr(det.checkIns),
+      completedAt: isoMs(det.completedAt),
+      order: num(det.order, 0),
+      deletedAt: isoMs(r.deleted_at),
+      createdAt: isoMs(r.created_at) || Date.now(),
+      updatedAt: num(r.client_updated_at, 0)
+    };
+  }
+  function mergeGoal(local, remoteRow) {
+    var remote = fromGoal(remoteRow);
+    if (!local) return remote;
+    var d = decide(local.updatedAt || 0, 0, remote.updatedAt || 0, remoteRow.updated_at);
+    var base = (d >= 0) ? local : remote;
+    var merged = Object.assign({}, base);
+    var idKey = function (x) { return x && x.id; };
+    var uniqStr = function (a, b) {
+      var seen = {}, out = [];
+      arr(a).concat(arr(b)).forEach(function (v) { var s = String(v || ''); if (s && !seen[s]) { seen[s] = 1; out.push(s); } });
+      return out;
+    };
+    merged.contributions = unionById(local.contributions, remote.contributions, idKey);
+    merged.leadLogs = unionById(local.leadLogs, remote.leadLogs, idKey);
+    merged.checkIns = unionById(local.checkIns, remote.checkIns, idKey);
+    merged.milestones = unionById(local.milestones, remote.milestones, idKey);
+    merged.projectIds = uniqStr(local.projectIds, remote.projectIds);
+    merged.skillIds = uniqStr(local.skillIds, remote.skillIds);
+    merged.taskIds = uniqStr(local.taskIds, remote.taskIds);
+    return merged;
+  }
   function fromLabel(r) { return { id: r.id, n: str(r.name), color: str(r.color), order: num(r.sort_order, 0) }; }
   function fromArea(r) { return { id: r.id, n: str(r.name), color: str(r.color), archived: !!r.archived, order: num(r.sort_order, 0), updatedAt: num(r.client_updated_at, 0) }; }
   function fromWorkLog(r) {
@@ -352,6 +413,7 @@
     if (table === 'tasks') merged = mergeTask(local, remoteRow);
     else if (table === 'contacts') merged = mergeContact(local, remoteRow);
     else if (table === 'applications') merged = mergeApplication(local, remoteRow);
+    else if (table === 'goals') merged = mergeGoal(local, remoteRow);
     else {
       var remote = fromRow(table, remoteRow);
       if (!local) return { action: 'set', entity: remote };
