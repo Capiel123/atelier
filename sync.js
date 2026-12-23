@@ -1244,6 +1244,13 @@
     try { var s = readJSON(OUTBOX_KEY, { ops: [] }); return (s && Array.isArray(s.ops)) ? s.ops.length : state.pending; }
     catch (e) { return state.pending; }
   }
+  /* v197: contador único exibido em todos os painéis (sync, Agente, Backup).
+     Fonte da verdade = outbox; enquanto o save local aguarda o enqueue (80ms),
+     conta 1 alteração local para nunca mostrar "0 pendente" com estado pendente. */
+  function pendingCount() {
+    var p = freshPending();
+    return p + (state.localDirty && p === 0 ? 1 : 0);
+  }
   /* Estado único e honesto: nunca diz "sincronizado" se há outbox pendente
      ou alteração local aguardando entrar na fila. Painel, banner, header e
      modo agente leem daqui. */
@@ -1252,15 +1259,14 @@
     if (!user) return 'paused';
     var raw = state.status;
     if (raw === 'error' || raw === 'paused-account' || raw === 'offline' || raw === 'sending' || raw === 'paused') return raw;
-    var p = freshPending();
-    if (p > 0 || state.localDirty) return 'pending';
+    if (pendingCount() > 0) return 'pending';
     if (raw === 'synced' || raw === 'idle' || raw === 'pending') return 'synced';
     return raw;
   }
   function statusSnapshot() {
     var lastSyncAt = Math.max(state.lastFlushAt || 0, state.lastPullAt || 0) || null;
     var st = derivedStatus();
-    var p = freshPending();
+    var p = pendingCount();
     return {
       status: st,
       rawStatus: state.status,
@@ -1307,14 +1313,15 @@
     // limpar/atualizar o marcador remoto mesmo fora da aba Config.
     emitStatus();
     var el = document.getElementById('syncStatusPanel');
-    if (!el) return;
-    el.innerHTML = statusHTML();
+    if (el) el.innerHTML = statusHTML();
+    // v197: Agente e Backup leem o mesmo snapshot e atualizam junto com o painel.
+    try { if (typeof window !== 'undefined' && typeof window.refreshSyncSurfaces === 'function') window.refreshSyncSurfaces(); } catch (e) {}
   }
 
   function statusHTML() {
     var user = authUser();
     var pRaw = freshPending();
-    var p = pRaw + (state.localDirty && pRaw === 0 ? 1 : 0);
+    var p = pendingCount();
     if (!user) return '<div class="msg">Entre na Conta para sincronizar as alterações locais.</div>';
     var st = derivedStatus();
     // Erros/pausas continuam visíveis mesmo offline; o offline vence apenas
@@ -1329,7 +1336,7 @@
       sending: 'Enviando…',
       paused: 'Pendente — sincronização pausada (sem conta).',
       'paused-account': 'Pendente — sincronização pausada: há operações de outra conta. Ação necessária abaixo.',
-      error: 'Erro ao sincronizar' + (state.lastError ? ': ' + escHtml(state.lastError) : '.') + ' Seus dados locais continuam salvos neste aparelho.',
+      error: 'Erro ao sincronizar' + (state.lastError ? ': ' + escHtml(state.lastError) : '.') + (p > 0 ? ' ' + p + ' alteração(ões) na fila.' : '') + ' Seus dados locais continuam salvos neste aparelho.',
       offline: 'Offline — sem conexão. As alterações ficam na fila.'
     }[st] || (p > 0 ? 'Pendente — ' + p + ' alteração(ões) na fila.' : 'Sincronizado — nenhuma alteração pendente.');
     var unlock = (st === 'paused-account')
@@ -1425,7 +1432,7 @@
       versionOf: versionOf, rowFor: rowFor, markDeleted: markDeleted, fetchRows: fetchRows, resetStateBaseline: resetStateBaseline,
       fetchRemoteVersions: fetchRemoteVersions, REMOTE_VERSION_CHUNK: REMOTE_VERSION_CHUNK,
       resolveOwner: resolveOwner, adoptAccount: adoptAccount, clearSyncQueue: clearSyncQueue, resetLocalData: resetLocalData,
-      STATE_LABELS: STATE_LABELS, nextRetryAt: nextRetryAt, formatStamp: formatStamp, freshPending: freshPending
+      STATE_LABELS: STATE_LABELS, nextRetryAt: nextRetryAt, formatStamp: formatStamp, freshPending: freshPending, pendingCount: pendingCount, renderSync: renderSync
     }
   };
   window.syncFlushNow = function () { return window.__sync.syncNow(); };

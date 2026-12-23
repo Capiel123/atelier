@@ -1359,6 +1359,21 @@ function backupContextText() {
   if (i.logged) return 'Dados em localStorage e sincronização pendente (' + i.pending + ' alteração(ões)). Faça backup.';
   return 'Dados em localStorage neste navegador (sem conta). Faça backups regulares.';
 }
+/* v197: atualiza os pontos de sync da Config (Agente e Backup) e o banner de
+   backup sem re-renderizar a tela inteira (preserva foco/edição). Todos leem
+   o mesmo snapshot de window.__sync.getState(), a mesma fonte do painel. */
+function refreshSyncSurfaces() {
+  try {
+    const a = document.getElementById('agentSyncInfo');
+    if (a) { const info = agentBridgeInfo(); a.textContent = info.sync ? ' · Sync: ' + info.sync : ''; }
+  } catch (e) {}
+  try {
+    const b = document.getElementById('backupContext');
+    if (b) b.textContent = backupContextText();
+  } catch (e) {}
+  try { if (typeof renderBackupBanner === 'function') renderBackupBanner(); } catch (e) {}
+}
+try { if (typeof window !== 'undefined') window.refreshSyncSurfaces = refreshSyncSurfaces; } catch (e) {}
 
 /* =========================================================
    VIEWS — cada aba tem uma função que devolve HTML
@@ -3117,7 +3132,7 @@ function agentBridgeInfo() {
 function agentBridgeSection() {
   const info = agentBridgeInfo();
   const out = (typeof window !== 'undefined' && window.__agentBridgeOut) || '';
-  return `<div class="section-group" data-testid="agent-bridge"><h3 style="margin-top:0">Agente (IA)</h3><div class="msg" data-testid="agent-account">Conta: <b>${esc(info.email || 'sem login')}</b>${info.sync ? ' · Sync: ' + esc(info.sync) : ''}</div><div class="msg" style="font-size:11.5px">Somente leitura. Ex.: <code>[ATELIER:HOJE]</code> · <code>[ATELIER:VAGAS followup=vencido]</code> · <code>[ATELIER:HISTORICO dias=7]</code> · JSON <code>{"op":"hoje","args":{}}</code></div><label class="full">Comando do agente<textarea id="agentCmd" rows="2" data-testid="agent-cmd" placeholder="[ATELIER:HOJE]"></textarea></label><div class="acts" style="margin-top:8px"><button data-a="agentExec" data-testid="agent-exec">Executar</button><button data-a="agentCopy" id="agentCopyBtn" data-testid="agent-copy" ${out ? '' : 'disabled'}>Copiar retorno</button></div><pre id="agentOut" class="agent-out" data-testid="agent-out" role="status" aria-live="polite">${esc(out)}</pre></div>`;
+  return `<div class="section-group" data-testid="agent-bridge"><h3 style="margin-top:0">Agente (IA)</h3><div class="msg" data-testid="agent-account">Conta: <b>${esc(info.email || 'sem login')}</b><span id="agentSyncInfo" data-testid="agent-sync">${info.sync ? ' · Sync: ' + esc(info.sync) : ''}</span></div><div class="msg" style="font-size:11.5px">Somente leitura. Ex.: <code>[ATELIER:HOJE]</code> · <code>[ATELIER:VAGAS followup=vencido]</code> · <code>[ATELIER:HISTORICO dias=7]</code> · JSON <code>{"op":"hoje","args":{}}</code></div><label class="full">Comando do agente<textarea id="agentCmd" rows="2" data-testid="agent-cmd" placeholder="[ATELIER:HOJE]"></textarea></label><div class="acts" style="margin-top:8px"><button data-a="agentExec" data-testid="agent-exec">Executar</button><button data-a="agentCopy" id="agentCopyBtn" data-testid="agent-copy" ${out ? '' : 'disabled'}>Copiar retorno</button></div><pre id="agentOut" class="agent-out" data-testid="agent-out" role="status" aria-live="polite">${esc(out)}</pre></div>`;
 }
 function agentBridgeRun(raw) {
   raw = String(raw || '').trim();
@@ -3165,7 +3180,7 @@ function viewConfig() {
   const contactsJson = JSON.stringify(S.contacts || []).length;
   const nInter = (S.contacts || []).reduce((n, c) => n + (c.interactions || []).length, 0);
 
-  const rel = (typeof APP_RELEASE !== 'undefined' && APP_RELEASE) ? APP_RELEASE : { version: 'v196', build: '2026-12-23.196', date: '', changelog: [] };
+  const rel = (typeof APP_RELEASE !== 'undefined' && APP_RELEASE) ? APP_RELEASE : { version: 'v197', build: '2026-12-23.197', date: '', changelog: [] };
   const releaseSection = `<div class="section-group" data-testid="app-version"><h3 style="margin-top:0">Versão</h3><div class="msg" data-testid="app-version-current"><b data-testid="app-version">${esc(rel.version)}</b>${rel.build ? ' · <span data-testid="app-build">build ' + esc(rel.build) + '</span>' : ''}${rel.date ? ' · ' + esc(rel.date) : ''}</div>${(rel.changelog || []).length ? `<details data-testid="app-changelog" open><summary>Novidades desta versão</summary><ul style="margin:6px 0 0 18px;padding:0;font-size:12px;color:var(--mu);line-height:1.5">${rel.changelog.map(line => `<li>${esc(line)}</li>`).join('')}</ul></details>` : ''}</div>`;
   return `
     ${releaseSection}
@@ -3200,7 +3215,7 @@ function viewConfig() {
       <div class="msg" style="font-size:11.5px">Mantém as <b>${MAX_INTERACTIONS}</b> mais recentes (e todas dos últimos ${INTERACTION_KEEP_DAYS} dias); o excedente vira contador. Datas, notas recentes e “Enviei/Recebi” continuam. <b>Baixe um backup antes.</b></div>
     </div>
 
-    <div class="section-group"><h3 style="margin-top:0">Backup</h3><div class="msg">Último backup: ${S.cfg.lastBackupAt ? new Date(S.cfg.lastBackupAt).toLocaleString('pt-BR') : 'nunca'}</div><div class="warn" data-testid="backup-context" style="background:color-mix(in srgb,var(--wr) 15%,var(--s1));border:1px solid var(--wr);border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0">${esc(backupContextText())}</div><textarea id="exp" rows="5" readonly>${esc(jsonStr)}</textarea><div class="acts"><button data-a="dl">Baixar JSON</button><button data-a="cpj">Copiar JSON</button></div></div>
+    <div class="section-group"><h3 style="margin-top:0">Backup</h3><div class="msg">Último backup: ${S.cfg.lastBackupAt ? new Date(S.cfg.lastBackupAt).toLocaleString('pt-BR') : 'nunca'}</div><div class="warn" id="backupContext" data-testid="backup-context" style="background:color-mix(in srgb,var(--wr) 15%,var(--s1));border:1px solid var(--wr);border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0">${esc(backupContextText())}</div><textarea id="exp" rows="5" readonly>${esc(jsonStr)}</textarea><div class="acts"><button data-a="dl">Baixar JSON</button><button data-a="cpj">Copiar JSON</button></div></div>
 
     <div class="section-group"><h3 style="margin-top:0">Importar</h3><div class="form"><label class="full">Selecionar arquivo JSON<input type="file" id="importFileInput" accept=".json,application/json"></label></div><textarea id="imp" rows="4" placeholder="Ou cole o JSON do backup aqui" style="margin-top:8px"></textarea><div class="acts"><button data-a="imp">Importar texto colado</button></div><div class="msg">Snapshot do estado atual é salvo antes de substituir.</div></div>
 

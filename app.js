@@ -2342,6 +2342,7 @@ window.__atelier = {get S(){return S}, save, render, migrate, seed, undo, contac
   window.addEventListener('atelier:sync-status', (event) => {
     const detail = (event && event.detail) || {};
     handleRemoteStatus(detail.status, detail.hasUser, detail.errorSince, detail.pending);
+    if (typeof window.refreshSyncSurfaces === 'function') window.refreshSyncSurfaces();
   });
   readRemoteStatus();
   window.addEventListener('load', readRemoteStatus, { once: true });
