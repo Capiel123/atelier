@@ -8,9 +8,11 @@
 const VERSION = 15.11;
 /* Versão de entrega exibida em Config (independente do schema VERSION). */
 const APP_RELEASE = {
-  version: 'v195',
+  version: 'v196',
+  build: '2026-12-23.196',
   date: '2026-12-23',
   changelog: [
+    'v196: sync único e honesto (fila sempre drenada antes de dizer sincronizado, erro visível no painel, último erro no status), versão e build na Config com changelog, VAGAS com contato sempre presente (vazio explícito), e-mail só válido com email_valid/canal e handle no contato_info/canal, documentação da API externa/MCP na Config.',
     'v195: sync com estado único e honesto e confirmação no Supabase, outbox com cópia de segurança, modo agente externo (API HTTP + MCP) com dry-run/confirm, validação de e-mail e versão na Config.',
     'v194: teto de 2 follow-ups por vaga, Sem resposta automático e export/import de follow-ups.'
   ]

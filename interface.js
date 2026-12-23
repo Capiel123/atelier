@@ -443,7 +443,7 @@ function renderBackupBanner() {
   const days = never ? 0 : Math.floor((Date.now() - S.cfg.lastBackupAt) / 86400000);
   const _bInfo = (typeof syncSummaryForBackup === 'function') ? syncSummaryForBackup() : {synced:false, logged:false};
   const lastBackupTxt = S.cfg.lastBackupAt ? new Date(S.cfg.lastBackupAt).toLocaleString('pt-BR') : 'nunca';
-  const syncTxt = _bInfo.synced ? 'sincronização sincronizada' : (_bInfo.logged ? 'sincronização pendente (' + (_bInfo.pending || 0) + ')' : 'sem conta conectada');
+  const syncTxt = _bInfo.synced ? 'sincronização em dia' : (_bInfo.logged ? 'sincronização pendente (' + (_bInfo.pending || 0) + ')' : 'sem conta conectada');
   const text = never
     ? (_bInfo.logged ? 'Backup local nunca feito; conta conectada, ' + syncTxt + '. Baixe um JSON como cópia offline.' : 'Você ainda não fez backup. Seus dados vivem só neste navegador.')
     : `Último backup local: ${days} dia${days!==1?'s':''} atrás (${lastBackupTxt}).` + (_bInfo.logged ? ' Conta conectada, ' + syncTxt + '.' : '');
@@ -3140,6 +3140,9 @@ function agentBridgeShow(text) {
   const el = document.getElementById('agentOut'); if (el) el.textContent = text || '';
   const b = document.getElementById('agentCopyBtn'); if (b) b.disabled = !text;
 }
+function externalApiSection() {
+  return `<div class="section-group" data-testid="external-api-doc"><h3 style="margin-top:0">API externa e MCP</h3><div class="msg"><b>Esta tela é só a ponte de leitura (UI).</b> O campo “Executar” acima roda <code>ATELIER_AGENT.execute</code> na sua sessão logada e bloqueia qualquer escrita. Se você não subiu os arquivos em <code>tools/</code>, o Ateliê web não expõe API nem MCP; só esta UI.</div><div class="msg" style="font-size:11.5px;line-height:1.6">API HTTP e MCP externos: <code>tools/atelier-agent-server.js</code> e <code>tools/atelier-agent-mcp.js</code>, rodando em Node. Exigem <code>ATELIER_AGENT_TOKEN</code> no ambiente/cofre (e <code>ATELIER_SUPABASE_REFRESH_TOKEN</code> para sincronizar com o Supabase, sempre sob RLS, nunca <code>service_role</code>). Endpoints: <code>/health</code>, <code>/capabilities</code>, <code>/execute</code>, <code>/sync/status</code>, <code>/sync/run</code>, <code>/backup</code>. Ferramentas MCP: <code>atelier_capabilities</code>, <code>atelier_hoje</code>, <code>atelier_vagas</code>, <code>atelier_auditoria</code>, <code>atelier_execute</code>, <code>atelier_sync_status</code>, <code>atelier_sync_run</code>. Escritas externas exigem dry-run + confirmação e ficam auditadas. Nunca cole tokens no chat.</div></div>`;
+}
 function viewConfig() {
   const jsonStr = JSON.stringify(S, null, 1);
   const currentTheme = S.cfg.theme || 'obsidian';
@@ -3162,8 +3165,8 @@ function viewConfig() {
   const contactsJson = JSON.stringify(S.contacts || []).length;
   const nInter = (S.contacts || []).reduce((n, c) => n + (c.interactions || []).length, 0);
 
-  const rel = (typeof APP_RELEASE !== 'undefined' && APP_RELEASE) ? APP_RELEASE : { version: 'v195', date: '', changelog: [] };
-  const releaseSection = `<div class="section-group" data-testid="app-version"><h3 style="margin-top:0">Versão</h3><div class="msg" data-testid="app-version-current"><b>${esc(rel.version)}</b>${rel.date ? ' · ' + esc(rel.date) : ''}</div>${(rel.changelog || []).length ? `<details data-testid="app-changelog"><summary>Novidades desta versão</summary><ul style="margin:6px 0 0 18px;padding:0;font-size:12px;color:var(--mu);line-height:1.5">${rel.changelog.map(line => `<li>${esc(line)}</li>`).join('')}</ul></details>` : ''}</div>`;
+  const rel = (typeof APP_RELEASE !== 'undefined' && APP_RELEASE) ? APP_RELEASE : { version: 'v196', build: '2026-12-23.196', date: '', changelog: [] };
+  const releaseSection = `<div class="section-group" data-testid="app-version"><h3 style="margin-top:0">Versão</h3><div class="msg" data-testid="app-version-current"><b data-testid="app-version">${esc(rel.version)}</b>${rel.build ? ' · <span data-testid="app-build">build ' + esc(rel.build) + '</span>' : ''}${rel.date ? ' · ' + esc(rel.date) : ''}</div>${(rel.changelog || []).length ? `<details data-testid="app-changelog" open><summary>Novidades desta versão</summary><ul style="margin:6px 0 0 18px;padding:0;font-size:12px;color:var(--mu);line-height:1.5">${rel.changelog.map(line => `<li>${esc(line)}</li>`).join('')}</ul></details>` : ''}</div>`;
   return `
     ${releaseSection}
 
@@ -3172,6 +3175,8 @@ function viewConfig() {
     ${typeof syncSection === 'function' ? syncSection() : ''}
 
     ${agentBridgeSection()}
+
+    ${externalApiSection()}
 
     <div class="section-group"><h3 style="margin-top:0">Aparência</h3><div class="msg" style="margin-bottom:10px">O tema altera fundo, superfícies e cores de destaque.</div>${renderThemePreview()}<div class="theme-grid">${themeCards}</div>${customRow}${paletteRow}</div>
 

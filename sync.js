@@ -693,7 +693,19 @@
     // pode preceder o pull; o próximo syncCycle puxa e então envia.
     if (!state.hydrated) { setStatus('pending'); scheduleFlush(1500); return; }
     state.inFlight = true;
-    try { await doFlush(client, user, force); }
+    try {
+      // v196: drena a outbox antes de encerrar o ciclo. Em modo forçado (Enviar
+      // agora / API / MCP), repete enquanto houver pendência e nenhum erro; sem
+      // force, só continua enquanto cada passada reduce a fila (respeita backoff).
+      var prevPending = freshPending();
+      for (var round = 0; round < 8; round++) {
+        await doFlush(client, user, force);
+        var p = freshPending();
+        if (p === 0 || state.status === 'error') break;
+        if (!force && p >= prevPending) break;
+        prevPending = p;
+      }
+    }
     catch (e) { setStatus('error', String(e && e.message || e)); }
     finally { state.inFlight = false; }
   }
@@ -1336,9 +1348,10 @@
     var retryInfo = (retryAt && retryAt > Date.now() && (st === 'error' || st === 'pending'))
       ? '<div class="msg" data-testid="sync-next-retry">Próxima tentativa automática: ' + formatStamp(retryAt) + '. Você também pode tentar agora.</div>' : '';
     var retryBtn = (st === 'error') ? '<button data-a="syncFlushNow" data-testid="sync-retry">Tentar agora</button>' : '';
-    return '<div class="sync-status" data-state="' + visual + '" data-sync-state="' + (STATE_LABELS[st] || 'pendente') + '" data-testid="sync-status" role="status" aria-live="polite">' +
+    var isErr = st === 'error';
+    return '<div class="sync-status" data-state="' + visual + '" data-sync-state="' + (STATE_LABELS[st] || 'pendente') + '" data-testid="sync-status"' + (isErr ? ' data-error="true"' : '') + ' role="' + (isErr ? 'alert' : 'status') + '" aria-live="' + (isErr ? 'assertive' : 'polite') + '">' +
         '<span class="sync-status-dot" aria-hidden="true"></span>' +
-        '<span class="sync-status-text">' + label + '</span>' +
+        '<span class="sync-status-text" data-testid="' + (isErr ? 'sync-error' : 'sync-status-text') + '">' + label + '</span>' +
       '</div>' +
       (stamps ? '<div class="sync-last-row">' + stamps + '</div>' : '') +
       retryInfo +

@@ -273,12 +273,28 @@
   }
   function validEmail(v) { return (typeof isValidEmail === 'function') ? isValidEmail(v) : /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v || '').trim()); }
   function isHandle(v) { return (typeof isDiscordHandle === 'function') ? isDiscordHandle(v) : /^@[A-Za-z0-9_.-]{2,32}$/.test(String(v || '').trim()); }
-  function jobEmailOf(j) { var raw = String(j.contactInfo || j.email || '').trim(); return validEmail(raw) ? raw : ''; }
+  function jobEmailOf(j) {
+    var a = String(j.contactInfo || '').trim(), b = String(j.email || '').trim();
+    if (validEmail(a)) return a;
+    if (validEmail(b)) return b;
+    return '';
+  }
   function jobDiscordOf(j) {
-    var raw = String(j.contato_discord || j.contactInfo || '').trim();
+    var raw = String(j.contato_discord || j.contactInfo || j.email || '').trim();
     if (!raw) return '';
     if (validEmail(raw)) return '';
     return isHandle(raw) ? raw.replace(/^discord:/i, '') : '';
+  }
+  // v196: contato canônico da vaga. E-mail válido tem prioridade; se não houver,
+  // handle/canal vai para contato_info e canal, nunca para o campo email.
+  function jobContactChannel(j) {
+    var email = jobEmailOf(j);
+    var discord = jobDiscordOf(j);
+    var raw = String(j.contactInfo || j.email || '').trim();
+    if (email) return { email: email, discord: discord, info: email, canal: 'email' };
+    if (discord) return { email: '', discord: discord, info: discord, canal: 'discord' };
+    if (raw && !validEmail(raw)) return { email: '', discord: '', info: raw, canal: 'outro' };
+    return { email: '', discord: '', info: '', canal: '' };
   }
   function jobFollowUpBlock(j) {
     var terminal = false;
@@ -288,12 +304,11 @@
     var max = (typeof JOB_FOLLOWUP_MAX !== 'undefined') ? JOB_FOLLOWUP_MAX : 2;
     if (jobFollowUpsDone(j) >= max) return 'exhausted';
     if (j.firstResponseAt || ['screening', 'interview', 'challenge', 'offer', 'negotiation'].indexOf(j.stage) >= 0) return 'responded';
-    var email = jobEmailOf(j), disc = jobDiscordOf(j);
+    var cc = jobContactChannel(j);
     var plat = String(j.platform || '').toLowerCase().replace(/^@/, '');
     var board = /yt\s?jobs|ytjobs|roster|upwork/.test(plat);
-    if (!email && !disc) return 'no_contact';
-    if (board && !email && !disc) return 'no_contact';
-    if (board && !email && disc) return '';
+    if (!cc.info) return 'no_contact';
+    if (board && !cc.email && !cc.discord) return 'no_contact';
     return '';
   }
   function jobFollowUpEligible(j) { return jobFollowUpBlock(j) === ''; }
@@ -305,13 +320,16 @@
     if (j.subarea) o.subarea = j.subarea;
     if (j.ticket) o.ticket = j.ticket;
     var contact = j.contactName || j.contact || '';
-    if (contact) o.contact = contact;
-    var rawContact = String(j.contactInfo || j.email || '').trim();
-    var email = jobEmailOf(j);
-    var discord = jobDiscordOf(j);
-    if (email) o.email = email;
-    else if (discord) o.contato_discord = discord;
-    else if (rawContact) o.contactInfo = rawContact;
+    var cc = jobContactChannel(j);
+    o.contact = contact || '';
+    o.contactInfo = cc.info;
+    o.email = cc.email;
+    o.email_valid = !!cc.email;
+    o.contato_info = cc.info;
+    o.canal = cc.canal;
+    o.contato_canal = cc.canal;
+    o.contato_discord = cc.discord;
+    o.tem_contato = !!cc.info;
     if (j.notes) o.notes = j.notes;
     var lc = jobLastContact(j); if (lc) o.lastContact = lc;
     o.followUpsDone = jobFollowUpsDone(j);
@@ -336,10 +354,14 @@
     o.estagio = j.stage || 'prospect';
     o.prioridade = prNames[+j.priority] || 'media';
     o.ticket = Number(j.ticket) || 0;
-    o.email = email || '';
-    o.contato_info = email || '';
+    o.email = cc.email;
+    o.email_valid = !!cc.email;
+    o.contato_info = cc.info;
+    o.canal = cc.canal;
+    o.contato_canal = cc.canal;
+    o.contato_discord = cc.discord;
     o.contato = contact || '';
-    if (discord) o.contato_discord = discord;
+    o.tem_contato = !!cc.info;
     o.origem = 'atelier';
     return o;
   }
@@ -529,7 +551,7 @@
       },
       loggedIn: authUser() !== null
     };
-    if (sync) out.sync = { state: sync.stateLabel || sync.status || null, status: sync.status || null, pending: sync.pending != null ? sync.pending : null, confirmed: !!sync.synced, lastSyncAt: sync.lastSyncAt || null, lastConfirmedAt: sync.lastConfirmedAt || null };
+    if (sync) out.sync = { state: sync.stateLabel || sync.status || null, status: sync.status || null, pending: sync.pending != null ? sync.pending : null, confirmed: !!sync.synced, localDirty: !!sync.localDirty, lastError: sync.lastError || null, errorSince: sync.errorSince || null, lastSyncAt: sync.lastSyncAt || null, lastConfirmedAt: sync.lastConfirmedAt || null };
     try { var alog = lsGet(AUDIT_KEY, []); out.auditPending = (alog || []).filter(function (e) { return e && !e._remote; }).length; } catch (e) { out.auditPending = null; }
     return out;
   }
@@ -1210,7 +1232,8 @@
       rules: 'Toda escrita exige login, aceita operationId idempotente, grava auditoria (antes/depois) e pode ser desfeita. Delecao e em 2 fases: proporExclusao -> confirmarExclusao com token. Cada vaga aceita no maximo 2 follow-ups: ao bater 2/2 o proximo follow-up e limpo; vaga aplicada/prospecto sem resposta vai para ghosted (Sem resposta).',
       followUpMax: (typeof JOB_FOLLOWUP_MAX !== 'undefined') ? JOB_FOLLOWUP_MAX : 2,
       appVersion: (typeof APP_RELEASE !== 'undefined' && APP_RELEASE.version) ? APP_RELEASE.version : null,
-      externalApi: 'API/MCP externo autenticado em tools/atelier-agent-mcp.js e tools/atelier-agent-server.js. Escritas externas exigem dryRun e confirm=true; auditoria/idempotencia por operationId; email validado.',
+      appBuild: (typeof APP_RELEASE !== 'undefined' && APP_RELEASE.build) ? APP_RELEASE.build : null,
+      externalApi: 'API/MCP externo autenticado em tools/atelier-agent-mcp.js e tools/atelier-agent-server.js. Escritas externas exigem dryRun e confirm=true; auditoria/idempotencia por operationId; email so aceita endereco valido (email_valid), handle/canal vai em contato_info/canal, e VAGAS sempre traz contato com vazio explicito.',
       limits: { maxItemsDefault: MAX_ITEMS_DEFAULT, maxItemsCap: MAX_ITEMS_CAP, ratePerMinute: RATE_LIMIT_PER_MIN, writePerMinute: WRITE_LIMIT_PER_MIN }
     };
   }

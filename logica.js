@@ -584,6 +584,8 @@ function exportJobsPayload(apps) {
       const contactRaw = String(a.contactInfo || '').trim();
       const email = emailOk(contactRaw) ? contactRaw : '';
       const discord = (!email && typeof isDiscordHandle === 'function' && isDiscordHandle(contactRaw)) ? contactRaw : '';
+      const contatoInfo = email || discord || contactRaw || '';
+      const canal = email ? 'email' : (discord ? 'discord' : (contatoInfo ? 'outro' : ''));
       const hist = (a.interactions || []).map((h, i) => ({
         em: h && h.at ? iso(new Date(h.at)) : '',
         numero: i + 1,
@@ -607,9 +609,13 @@ function exportJobsPayload(apps) {
         estagio: a.stage || 'prospect',
         origem: 'atelier',
         contato: a.contactName || '',
-        contato_info: email,
+        contato_info: contatoInfo,
+        contato_canal: canal,
+        canal,
         contato_discord: discord,
         email,
+        email_valid: !!email,
+        tem_contato: !!contatoInfo,
         notas: a.notes || '',
         descricao: '',
         followup: a.nextFollowUp || '',
