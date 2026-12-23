@@ -6,6 +6,25 @@
 
 /* --- VERSÃO E CHAVES DE ARMAZENAMENTO --- */
 const VERSION = 15.11;
+/* Versão de entrega exibida em Config (independente do schema VERSION). */
+const APP_RELEASE = {
+  version: 'v195',
+  date: '2026-12-23',
+  changelog: [
+    'v195: sync com estado único e honesto e confirmação no Supabase, outbox com cópia de segurança, modo agente externo (API HTTP + MCP) com dry-run/confirm, validação de e-mail e versão na Config.',
+    'v194: teto de 2 follow-ups por vaga, Sem resposta automático e export/import de follow-ups.'
+  ]
+};
+function isValidEmail(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(value || '').trim());
+}
+function isDiscordHandle(value) {
+  const s = String(value || '').trim();
+  if (!s) return false;
+  if (/^discord:/i.test(s)) return true;
+  if (/^@[A-Za-z0-9_.-]{2,32}$/.test(s)) return true;
+  return /^[A-Za-z0-9_.-]{2,32}#\d{4}$/.test(s);
+}
 const LS_KEY = 'atelier';
 const LS_BACKUP = 'atelier_backup_prev';
 const SNAP_KEY = 'atelier_auto_snapshot';

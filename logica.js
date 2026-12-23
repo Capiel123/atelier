@@ -561,30 +561,68 @@ function jobPriorityValue(v) {
 function exportJobsPayload(apps) {
   const list = (apps || alive(S.applications)).filter(a => a && !a.deletedAt);
   const prioNames = ['alta', 'media', 'baixa'];
+  const emailOk = v => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v || '').trim());
+  const maxFu = (typeof JOB_FOLLOWUP_MAX !== 'undefined') ? JOB_FOLLOWUP_MAX : 2;
+  const statusOf = a => {
+    if (JOB_TERMINAL.includes(a.stage)) return 'terminal';
+    const done = (typeof a.followUpsDone === 'number' && isFinite(a.followUpsDone)) ? a.followUpsDone : (a.interactions || []).length;
+    if (done >= maxFu) return 'none';
+    if (!a.nextFollowUp || !isIsoDate(a.nextFollowUp)) return 'none';
+    const td = iso(new Date());
+    if (a.nextFollowUp < td) return 'overdue';
+    if (a.nextFollowUp === td) return 'today';
+    return 'scheduled';
+  };
   return {
     format: 'atelier-vagas',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
-    vagas: list.map(a => ({
-      cliente: a.client || '',
-      vaga: a.role || '',
-      link: a.url || '',
-      plataforma: a.platform || '',
-      area: a.area || '',
-      subarea: a.subarea || '',
-      expectativa_ganho: Number(a.ticket) || 0,
-      prioridade: prioNames[a.priority] || 'media',
-      estagio: a.stage || 'prospect',
-      contato: a.contactName || '',
-      contato_info: a.contactInfo || '',
-      notas: a.notes || '',
-      followup: a.nextFollowUp || '',
-      followUpsDone: (typeof a.followUpsDone === 'number' && isFinite(a.followUpsDone)) ? a.followUpsDone : (a.interactions || []).length,
-      lastContact: a.lastContact || '',
-      encontrada_em: a.foundAt || a.createdAt || null,
-      aplicada_em: a.appliedAt || null,
-      primeira_resposta_em: a.firstResponseAt || null
-    }))
+    sync: true,
+    direcao: 'atelier-para-triagem',
+    vagas: list.map(a => {
+      const done = (typeof a.followUpsDone === 'number' && isFinite(a.followUpsDone)) ? a.followUpsDone : (a.interactions || []).length;
+      const contactRaw = String(a.contactInfo || '').trim();
+      const email = emailOk(contactRaw) ? contactRaw : '';
+      const discord = (!email && typeof isDiscordHandle === 'function' && isDiscordHandle(contactRaw)) ? contactRaw : '';
+      const hist = (a.interactions || []).map((h, i) => ({
+        em: h && h.at ? iso(new Date(h.at)) : '',
+        numero: i + 1,
+        canal: '',
+        mensagem: String((h && (h.note || h.mensagem)) || 'Interação')
+      }));
+      return {
+        atelier_id: a.id || '',
+        id: a.id || '',
+        cliente: a.client || '',
+        vaga: a.role || '',
+        link: a.url || '',
+        url: a.url || '',
+        plataforma: a.platform || '',
+        area: a.area || '',
+        subarea: a.subarea || '',
+        expectativa_ganho: Number(a.ticket) || 0,
+        ticket: Number(a.ticket) || 0,
+        prioridade: prioNames[a.priority] || 'media',
+        priority: a.priority != null ? a.priority : 1,
+        estagio: a.stage || 'prospect',
+        origem: 'atelier',
+        contato: a.contactName || '',
+        contato_info: email,
+        contato_discord: discord,
+        email,
+        notas: a.notes || '',
+        descricao: '',
+        followup: a.nextFollowUp || '',
+        nextFollowUp: a.nextFollowUp || '',
+        followUpsDone: done,
+        lastContact: a.lastContact || '',
+        followUpStatus: statusOf(a),
+        followup_historico: hist,
+        encontrada_em: a.foundAt || a.createdAt || null,
+        aplicada_em: a.appliedAt || null,
+        primeira_resposta_em: a.firstResponseAt || null
+      };
+    })
   };
 }
 function importJobsPayload(payload) {
@@ -615,8 +653,22 @@ function importJobsPayload(payload) {
     const stageRaw = raw.estagio ?? raw.stage ?? '';
     const stage = (stageRaw && jobStageFromToken(stageRaw)) || 'prospect';
     const contactName = String(raw.contato ?? raw.contactName ?? '').trim();
-    let contactInfo = String(raw.contato_info ?? raw.contactInfo ?? raw.email ?? '').trim();
-    if (!contactInfo && /^mailto:/i.test(url)) contactInfo = url.replace(/^mailto:/i, '').split('?')[0].trim();
+    const emailOk = v => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v || '').trim());
+    const rawEmail = String(raw.email ?? '').trim();
+    const rawContactInfo = String(raw.contato_info ?? raw.contactInfo ?? '').trim();
+    const rawDiscord = String(raw.contato_discord ?? raw.discord ?? '').trim();
+    const handleOk = v => (typeof isDiscordHandle === 'function' ? isDiscordHandle(v) : /^@[A-Za-z0-9_.-]{2,32}$/.test(String(v || '').trim()));
+    let contactInfo = '';
+    if (emailOk(rawEmail)) contactInfo = rawEmail;
+    else if (emailOk(rawContactInfo)) contactInfo = rawContactInfo;
+    else if (rawDiscord && handleOk(rawDiscord)) contactInfo = rawDiscord;
+    else if (handleOk(rawEmail)) contactInfo = rawEmail;
+    else if (handleOk(rawContactInfo)) contactInfo = rawContactInfo;
+    else contactInfo = rawContactInfo; // nunca promove texto inválido a e-mail
+    if (!contactInfo && /^mailto:/i.test(url)) {
+      const mail = url.replace(/^mailto:/i, '').split('?')[0].trim();
+      if (emailOk(mail)) contactInfo = mail;
+    }
     const descParts = [raw.notas ?? raw.notes, raw.descricao ?? raw.description].map(x => String(x || '').trim()).filter(Boolean);
     const notes = [...new Set(descParts)].join('\n\n');
     const nextFollowUp = isIsoDate(String(raw.followup ?? raw.nextFollowUp ?? '')) ? String(raw.followup ?? raw.nextFollowUp).slice(0, 10) : '';
@@ -648,9 +700,12 @@ function importJobsPayload(payload) {
     const existing = findDupeJob(candidate, pool);
     if (existing) {
       let changed = false;
-      [['url', url], ['platform', platform], ['area', area], ['subarea', subarea], ['contactName', contactName], ['contactInfo', contactInfo], ['notes', notes], ['nextFollowUp', nextFollowUp]].forEach(([k, val]) => {
+      [['url', url], ['platform', platform], ['area', area], ['subarea', subarea], ['contactName', contactName], ['notes', notes], ['nextFollowUp', nextFollowUp]].forEach(([k, val]) => {
         if (!existing[k] && val) { existing[k] = val; changed = true; }
       });
+      if (contactInfo && (!existing.contactInfo || (emailOk(contactInfo) && !emailOk(existing.contactInfo)))) {
+        existing.contactInfo = contactInfo; changed = true;
+      }
       if (!existing.ticket && ticket > 0) { existing.ticket = ticket; changed = true; }
       if (followUpsDone > (existing.followUpsDone || 0)) { existing.followUpsDone = followUpsDone; changed = true; }
       if (lastContact && (!existing.lastContact || lastContact > existing.lastContact)) { existing.lastContact = lastContact; changed = true; }
@@ -2023,7 +2078,10 @@ function syncSummaryForBackup() {
     const st = (typeof window !== 'undefined' && window.__sync && typeof window.__sync.getState === 'function') ? window.__sync.getState() : null;
     if (!st) return {logged:false, synced:false, lastSyncAt:0, pending:0};
     const lastSyncAt = st.lastSyncAt || st.lastFlushAt || st.lastPullAt || 0;
-    return {logged: !!st.hasUser, synced: !!(st.hasUser && !(+st.pending > 0) && lastSyncAt), lastSyncAt: lastSyncAt, pending: +st.pending || 0};
+    const synced = (typeof st.synced === 'boolean')
+      ? st.synced
+      : !!(st.hasUser && !(+st.pending > 0) && !st.localDirty && (st.status === 'synced' || st.status === 'idle') && lastSyncAt);
+    return {logged: !!st.hasUser, synced: !!(st.hasUser && synced && !(+st.pending > 0) && !st.localDirty), lastSyncAt: lastSyncAt, pending: +st.pending || 0};
   } catch (e) { return {logged:false, synced:false, lastSyncAt:0, pending:0}; }
 }
 function shouldShowBackupReminder() {

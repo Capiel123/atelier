@@ -271,7 +271,34 @@
       }
     }
   }
+  function validEmail(v) { return (typeof isValidEmail === 'function') ? isValidEmail(v) : /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v || '').trim()); }
+  function isHandle(v) { return (typeof isDiscordHandle === 'function') ? isDiscordHandle(v) : /^@[A-Za-z0-9_.-]{2,32}$/.test(String(v || '').trim()); }
+  function jobEmailOf(j) { var raw = String(j.contactInfo || j.email || '').trim(); return validEmail(raw) ? raw : ''; }
+  function jobDiscordOf(j) {
+    var raw = String(j.contato_discord || j.contactInfo || '').trim();
+    if (!raw) return '';
+    if (validEmail(raw)) return '';
+    return isHandle(raw) ? raw.replace(/^discord:/i, '') : '';
+  }
+  function jobFollowUpBlock(j) {
+    var terminal = false;
+    try { terminal = (typeof isJobTerminal === 'function') ? isJobTerminal(j) : ['accepted', 'rejected', 'ghosted', 'withdrawn'].indexOf(j.stage) >= 0; } catch (e) {}
+    if (terminal || ['accepted', 'rejected', 'ghosted', 'withdrawn'].indexOf(j.stage) >= 0) return 'closed';
+    if (j.stage === 'prospect') return 'not_applied';
+    var max = (typeof JOB_FOLLOWUP_MAX !== 'undefined') ? JOB_FOLLOWUP_MAX : 2;
+    if (jobFollowUpsDone(j) >= max) return 'exhausted';
+    if (j.firstResponseAt || ['screening', 'interview', 'challenge', 'offer', 'negotiation'].indexOf(j.stage) >= 0) return 'responded';
+    var email = jobEmailOf(j), disc = jobDiscordOf(j);
+    var plat = String(j.platform || '').toLowerCase().replace(/^@/, '');
+    var board = /yt\s?jobs|ytjobs|roster|upwork/.test(plat);
+    if (!email && !disc) return 'no_contact';
+    if (board && !email && !disc) return 'no_contact';
+    if (board && !email && disc) return '';
+    return '';
+  }
+  function jobFollowUpEligible(j) { return jobFollowUpBlock(j) === ''; }
   function jobOut(j) {
+    var prNames = ['alta', 'media', 'baixa'];
     var o = { id: j.id, client: j.client, role: j.role || '', stage: j.stage, priority: j.priority };
     if (j.platform) o.platform = j.platform;
     if (j.area) o.area = j.area;
@@ -279,16 +306,41 @@
     if (j.ticket) o.ticket = j.ticket;
     var contact = j.contactName || j.contact || '';
     if (contact) o.contact = contact;
-    var email = j.contactInfo || j.email || '';
+    var rawContact = String(j.contactInfo || j.email || '').trim();
+    var email = jobEmailOf(j);
+    var discord = jobDiscordOf(j);
     if (email) o.email = email;
+    else if (discord) o.contato_discord = discord;
+    else if (rawContact) o.contactInfo = rawContact;
     if (j.notes) o.notes = j.notes;
     var lc = jobLastContact(j); if (lc) o.lastContact = lc;
     o.followUpsDone = jobFollowUpsDone(j);
     o.daysInStage = jobDaysInStage(j);
     o.followUpStatus = jobFollowUpStatus(j);
-    if (j.nextFollowUp && o.followUpStatus !== 'terminal' && o.followUpStatus !== 'none') o.nextFollowUp = j.nextFollowUp;
+    var block = jobFollowUpBlock(j);
+    o.followUpEligible = block === '';
+    if (block) o.followUpBlock = block;
+    var maxFu = (typeof JOB_FOLLOWUP_MAX !== 'undefined') ? JOB_FOLLOWUP_MAX : 2;
+    var terminal = false;
+    try { terminal = (typeof isJobTerminal === 'function') ? isJobTerminal(j) : ['accepted', 'rejected', 'ghosted', 'withdrawn'].indexOf(j.stage) >= 0; } catch (e) {}
+    if (j.nextFollowUp && !terminal && jobFollowUpsDone(j) < maxFu && o.followUpStatus !== 'terminal' && o.followUpStatus !== 'none') o.nextFollowUp = j.nextFollowUp;
     if (j.url) o.url = j.url;
+    if (j.foundAt) o.foundAt = new Date(j.foundAt).toISOString();
     if (j.appliedAt) o.appliedAt = new Date(j.appliedAt).toISOString();
+    if (j.firstResponseAt) o.firstResponseAt = new Date(j.firstResponseAt).toISOString();
+    // Contrato v2 (Triagem/Ateliê): aliases em português completos para exportação e leitura externa.
+    o.atelier_id = j.id;
+    o.cliente = j.client || '';
+    o.vaga = j.role || '';
+    o.link = j.url || '';
+    o.estagio = j.stage || 'prospect';
+    o.prioridade = prNames[+j.priority] || 'media';
+    o.ticket = Number(j.ticket) || 0;
+    o.email = email || '';
+    o.contato_info = email || '';
+    o.contato = contact || '';
+    if (discord) o.contato_discord = discord;
+    o.origem = 'atelier';
     return o;
   }
   function vagasFilter(opts) {
@@ -313,7 +365,41 @@
       if (!(prRaw in pm)) return { error: err('invalid_args', 'priority inválida. Use alta/media/baixa (ou 0/1/2).', { priority: prRaw }) };
       pr = pm[prRaw];
     }
-    return { fn: function (j) { if (stageId && j.stage !== stageId) return false; if (fu && jobFollowUpStatus(j) !== fu) return false; if (pr != null && (+j.priority) !== pr) return false; return true; } };
+    return { fn: function (j) {
+      if (stageId && j.stage !== stageId) return false;
+      if (fu && jobFollowUpStatus(j) !== fu) return false;
+      // v195: followup=vencido só lista vagas elegíveis (aplicada, aberta, com contato direto, abaixo de 2/2 e sem resposta).
+      if (fu === 'overdue' && !jobFollowUpEligible(j)) return false;
+      if (pr != null && (+j.priority) !== pr) return false;
+      return true;
+    } };
+  }
+  function resolveContactFields(emailRaw, contactRaw, discordRaw) {
+    var email = '', info = '', disc = '';
+    var e = String(emailRaw || '').trim();
+    var c = String(contactRaw || '').trim();
+    var d = String(discordRaw || '').trim();
+    if (e) {
+      if (validEmail(e)) email = e;
+      else if (isHandle(e)) { if (!d) d = e; }
+      else if (e.indexOf('@') >= 0) return { error: 'invalid_email', message: 'E-mail inválido: ' + e + '. Use um endereço como nome@dominio.com.' };
+      else info = e;
+    }
+    if (c) {
+      if (validEmail(c)) { if (!email) email = c; }
+      else if (isHandle(c)) { if (!d) d = c; }
+      else if (c.indexOf('@') >= 0) return { error: 'invalid_email', message: 'E-mail inválido: ' + c + '. Use um endereço como nome@dominio.com.' };
+      else info = c;
+    }
+    if (d) {
+      if (!isHandle(d) && !validEmail(d)) return { error: 'invalid_contact', message: 'Handle Discord inválido: ' + d + '. Use @usuario.' };
+      if (!email) {
+        var clean = String(d).replace(/^discord:/i, '');
+        info = /^@/.test(clean) || /#\d{4}$/.test(clean) ? clean : '@' + clean.replace(/^@+/, '');
+      }
+    }
+    if (email) info = email;
+    return { email: email, contactInfo: info || (email || c || e || '') };
   }
 
   // --- HOJE completo: pending + done do dia + overdue + totals pela MESMA função da UI (sectionProgress) ---
@@ -443,7 +529,8 @@
       },
       loggedIn: authUser() !== null
     };
-    if (sync) out.sync = { state: sync.stateLabel || sync.status || null, pending: sync.pending != null ? sync.pending : null, lastSyncAt: sync.lastSyncAt || null };
+    if (sync) out.sync = { state: sync.stateLabel || sync.status || null, status: sync.status || null, pending: sync.pending != null ? sync.pending : null, confirmed: !!sync.synced, lastSyncAt: sync.lastSyncAt || null, lastConfirmedAt: sync.lastConfirmedAt || null };
+    try { var alog = lsGet(AUDIT_KEY, []); out.auditPending = (alog || []).filter(function (e) { return e && !e._remote; }).length; } catch (e) { out.auditPending = null; }
     return out;
   }
   function status() {
@@ -872,6 +959,9 @@
     if (!client) return err('invalid_args', 'registrarVaga exige cliente/empresa.');
     var url = String(args.url || args.link || '').trim();
     var role = String(args.cargo || args.role || args.vaga || '').trim();
+    var rc = resolveContactFields(args.email, args.contato_info != null ? args.contato_info : args.contactInfo, args.contato_discord || args.discord);
+    if (rc.error) return err(rc.error, rc.message);
+    var contactInfo = rc.contactInfo;
     var dup = aliveArr(s.applications).find(function (j) {
       var sameUrl = url && String(j.url || '').toLowerCase().replace(/\/$/, '') === url.toLowerCase().replace(/\/$/, '');
       return sameUrl || (normTitle(j.client) === normTitle(client) && normTitle(j.role || '') === normTitle(role));
@@ -881,7 +971,9 @@
     var lcArg = args.ultimoContato || args.lastContact || args.ultimo_contato || '';
     var lcParsed = lcArg ? parseDateArg(lcArg) : '';
     if (lcParsed === '') lcParsed = '';
-    try { if (typeof mkJob === 'function') job = mkJob({ client: client, role: role, url: url, platform: args.plataforma || args.platform || '', area: args.area || '', subarea: args.subarea || '', ticket: parseFloat(args.ticket) || 0, priority: parseInt(args.prioridade || args.priority || 1, 10) || 1, stage: args.estagio || args.stage || 'prospect', notes: args.notas || args.notes || '', contactName: args.contato || args.contact || args.contactName || '', contactInfo: args.email || args.contactInfo || '', nextFollowUp: args.proximoFollowUp || args.nextFollowUp || '', lastContact: lcParsed || '', followUpsDone: parseInt(args.followUpsDone || args.followupFeitos || 0, 10) || 0 }); } catch (e) {}
+    var prioArg = args.prioridade != null ? args.prioridade : (args.priority != null ? args.priority : 1);
+    var prioVal = (typeof jobPriorityValue === 'function') ? jobPriorityValue(prioArg) : (parseInt(prioArg, 10) || 0);
+    try { if (typeof mkJob === 'function') job = mkJob({ client: client, role: role, url: url, platform: args.plataforma || args.platform || '', area: args.area || '', subarea: args.subarea || '', ticket: parseFloat(args.ticket) || 0, priority: prioVal, stage: args.estagio || args.stage || 'prospect', notes: args.notas || args.notes || '', contactName: args.contato || args.contact || args.contactName || '', contactInfo: contactInfo, nextFollowUp: args.proximoFollowUp || args.nextFollowUp || '', lastContact: lcParsed || '', followUpsDone: parseInt(args.followUpsDone || args.followupFeitos || 0, 10) || 0 }); } catch (e) {}
     if (!job) return err('mk_unavailable', 'Não foi possível registrar a vaga (mkJob indisponível).');
     enforceFollowUpCap(job, true);
     s.applications.push(job);
@@ -910,7 +1002,11 @@
     if (patch.ticket != null) j.ticket = parseFloat(patch.ticket) || 0;
     if (patch.prioridade != null || patch.priority != null) j.priority = parseInt(patch.prioridade != null ? patch.prioridade : patch.priority, 10) || 0;
     if (patch.contato || patch.contact || patch.contactName) j.contactName = patch.contato || patch.contact || patch.contactName;
-    if (patch.email || patch.contactInfo) j.contactInfo = patch.email || patch.contactInfo;
+    if (patch.email != null || patch.contato_info != null || patch.contactInfo != null || patch.contato_discord != null) {
+      var rcp = resolveContactFields(patch.email != null ? patch.email : '', patch.contato_info != null ? patch.contato_info : (patch.contactInfo != null ? patch.contactInfo : ''), patch.contato_discord);
+      if (rcp.error) return err(rcp.error, rcp.message);
+      j.contactInfo = rcp.contactInfo;
+    }
     if (patch.notas != null || patch.notes != null) j.notes = patch.notas != null ? patch.notas : patch.notes;
     if (patch.proximoFollowUp != null || patch.nextFollowUp != null) j.nextFollowUp = String(patch.proximoFollowUp != null ? patch.proximoFollowUp : patch.nextFollowUp).trim();
     var lc = patch.ultimoContato || patch.lastContact;
@@ -1113,6 +1209,8 @@
       recurrence: 'repetirTarefa define {freq: daily|weekly|monthly, interval: 1..52, until?} (aceita diario, semanal, quinzenal, mensal). As próximas ocorrências são agendadas automaticamente no horizonte da série (estendidas ao avançar semanas ou concluir), com ids determinísticos rec_<serie>_<data>; pararRecorrencia encerra a série e remove futuras intocadas.',
       rules: 'Toda escrita exige login, aceita operationId idempotente, grava auditoria (antes/depois) e pode ser desfeita. Delecao e em 2 fases: proporExclusao -> confirmarExclusao com token. Cada vaga aceita no maximo 2 follow-ups: ao bater 2/2 o proximo follow-up e limpo; vaga aplicada/prospecto sem resposta vai para ghosted (Sem resposta).',
       followUpMax: (typeof JOB_FOLLOWUP_MAX !== 'undefined') ? JOB_FOLLOWUP_MAX : 2,
+      appVersion: (typeof APP_RELEASE !== 'undefined' && APP_RELEASE.version) ? APP_RELEASE.version : null,
+      externalApi: 'API/MCP externo autenticado em tools/atelier-agent-mcp.js e tools/atelier-agent-server.js. Escritas externas exigem dryRun e confirm=true; auditoria/idempotencia por operationId; email validado.',
       limits: { maxItemsDefault: MAX_ITEMS_DEFAULT, maxItemsCap: MAX_ITEMS_CAP, ratePerMinute: RATE_LIMIT_PER_MIN, writePerMinute: WRITE_LIMIT_PER_MIN }
     };
   }
@@ -1182,6 +1280,10 @@
     desfazer: function (a) { return runWrite('desfazer', a || {}); },
     undo: function (a) { return runWrite('desfazer', a || {}); },
     auditLog: function (a) { return runWrite('auditoria', a || {}); },
+    syncAudit: function () {
+      try { lsGet(AUDIT_KEY, []).filter(function (e) { return e && !e._remote; }).slice(-20).forEach(syncAuditEntry); } catch (e) {}
+      return { ok: true };
+    },
     parseText: parseTextCmd,
     summarizeHistory: summarizeHistory,
     weekByWeekday: weekByWeekday,

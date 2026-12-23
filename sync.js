@@ -25,11 +25,33 @@
   var S_KEYS = { user_settings: null, active_timer: null, labels: 'labels', areas: 'areas', skills: 'skills', clients: 'clients', projects: 'projects', tasks: 'tasks', contacts: 'contacts', applications: 'applications', goals: 'goals', work_logs: 'workLogs' };
   var HAS_DELETED = { user_settings: false, active_timer: false, labels: false, areas: false, skills: true, clients: true, projects: true, tasks: true, contacts: true, applications: true, goals: true, work_logs: false };
 
-  var state = { status: 'idle', pending: 0, lastError: null, lastFlushAt: null, lastPullAt: null, owner: null, deviceId: null, inFlight: false, hydrated: false, enqTimer: null, flushTimer: null, flushAt: null };
+  var state = { status: 'idle', pending: 0, lastError: null, lastFlushAt: null, lastPullAt: null, lastConfirmedAt: null, localDirty: false, owner: null, deviceId: null, inFlight: false, hydrated: false, enqTimer: null, flushTimer: null, flushAt: null };
 
   /* ---------------- storage ---------------- */
-  function readJSON(key, dflt) { try { var r = localStorage.getItem(key); return r ? JSON.parse(r) : dflt; } catch (e) { return dflt; } }
-  function writeJSON(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); return true; } catch (e) { return false; } }
+  function readJSON(key, dflt) {
+    try {
+      var r = localStorage.getItem(key);
+      // v195: outbox durável — se a cópia principal sumir/corromper, recupera a cópia de segurança.
+      if (!r && key === OUTBOX_KEY) r = localStorage.getItem(OUTBOX_KEY + '_bak');
+      if (!r) return dflt;
+      try { return JSON.parse(r); }
+      catch (e) {
+        if (key === OUTBOX_KEY) {
+          var b = localStorage.getItem(OUTBOX_KEY + '_bak');
+          if (b) { try { return JSON.parse(b); } catch (e2) {} }
+        }
+        return dflt;
+      }
+    } catch (e) { return dflt; }
+  }
+  function writeJSON(key, v) {
+    try {
+      var raw = JSON.stringify(v);
+      localStorage.setItem(key, raw);
+      if (key === OUTBOX_KEY) { try { localStorage.setItem(OUTBOX_KEY + '_bak', raw); } catch (e2) {} }
+      return true;
+    } catch (e) { return false; }
+  }
 
   /* ---------------- lock (cross-tab + fallback serial em memória) ---------------- */
   var memLock = Promise.resolve();
@@ -123,6 +145,7 @@
     if (seen === null) {
       // Primeira execução: adota o estado atual como baseline (pós-importação da Fase 3).
       writeJSON(SEEN_KEY, buildBaseline(S));
+      state.localDirty = false;
       if (!store.ops.length) { state.pending = 0; renderSync(); return; }
       // se já havia ops (ex.: recarga), mantém e segue
     }
@@ -152,9 +175,10 @@
       });
     });
     if (changed) {
-      if (!writeJSON(OUTBOX_KEY, store)) { setStatus('error', 'Falha ao gravar a fila'); return; }
+      if (!writeJSON(OUTBOX_KEY, store)) { state.localDirty = true; setStatus('error', 'Falha ao gravar a fila'); return; }
       writeJSON(SEEN_KEY, seen);
     }
+    state.localDirty = false;
     state.pending = store.ops.length;
     renderSync();
   }
@@ -273,13 +297,24 @@
       var onConflict = (table === 'user_settings' || table === 'active_timer') ? 'user_id' : 'user_id,id';
       var batch = await tryUpsert(client, table, items.map(function (i) { return i.row; }), onConflict);
 
-      if (!batch.error) { markItemsDone(store, seen, items); anySuccess = true; continue; }
+      if (!batch.error) {
+        // v195: só marca como enviado depois de reler no Supabase e confirmar que as linhas existem.
+        var confBatch = await verifyUpserted(client, table, user, items);
+        if (confBatch) { markItemsDone(store, seen, items); anySuccess = true; state.lastConfirmedAt = Date.now(); continue; }
+        ops.forEach(function (o) { markFailed(store, o, { message: 'confirmação no Supabase falhou' }); });
+        flushError = 'Confirmação no Supabase falhou para ' + table;
+        break;
+      }
 
       if (isDataError(batch.error)) {
         // fallback linha a linha para isolar o registro problemático
         for (var i = 0; i < items.length; i++) {
           var one = await tryUpsert(client, table, [items[i].row], onConflict);
-          if (!one.error) { markItemsDone(store, seen, [items[i]]); anySuccess = true; }
+          if (!one.error) {
+            var confOne = await verifyUpserted(client, table, user, [items[i]]);
+            if (confOne) { markItemsDone(store, seen, [items[i]]); anySuccess = true; state.lastConfirmedAt = Date.now(); }
+            else { markFailed(store, items[i].op, { message: 'confirmação no Supabase falhou' }); flushError = 'Confirmação no Supabase falhou para ' + table; }
+          }
           else if (table === 'work_logs' && one.error.code === '23505') { await reconcileWorkLog23505(client, user, items[i].row, store, seen, items[i].op); anySuccess = true; }
           else { markFailed(store, items[i].op, one.error); flushError = String((one.error && one.error.message) || one.error || 'erro ao enviar'); }
         }
@@ -357,6 +392,34 @@
         finish(map);
       })().catch(function () { finish(null); });
     });
+  }
+
+  // v195: confirmação de persistência no Supabase por releitura (PostgREST/RLS do dono).
+  // Mocks legados sem select/in continuam funcionando (retorna true quando não há como consultar).
+  async function verifyUpserted(client, table, user, items) {
+    try {
+      var probe = client.from(table);
+      if (!probe || typeof probe.select !== 'function') return true;
+      if (table === 'user_settings' || table === 'active_timer') {
+        var q = client.from(table).select('*');
+        if (!q || typeof q.eq !== 'function') return true;
+        var r = await q.eq('user_id', user.id);
+        if (r && r.error) return false;
+        return !!(r && Array.isArray(r.data) && r.data.length);
+      }
+      var ids = [];
+      items.forEach(function (it) { var id = it.row && it.row.id; if (id && ids.indexOf(id) < 0) ids.push(id); });
+      if (!ids.length) return true;
+      var q2 = client.from(table).select('*');
+      if (!q2 || typeof q2.eq !== 'function') return true;
+      var chain = q2.eq('user_id', user.id);
+      if (!chain || typeof chain.in !== 'function') return true;
+      var rr = await chain.in('id', ids);
+      if (rr && rr.error) return false;
+      var got = {};
+      ((rr && rr.data) || []).forEach(function (x) { if (x && x.id) got[x.id] = true; });
+      return ids.every(function (id) { return !!got[id]; });
+    } catch (e) { return false; }
   }
 
   function tryUpsert(client, table, rows, onConflict) {    var deadline = Date.now() + 20000;
@@ -1169,16 +1232,35 @@
     try { var s = readJSON(OUTBOX_KEY, { ops: [] }); return (s && Array.isArray(s.ops)) ? s.ops.length : state.pending; }
     catch (e) { return state.pending; }
   }
+  /* Estado único e honesto: nunca diz "sincronizado" se há outbox pendente
+     ou alteração local aguardando entrar na fila. Painel, banner, header e
+     modo agente leem daqui. */
+  function derivedStatus() {
+    var user = authUser();
+    if (!user) return 'paused';
+    var raw = state.status;
+    if (raw === 'error' || raw === 'paused-account' || raw === 'offline' || raw === 'sending' || raw === 'paused') return raw;
+    var p = freshPending();
+    if (p > 0 || state.localDirty) return 'pending';
+    if (raw === 'synced' || raw === 'idle' || raw === 'pending') return 'synced';
+    return raw;
+  }
   function statusSnapshot() {
     var lastSyncAt = Math.max(state.lastFlushAt || 0, state.lastPullAt || 0) || null;
+    var st = derivedStatus();
+    var p = freshPending();
     return {
-      status: state.status,
-      stateLabel: STATE_LABELS[state.status] || 'pendente',
-      pending: freshPending(),
+      status: st,
+      rawStatus: state.status,
+      stateLabel: STATE_LABELS[st] || 'pendente',
+      pending: p,
+      localDirty: !!state.localDirty,
+      synced: !!(authUser() && st === 'synced' && p === 0 && !state.localDirty),
       lastError: state.lastError,
       errorSince: state.errorSince,
       lastFlushAt: state.lastFlushAt,
       lastPullAt: state.lastPullAt,
+      lastConfirmedAt: state.lastConfirmedAt || state.lastFlushAt || null,
       lastSyncAt: lastSyncAt,
       nextRetryAt: nextRetryAt(),
       owner: state.owner,
@@ -1219,9 +1301,10 @@
 
   function statusHTML() {
     var user = authUser();
-    var p = freshPending();
+    var pRaw = freshPending();
+    var p = pRaw + (state.localDirty && pRaw === 0 ? 1 : 0);
     if (!user) return '<div class="msg">Entre na Conta para sincronizar as alterações locais.</div>';
-    var st = state.status;
+    var st = derivedStatus();
     // Erros/pausas continuam visíveis mesmo offline; o offline vence apenas
     // estados neutros (idle/synced/pending).
     var priority = { sending: 1, error: 2, 'paused-account': 3, paused: 4 };
@@ -1229,8 +1312,8 @@
     var visual = statusVisual(st, p);
     function escHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
     var label = {
-      synced: 'Sincronizado — tudo sincronizado.',
-      pending: 'Pendente — ' + p + ' alteração(ões) na fila.',
+      synced: 'Sincronizado — nenhuma alteração pendente.',
+      pending: 'Pendente — ' + p + ' alteração(ões) ' + (pRaw ? 'na fila.' : 'aguardando envio.'),
       sending: 'Enviando…',
       paused: 'Pendente — sincronização pausada (sem conta).',
       'paused-account': 'Pendente — sincronização pausada: há operações de outra conta. Ação necessária abaixo.',
@@ -1253,7 +1336,7 @@
     var retryInfo = (retryAt && retryAt > Date.now() && (st === 'error' || st === 'pending'))
       ? '<div class="msg" data-testid="sync-next-retry">Próxima tentativa automática: ' + formatStamp(retryAt) + '. Você também pode tentar agora.</div>' : '';
     var retryBtn = (st === 'error') ? '<button data-a="syncFlushNow" data-testid="sync-retry">Tentar agora</button>' : '';
-    return '<div class="sync-status" data-state="' + visual + '" data-sync-state="' + (STATE_LABELS[st] || STATE_LABELS[state.status] || 'pendente') + '" data-testid="sync-status" role="status" aria-live="polite">' +
+    return '<div class="sync-status" data-state="' + visual + '" data-sync-state="' + (STATE_LABELS[st] || 'pendente') + '" data-testid="sync-status" role="status" aria-live="polite">' +
         '<span class="sync-status-dot" aria-hidden="true"></span>' +
         '<span class="sync-status-text">' + label + '</span>' +
       '</div>' +
@@ -1263,7 +1346,15 @@
       '<div class="acts" style="margin-top:6px">' + retryBtn + '<button data-a="syncFlushNow" data-testid="sync-flush-now">Enviar agora</button><button data-a="syncForceFull" data-testid="sync-force-full">Reenviar tudo</button><button data-a="syncResetLocal" data-testid="sync-reset-local">Restaurar dados da conta</button><button data-a="recoverOpen" data-testid="sync-recover">Recuperar excluídas</button><button data-a="dupesOpen" data-testid="sync-dupes">Verificar duplicadas</button></div>';
   }
 
-  function onSave() { scheduleEnqueue(); scheduleFlush(); }
+  function onSave() {
+    // Marca pendente na hora: o save local já aconteceu, mesmo antes do
+    // enqueueAll (debounce de 80ms). Nunca mostra "sincronizado" nesse intervalo.
+    state.localDirty = true;
+    if (state.status === 'synced' || state.status === 'idle') state.status = 'pending';
+    renderSync();
+    scheduleEnqueue();
+    scheduleFlush();
+  }
   function onAuth() { scheduleFlush(100); }
 
   /* ---------------- init ---------------- */

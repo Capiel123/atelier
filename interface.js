@@ -3162,7 +3162,11 @@ function viewConfig() {
   const contactsJson = JSON.stringify(S.contacts || []).length;
   const nInter = (S.contacts || []).reduce((n, c) => n + (c.interactions || []).length, 0);
 
+  const rel = (typeof APP_RELEASE !== 'undefined' && APP_RELEASE) ? APP_RELEASE : { version: 'v195', date: '', changelog: [] };
+  const releaseSection = `<div class="section-group" data-testid="app-version"><h3 style="margin-top:0">Versão</h3><div class="msg" data-testid="app-version-current"><b>${esc(rel.version)}</b>${rel.date ? ' · ' + esc(rel.date) : ''}</div>${(rel.changelog || []).length ? `<details data-testid="app-changelog"><summary>Novidades desta versão</summary><ul style="margin:6px 0 0 18px;padding:0;font-size:12px;color:var(--mu);line-height:1.5">${rel.changelog.map(line => `<li>${esc(line)}</li>`).join('')}</ul></details>` : ''}</div>`;
   return `
+    ${releaseSection}
+
     ${typeof authSection === 'function' ? authSection() : ''}
 
     ${typeof syncSection === 'function' ? syncSection() : ''}
