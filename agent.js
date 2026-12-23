@@ -248,11 +248,28 @@
     var terminal = false;
     try { terminal = (typeof isJobTerminal === 'function') ? isJobTerminal(j) : ['accepted', 'rejected', 'ghosted', 'withdrawn'].indexOf(j.stage) >= 0; } catch (e) {}
     if (terminal) return 'terminal';
+    var max = (typeof JOB_FOLLOWUP_MAX !== 'undefined') ? JOB_FOLLOWUP_MAX : 2;
+    if (jobFollowUpsDone(j) >= max) return 'none';
     if (!j.nextFollowUp) return 'none';
     var td = todayStr();
     if (j.nextFollowUp < td) return 'overdue';
     if (j.nextFollowUp === td) return 'today';
     return 'scheduled';
+  }
+  function enforceFollowUpCap(j, ghostCold) {
+    if (!j) return;
+    var max = (typeof JOB_FOLLOWUP_MAX !== 'undefined') ? JOB_FOLLOWUP_MAX : 2;
+    if (jobFollowUpsDone(j) < max) return;
+    j.nextFollowUp = '';
+    if (ghostCold && (j.stage === 'prospect' || j.stage === 'applied')) {
+      var terminal = false;
+      try { terminal = (typeof isJobTerminal === 'function') ? isJobTerminal(j) : ['accepted', 'rejected', 'ghosted', 'withdrawn'].indexOf(j.stage) >= 0; } catch (e) {}
+      if (!terminal) {
+        j.stageHistory = Array.isArray(j.stageHistory) ? j.stageHistory : [];
+        j.stageHistory.push({ stage: 'ghosted', at: Date.now() });
+        j.stage = 'ghosted';
+      }
+    }
   }
   function jobOut(j) {
     var o = { id: j.id, client: j.client, role: j.role || '', stage: j.stage, priority: j.priority };
@@ -269,7 +286,7 @@
     o.followUpsDone = jobFollowUpsDone(j);
     o.daysInStage = jobDaysInStage(j);
     o.followUpStatus = jobFollowUpStatus(j);
-    if (j.nextFollowUp) o.nextFollowUp = j.nextFollowUp;
+    if (j.nextFollowUp && o.followUpStatus !== 'terminal' && o.followUpStatus !== 'none') o.nextFollowUp = j.nextFollowUp;
     if (j.url) o.url = j.url;
     if (j.appliedAt) o.appliedAt = new Date(j.appliedAt).toISOString();
     return o;
@@ -866,6 +883,7 @@
     if (lcParsed === '') lcParsed = '';
     try { if (typeof mkJob === 'function') job = mkJob({ client: client, role: role, url: url, platform: args.plataforma || args.platform || '', area: args.area || '', subarea: args.subarea || '', ticket: parseFloat(args.ticket) || 0, priority: parseInt(args.prioridade || args.priority || 1, 10) || 1, stage: args.estagio || args.stage || 'prospect', notes: args.notas || args.notes || '', contactName: args.contato || args.contact || args.contactName || '', contactInfo: args.email || args.contactInfo || '', nextFollowUp: args.proximoFollowUp || args.nextFollowUp || '', lastContact: lcParsed || '', followUpsDone: parseInt(args.followUpsDone || args.followupFeitos || 0, 10) || 0 }); } catch (e) {}
     if (!job) return err('mk_unavailable', 'Não foi possível registrar a vaga (mkJob indisponível).');
+    enforceFollowUpCap(job, true);
     s.applications.push(job);
     return finishWrite('registrarVaga', b.operationId, 'applications', job.id, null, captureXp(s), { job: jobOut(job) });
   }
@@ -894,7 +912,7 @@
     if (patch.contato || patch.contact || patch.contactName) j.contactName = patch.contato || patch.contact || patch.contactName;
     if (patch.email || patch.contactInfo) j.contactInfo = patch.email || patch.contactInfo;
     if (patch.notas != null || patch.notes != null) j.notes = patch.notas != null ? patch.notas : patch.notes;
-    if (patch.proximoFollowUp || patch.nextFollowUp) j.nextFollowUp = patch.proximoFollowUp || patch.nextFollowUp;
+    if (patch.proximoFollowUp != null || patch.nextFollowUp != null) j.nextFollowUp = String(patch.proximoFollowUp != null ? patch.proximoFollowUp : patch.nextFollowUp).trim();
     var lc = patch.ultimoContato || patch.lastContact;
     if (lc != null) {
       if (lc === '') { j.lastContact = ''; }
@@ -903,6 +921,7 @@
     if (patch.followUpsDone != null || patch.followupFeitos != null) { var fd = parseInt(patch.followUpsDone != null ? patch.followUpsDone : patch.followupFeitos, 10); if (!isFinite(fd) || fd < 0) return err('invalid_args', 'followUpsDone deve ser inteiro >= 0.'); j.followUpsDone = fd; }
     var stg = patch.estagio || patch.stage;
     if (stg && stg !== j.stage) { try { if (typeof changeJobStage === 'function') changeJobStage(j, stg); else { j.stage = stg; } } catch (e) { j.stage = stg; } }
+    enforceFollowUpCap(j, !stg);
     touchJob(j);
     return finishWrite('editarVaga', b.operationId, 'applications', j.id, before, xpB, { job: jobOut(j) });
   }
@@ -914,6 +933,8 @@
     if (!j) return err('not_found', 'Vaga não encontrada: ' + (ref || '(sem id/cliente)'));
     var before = clone(j), xpB = captureXp(s);
     var prevCount = (typeof before.followUpsDone === 'number' && isFinite(before.followUpsDone)) ? before.followUpsDone : (before.interactions || []).length;
+    var maxFu = (typeof JOB_FOLLOWUP_MAX !== 'undefined') ? JOB_FOLLOWUP_MAX : 2;
+    if (prevCount >= maxFu) return err('limit_reached', 'Limite de 2 follow-ups atingido para esta vaga. Mova o estágio manualmente se quiser reabrir.');
     var used = false;
     try { if (typeof recordJobInteraction === 'function') { recordJobInteraction(j); used = true; } } catch (e) {}
     if (!used) {
@@ -922,7 +943,8 @@
       try { if (typeof updateJobNextFollowUp === 'function') updateJobNextFollowUp(j); } catch (e) {}
     }
     j.lastContact = todayStr();
-    j.followUpsDone = prevCount + 1;
+    if (!used || j.followUpsDone !== prevCount + 1) j.followUpsDone = prevCount + 1;
+    enforceFollowUpCap(j, true);
     touchJob(j);
     return finishWrite('registrarFollowUp', b.operationId, 'applications', j.id, before, xpB, { job: jobOut(j), followUpsDone: j.followUpsDone });
   }
@@ -1089,7 +1111,8 @@
       textCommands: ['[ATELIER:HOJE]', '[ATELIER:SEMANA]', '[ATELIER:ATRASADAS]', '[ATELIER:FILA]', '[ATELIER:PROJETOS]', '[ATELIER:CONTATOS]', '[ATELIER:VAGAS]', '[ATELIER:VAGAS followup=vencido]', '[ATELIER:VAGAS stage=applied priority=alta]', '[ATELIER:HISTORICO dias=7]', '[ATELIER:SEMANA-HISTORICO]', '[ATELIER:AUDITORIA dias=7]', '[ATELIER:RESUMO]', '[ATELIER:TAREFA texto livre]', '[ATELIER:ADIAR id=... em=+7d]', '[ATELIER:DUPLICAR id=... para=+7d]', '[ATELIER:REPETIR id=... freq=semanal intervalo=2 ate=2027-01-31]', '[ATELIER:PARARREPETICAO id=...]'],
       duplicateTargets: 'duplicarTarefa aceita data/date/para/destino/dia: YYYY-MM-DD, dd/mm/aaaa, hoje, amanha, +Nd, +Ns, +Nm, proximaSemana, segunda..domingo (próxima ocorrência) ou fila. A cópia nasce sem recorrência.',
       recurrence: 'repetirTarefa define {freq: daily|weekly|monthly, interval: 1..52, until?} (aceita diario, semanal, quinzenal, mensal). As próximas ocorrências são agendadas automaticamente no horizonte da série (estendidas ao avançar semanas ou concluir), com ids determinísticos rec_<serie>_<data>; pararRecorrencia encerra a série e remove futuras intocadas.',
-      rules: 'Toda escrita exige login, aceita operationId idempotente, grava auditoria (antes/depois) e pode ser desfeita. Delecao e em 2 fases: proporExclusao -> confirmarExclusao com token.',
+      rules: 'Toda escrita exige login, aceita operationId idempotente, grava auditoria (antes/depois) e pode ser desfeita. Delecao e em 2 fases: proporExclusao -> confirmarExclusao com token. Cada vaga aceita no maximo 2 follow-ups: ao bater 2/2 o proximo follow-up e limpo; vaga aplicada/prospecto sem resposta vai para ghosted (Sem resposta).',
+      followUpMax: (typeof JOB_FOLLOWUP_MAX !== 'undefined') ? JOB_FOLLOWUP_MAX : 2,
       limits: { maxItemsDefault: MAX_ITEMS_DEFAULT, maxItemsCap: MAX_ITEMS_CAP, ratePerMinute: RATE_LIMIT_PER_MIN, writePerMinute: WRITE_LIMIT_PER_MIN }
     };
   }

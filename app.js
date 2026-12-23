@@ -1073,7 +1073,7 @@ document.addEventListener('click', ev => {
     }
     case 'jobDel': if (!confirm('Excluir vaga? Ela vai para o lixo.')) return; softDelete('applications', id); break;
     case 'reviewJobFollowUp': {const app = S.applications.find(x => x.id === id); if (app) recordJobInteraction(app); break;}
-    case 'reviewJobSnooze': {const app = S.applications.find(x => x.id === id); if (app) {const d = new Date(); d.setDate(d.getDate()+7); app.nextFollowUp = iso(d); touch(app);} break;}
+    case 'reviewJobSnooze': {const app = S.applications.find(x => x.id === id); if (app) {const done = (typeof app.followUpsDone === 'number' && isFinite(app.followUpsDone)) ? app.followUpsDone : (app.interactions || []).length; if (done >= JOB_FOLLOWUP_MAX) {toast('Limite de 2 follow-ups atingido', true); break;} const d = new Date(); d.setDate(d.getDate()+7); app.nextFollowUp = iso(d); touch(app);} break;}
     case 'contactView': contactView[btn.dataset.type] = btn.dataset.mode; orbitSelectedId = null; saveContactView(); render(); return;
     case 'toggleTagFilter': {const tp = btn.dataset.type, tag = btn.dataset.tag; const arr = contactFilterState[tp].tags; if (arr.includes(tag)) contactFilterState[tp].tags = arr.filter(x => x !== tag); else contactFilterState[tp].tags.push(tag); render(); return;}
     case 'clearTagFilter': contactFilterState[btn.dataset.type].tags = []; render(); return;

@@ -268,6 +268,7 @@ const JOB_STAGE_PROB = {prospect:0.05,applied:0.10,screening:0.20,interview:0.35
 const JOB_SUBAREAS = ['long form','shorts','documentary','motion','commercial','music video','series','feature','outro'];
 const JOB_PLATFORMS = ['LinkedIn','Gupy','Indeed','Catho','Trabalha Brasil','Discord','Twitter/X','Instagram','Website','E-mail','Indicação','Outro'];
 const JOB_TERMINAL = ['accepted','rejected','ghosted','withdrawn'];
+const JOB_FOLLOWUP_MAX = 2; // v194 — teto de follow-ups por vaga (igual à regra do funil: 2 e para)
 const INTERACTION_TYPES = [{id:'msg',n:'Mensagem',icon:'💬'},{id:'call',n:'Ligação',icon:'☎'},{id:'email',n:'E-mail',icon:'✉'},{id:'meet',n:'Encontro',icon:'☕'},{id:'other',n:'Outro',icon:'·'}];
 const SNOOZE_REASONS = [{id:'not-a-good-moment',n:'Não é um bom momento',days:7},{id:'waiting-on-them',n:'Aguardando eles',days:10},{id:'personal',n:'Questão pessoal',days:14},{id:'other',n:'Outro',days:30}];
 const SECTION_META = {
@@ -1056,6 +1057,25 @@ function migrate(raw) {
   s.workLogs.forEach(l => workLogMap.set(l.taskId + '|' + l.date, l));
   s.workLogs = [...workLogMap.values()];
 
+  // v194 — teto de 2 follow-ups: para de agendar cobranças infinitas. Em vaga
+  // que ainda não teve resposta (prospect/applied), 2/2 vira "Sem resposta".
+  // Em etapas com resposta (triagem, entrevista, negociação etc.) mantém a
+  // etapa, mas não agenda novo follow-up automático.
+  s.applications.forEach(a => {
+    if (!a || a.deletedAt) return;
+    const done = (typeof a.followUpsDone === 'number' && isFinite(a.followUpsDone)) ? a.followUpsDone : (Array.isArray(a.interactions) ? a.interactions.length : 0);
+    if (done >= JOB_FOLLOWUP_MAX) {
+      let changed = false;
+      if (a.nextFollowUp) { a.nextFollowUp = ''; changed = true; }
+      if ((a.stage === 'prospect' || a.stage === 'applied') && !JOB_TERMINAL.includes(a.stage)) {
+        a.stageHistory = Array.isArray(a.stageHistory) ? a.stageHistory : [];
+        a.stageHistory.push({stage: 'ghosted', at: Date.now()});
+        a.stage = 'ghosted';
+        changed = true;
+      }
+      if (changed) a.updatedAt = Date.now();
+    }
+  });
   s.v = VERSION;
   s.lastModified = s.lastModified || Date.now();
   return s;
