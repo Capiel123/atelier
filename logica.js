@@ -59,6 +59,52 @@ function awardSubXp(t, sb, silent) {
   return true;
 }
 
+/* --- XP DE PROJETOS, METAS E MARCOS (v199) --- */
+function xpAwardToPoolOrSkills(xp, skillIds) {
+  const amt = Math.max(0, Math.round(num(xp)));
+  if (!amt) return 0;
+  const valid = (Array.isArray(skillIds) ? skillIds : [])
+    .map(id => S.skills.find(x => x.id === id && !x.deletedAt))
+    .filter(Boolean);
+  if (valid.length) valid.forEach(sk => { sk.xp = num(sk.xp) + amt / valid.length; touch(sk); });
+  else S.xpPool = num(S.xpPool) + amt;
+  return amt;
+}
+function projectCompletionXp(p) {
+  const doneGoals = ((p && p.goals) || []).filter(g => g.d).length;
+  return 60 + Math.min(60, doneGoals * 10);
+}
+function awardProjectXp(p) {
+  if (!p || p.xpClaimed || p.kind === 'course') return { awarded: false, xp: 0, leveledUp: false, prevLv: 0, newLv: 0 };
+  const prevLv = levelInfo(globalXp()).lv;
+  p.xpClaimed = true;
+  const xp = xpAwardToPoolOrSkills(projectCompletionXp(p), []);
+  const newLv = levelInfo(globalXp()).lv;
+  return { awarded: true, xp, leveledUp: newLv > prevLv, prevLv, newLv };
+}
+function goalCompletionXp(g) {
+  const baseMap = { sprint: 80, short: 80, quarter: 120, year: 180, multi: 250, long: 250 };
+  const base = baseMap[g && g.horizon] || 120;
+  const bonus = (typeof goalClarity === 'function' && goalClarity(g).score >= 4) ? 20 : 0;
+  return base + bonus;
+}
+function awardGoalXp(g) {
+  if (!g || g.xpClaimed) return { awarded: false, xp: 0, leveledUp: false, prevLv: 0, newLv: 0 };
+  const prevLv = levelInfo(globalXp()).lv;
+  g.xpClaimed = true;
+  const xp = xpAwardToPoolOrSkills(goalCompletionXp(g), g.skillIds || []);
+  const newLv = levelInfo(globalXp()).lv;
+  return { awarded: true, xp, leveledUp: newLv > prevLv, prevLv, newLv };
+}
+function awardGoalMilestoneXp(g, m) {
+  if (!g || !m || m.xpClaimed) return { awarded: false, xp: 0, leveledUp: false, prevLv: 0, newLv: 0 };
+  const prevLv = levelInfo(globalXp()).lv;
+  m.xpClaimed = true;
+  const xp = xpAwardToPoolOrSkills(15, g.skillIds || []);
+  const newLv = levelInfo(globalXp()).lv;
+  return { awarded: true, xp, leveledUp: newLv > prevLv, prevLv, newLv };
+}
+
 /* --- MÉTRICAS DE TAREFA / HABILIDADE / PROJETO --- */
 function taskMinutes(t) {return (t.logs || []).reduce((a,l) => a + (+l.minutes || 0), 0);}
 function subMinutes(t, subId) {return (t.logs || []).filter(l => l.subId === subId).reduce((a,l) => a + (+l.minutes || 0), 0);}
@@ -1342,10 +1388,14 @@ function reconcileTimerSub(t, changedSubId) {
 // Conclui a tarefa a partir do modo foco (todas as subtarefas feitas): registra a sessão, marca done e fecha.
 function completeTaskInFocus(t) {
   if (!t) return;
+  const prevLv = levelInfo(globalXp()).lv;
+  const wasClaimed = !!t.xpClaimed;
+  const gainedXp = (!wasClaimed && !isPersonalSection(t)) ? taskBaseXp(t) : 0;
   try { if (S.timer && S.timer.taskId === t.id) stopTimer(); } catch (e) { S.timer = null; }
   t.done = true; t.doneAt = Date.now(); t.next = false; touch(t);
   try { awardTaskXp(t); } catch (e) {}
   try { createNextOccurrence(t); } catch (e) {}
+  const newLv = levelInfo(globalXp()).lv;
   // Persistir a conclusão ANTES de fechar o overlay: se closeFocus/render falhar
   // (ou abrir o modal de saída no mobile), a tarefa já foi salva como concluída.
   save();
@@ -1354,6 +1404,15 @@ function completeTaskInFocus(t) {
   try { if (typeof goToTab === 'function') goToTab('week'); else tab = 'week'; } catch (e) { tab = 'week'; }
   try { if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, 0); } catch (e) {}
   save(); render();
+  try {
+    if (typeof triggerBarSurge === 'function') triggerBarSurge();
+    if (typeof pulseXpBar === 'function') pulseXpBar(gainedXp, newLv > prevLv);
+    if (typeof celebrate === 'function') {
+      const c = (typeof nextFxCombo === 'function') ? nextFxCombo() : 1;
+      celebrate('task', { xp: gainedXp, combo: c });
+      if (newLv > prevLv) celebrate('levelup', { level: newLv, delayMs: 320 });
+    }
+  } catch (e) {}
 }
 /* v145 — som do timer. Antes: um único tom 720 Hz em ganho 0.15 por 0.5 s, fácil de
    perder no celular. Agora: padrões distintos, três notas e pico 0.5 (triângulo,

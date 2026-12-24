@@ -220,6 +220,7 @@
       confidence: str(det.confidence, 'on_track'),
       checkIns: arr(det.checkIns),
       completedAt: isoMs(det.completedAt),
+      xpClaimed: !!det.xpClaimed,
       order: num(det.order, 0),
       deletedAt: isoMs(r.deleted_at),
       createdAt: isoMs(r.created_at) || Date.now(),
@@ -245,6 +246,7 @@
     merged.projectIds = uniqStr(local.projectIds, remote.projectIds);
     merged.skillIds = uniqStr(local.skillIds, remote.skillIds);
     merged.taskIds = uniqStr(local.taskIds, remote.taskIds);
+    merged.xpClaimed = !!(local.xpClaimed || remote.xpClaimed);
     return merged;
   }
   function fromLabel(r) { return { id: r.id, n: str(r.name), color: str(r.color), order: num(r.sort_order, 0) }; }
@@ -425,6 +427,10 @@
       if (table === 'skills' && !(opts && opts.allowXpDecrease)) {
         merged = Object.assign({}, merged);
         merged.xp = Math.max(num(local.xp, 0), num(remote.xp, 0));
+      }
+      if (table === 'projects') {
+        merged = Object.assign({}, merged);
+        merged.xpClaimed = !!(local.xpClaimed || remote.xpClaimed);
       }
     }
     return { action: 'set', entity: merged };

@@ -8,10 +8,11 @@
 const VERSION = 15.11;
 /* Versão de entrega exibida em Config (independente do schema VERSION). */
 const APP_RELEASE = {
-  version: 'v198',
-  build: '2026-12-23.198',
-  date: '2026-12-23',
+  version: 'v199',
+  build: '2026-12-24.199',
+  date: '2026-12-24',
   changelog: [
+    'v199: Projetos refinado (título primeiro com status inline), alternador visível em Pessoas (Rede profissional / Pessoal · Amizades), Metas mobile-first com filtros recolhíveis e chevron de selects corrigido, 4 animações comemorativas não bloqueantes estilo Duolingo (tarefa, projeto, meta e level-up) com XP para projetos/metas/marcos e micro-animações temáticas nas barras de progresso de Hoje.',
     'v198: rail lateral 1-clique mais ampla e amigável (84 px, todas as 14 abas + Config visíveis, sem hover/dropdown), 9 novos ícones SVG temáticos nas 12 famílias (504 símbolos no sprite) e nova aba Metas orientada pela ciência (WOOP, marcos, indicador semanal, compras com ritmo mensal, anos 2026/2027+, clareza 0–5 e vínculos com tarefas/projetos/habilidades).',
     'v197: contador único da outbox em todos os painéis (Sincronização, Agente e Backup): pendente > 0 nunca aparece sincronizado, os três atualizam juntos ao drenar/reenviar e mostram o mesmo erro quando a confirmação falha.',
     'v196: sync único e honesto (fila sempre drenada antes de dizer sincronizado, erro visível no painel, último erro no status), versão e build na Config com changelog, VAGAS com contato sempre presente (vazio explícito), e-mail só válido com email_valid/canal e handle no contato_info/canal, documentação da API externa/MCP na Config.',
@@ -499,6 +500,7 @@ let reportWeekOffset = 0;
 let toastTmr = null;
 /* v198 — filtros e estado efêmero da aba Metas (fora de S/sync) */
 let goalFilter = {year:'all', horizon:'all', kind:'all', area:'', status:'active', text:''};
+let goalFiltersOpen = false;
 let goalAddOpen = false;
 let goalDraftKind = 'milestone';
 let goalCheckInId = null;
@@ -754,7 +756,7 @@ function normalizeStudy(st) {
     evals: normalizeStudyEvals(st.evals)
   };
 }
-function mkProject(o={}) {return {id: uid(), n:'', area:'Carreira', due:'', reward:'', claimed:false, archived:false, clientId:'', client:'', billingType:'none', billingValue:0, actualValue:null, completedAt:null, manualHours:null, currency:'BRL', goals:[], kind:'project', study:null, deletedAt:null, createdAt:Date.now(), updatedAt:Date.now(), ...o};}
+function mkProject(o={}) {return {id: uid(), n:'', area:'Carreira', due:'', reward:'', claimed:false, xpClaimed:false, archived:false, clientId:'', client:'', billingType:'none', billingValue:0, actualValue:null, completedAt:null, manualHours:null, currency:'BRL', goals:[], kind:'project', study:null, deletedAt:null, createdAt:Date.now(), updatedAt:Date.now(), ...o};}
 function mkGoal(o={}) {
   const now = Date.now();
   const base = {
@@ -764,7 +766,7 @@ function mkGoal(o={}) {
     targetVal: 0, currentVal: 0, unit: '', currency: 'BRL', url: '', contributions: [],
     leadAction: '', leadPerWeek: 0, leadLogs: [],
     milestones: [], projectIds: [], skillIds: [], taskIds: [], parentId: '',
-    confidence: 'on_track', checkIns: [], completedAt: null, order: 0,
+    confidence: 'on_track', checkIns: [], completedAt: null, xpClaimed: false, order: 0,
     deletedAt: null, createdAt: now, updatedAt: now,
     ...o
   };
@@ -817,7 +819,8 @@ function normalizeGoal(raw) {
     d: !!m.d,
     due: (typeof m.due === 'string' && isIsoDate(m.due)) ? m.due : '',
     order: m.order != null && isFinite(Number(m.order)) ? Number(m.order) : mi,
-    doneAt: m.doneAt ? Number(m.doneAt) || null : null
+    doneAt: m.doneAt ? Number(m.doneAt) || null : null,
+    xpClaimed: !!m.xpClaimed
   })) : [];
   const uniqStr = a => Array.isArray(a) ? [...new Set(a.map(x => String(x || '')).filter(Boolean))] : [];
   g.projectIds = uniqStr(g.projectIds);
@@ -833,6 +836,7 @@ function normalizeGoal(raw) {
     p: Math.max(0, Math.min(100, Math.round(num(x.p))))
   })) : [];
   g.completedAt = g.completedAt ? Number(g.completedAt) || null : null;
+  g.xpClaimed = !!g.xpClaimed;
   g.order = num(g.order);
   if (g.deletedAt === undefined) g.deletedAt = null;
   if (g.createdAt === undefined) g.createdAt = Date.now();
@@ -948,7 +952,11 @@ function migrate(raw) {
   s.skills = dedupeById(s.skills, (kept, other) => { kept.xp = Math.max(num(kept.xp), num(other.xp)); return kept; });
   ['projects','clients','contacts','applications','goals'].forEach(k => { s[k] = dedupeById(s[k]); });
   // v198 — normalização aditiva e idempotente de metas (não toca updatedAt).
-  s.goals = s.goals.map(g => normalizeGoal(g)).filter(Boolean);
+  // v199 — preserva guarda de XP em metas já concluídas antes da v199.
+  s.goals = s.goals.map(g => {
+    if (g && typeof g === 'object' && g.xpClaimed === undefined && (g.status === 'done' || g.completedAt)) g.xpClaimed = true;
+    return normalizeGoal(g);
+  }).filter(Boolean);
   s.commands = s.commands || defaultCommands();
   s.labels = Array.isArray(s.labels) && s.labels.length ? s.labels : defaultLabels();
   // v173 — acrescenta os labels contextuais novos sem remover os antigos
@@ -1119,7 +1127,10 @@ function migrate(raw) {
   ['tasks','projects','clients','contacts','applications','skills','goals','labels','commands'].forEach(k => {
     (s[k]||[]).forEach(o => {if (o.updatedAt === undefined) o.updatedAt = o.createdAt || Date.now();});
   });
-  s.projects.forEach(p => {if (!p.currency) p.currency = 'BRL';});
+  s.projects.forEach(p => {
+    if (!p.currency) p.currency = 'BRL';
+    if (p.xpClaimed === undefined) p.xpClaimed = !!p.completedAt;
+  });
   s.contacts.forEach(c => {if (c.clientId === undefined) c.clientId = null;});
   // v134 — tags canônicas (minúsculas, sem duplicata). Não mexe em updatedAt:
   // a convergência entre aparelhos vem do merge, que normaliza dos dois lados.

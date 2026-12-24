@@ -6,6 +6,177 @@
 
 /* --- FEEDBACK E AJUDA (utilitários) --- */
 function toast(m, isErr) {const t = $('#toast'); t.textContent = m; t.className = 'toast on' + (isErr ? ' err' : ''); clearTimeout(toastTmr); toastTmr = setTimeout(() => t.classList.remove('on'), 2600);}
+
+/* --- ANIMAÇÕES COMEMORATIVAS NÃO BLOQUEANTES (v199) ---
+   Estilo Duolingo, 100% em tokens do tema e pointer-events:none.
+   Nunca atrasa nem impede cliques; respeita prefers-reduced-motion. */
+let _fxCombo = { count: 0, lastAt: 0 };
+let _xpPulseTmr = null;
+function nextFxCombo() {
+  const now = Date.now();
+  _fxCombo.count = (now - _fxCombo.lastAt < 90000) ? (_fxCombo.count + 1) : 1;
+  _fxCombo.lastAt = now;
+  return _fxCombo.count;
+}
+function triggerBarSurge() {
+  if (typeof window !== 'undefined') window.__barSurgeUntil = Date.now() + 650;
+}
+function fxOrigin(el) {
+  const vw = (typeof window !== 'undefined' && window.innerWidth) || 390;
+  const vh = (typeof window !== 'undefined' && window.innerHeight) || 700;
+  try {
+    if (el && typeof el.getBoundingClientRect === 'function') {
+      const r = el.getBoundingClientRect();
+      if (r.width || r.height) {
+        return {
+          x: Math.max(24, Math.min(vw - 24, r.left + r.width / 2)),
+          y: Math.max(48, Math.min(vh - 48, r.top + r.height / 2))
+        };
+      }
+    }
+  } catch (e) {}
+  return { x: vw / 2, y: Math.min(220, vh * 0.25) };
+}
+function pulseXpBar(xpDelta, isLevelUp) {
+  if (typeof document === 'undefined' || !document.getElementById) return;
+  try {
+    const targets = [document.getElementById('lvl'), document.querySelector && document.querySelector('.day-head-lvl')].filter(Boolean);
+    targets.forEach(el => {
+      if (!el.classList) return;
+      el.classList.remove('xp-pulse', 'xp-levelup-flash');
+      void el.offsetWidth;
+      el.classList.add('xp-pulse');
+      if (isLevelUp) el.classList.add('xp-levelup-flash');
+    });
+    clearTimeout(_xpPulseTmr);
+    _xpPulseTmr = setTimeout(() => {
+      targets.forEach(el => { if (el.classList) el.classList.remove('xp-pulse', 'xp-levelup-flash'); });
+    }, isLevelUp ? 1100 : 850);
+  } catch (e) {}
+}
+function celebrate(type, opts) {
+  opts = opts || {};
+  if (typeof document === 'undefined' || !document.getElementById) return;
+  const layer = document.getElementById('fxLayer');
+  if (!layer) return;
+  const reduced = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduced) {
+    if (opts.xp || type === 'levelup') pulseXpBar(opts.xp || 0, type === 'levelup');
+    return;
+  }
+  const mount = () => {
+    try {
+      while (layer.children && layer.children.length >= 6) {
+        if (layer.firstChild && layer.firstChild.remove) layer.firstChild.remove();
+        else break;
+      }
+      const vw = (typeof window !== 'undefined' && window.innerWidth) || 390;
+      const vh = (typeof window !== 'undefined' && window.innerHeight) || 700;
+      const x = Number.isFinite(opts.x) ? opts.x : vw / 2;
+      const y = Number.isFinite(opts.y) ? opts.y : Math.min(220, vh * 0.25);
+      const wrap = document.createElement('div');
+      wrap.className = 'fx-burst fx-burst--' + type;
+      const colors = ['var(--ac)', 'var(--ok)', 'var(--bu)', 'var(--wr)'];
+
+      let ttl = 1050;
+      let html = '';
+
+      if (type === 'task' || type === 'sub' || type === 'goalStep') {
+        const isSub = type === 'sub';
+        const isStep = type === 'goalStep';
+        ttl = isSub ? 760 : 1050;
+        const count = isSub ? 6 : 10;
+        const dist = isSub ? 38 : 54;
+        const sparks = Array.from({length: count}, (_, i) => {
+          const ang = (Math.PI * 2 * i) / count + (i % 2 ? 0.15 : -0.15);
+          const dx = Math.round(Math.cos(ang) * (dist + (i % 3) * 10));
+          const dy = Math.round(Math.sin(ang) * (dist + (i % 2) * 12) - 8);
+          const col = isStep ? (i % 2 === 0 ? 'var(--ac)' : 'var(--ok)') : colors[i % colors.length];
+          return `<i class="fx-spark${i % 3 === 0 ? ' fx-spark--dia' : ''}" style="left:${x}px;top:${y}px;--dx:${dx}px;--dy:${dy}px;--fc:${col}"></i>`;
+        }).join('');
+        const text = opts.label ? esc(opts.label) : (opts.xp > 0 ? `+${Math.round(opts.xp)} XP` : '✓');
+        const combo = (!isSub && !isStep && opts.combo >= 2) ? `<span class="fx-combo">✦ ${opts.combo}x</span>` : '';
+        html = `<span class="fx-ring${isSub ? ' fx-ring--sm' : ''}" style="left:${x}px;top:${y}px"></span>${sparks}<div class="fx-xp-float${isStep ? ' fx-xp-float--goal' : ''}${isSub ? ' fx-xp-float--sub' : ''}" style="left:${x}px;top:${y}px"><b>${text}</b>${combo}</div>`;
+      } else if (type === 'project') {
+        ttl = 1950;
+        const confetti = Array.from({length: 20}, (_, i) => {
+          const spread = (i / 19 - 0.5) * Math.min(vw * 0.78, 360);
+          const rise = -(90 + (i % 4) * 32);
+          const fall = 160 + (i % 3) * 44;
+          const rot = ((i % 2 ? 1 : -1) * (160 + (i % 5) * 45));
+          const col = colors[i % colors.length];
+          const shape = i % 3 === 0 ? 'dia' : (i % 3 === 1 ? 'rib' : 'dot');
+          return `<i class="fx-confetti fx-confetti--${shape}" style="left:${vw / 2}px;top:92px;--dx:${Math.round(spread)}px;--ry:${rise}px;--fy:${fall}px;--rot:${rot}deg;--fc:${col};animation-delay:${(i % 6) * 25}ms"></i>`;
+        }).join('');
+        const xpBadge = opts.xp > 0 ? `<span class="fx-pill">+${Math.round(opts.xp)} XP</span>` : '';
+        const rwBadge = opts.reward ? `<span class="fx-pill fx-pill--rw">✦ ${esc(opts.reward)}</span>` : '';
+        html = `${confetti}<div class="fx-banner fx-banner--project">
+          <span class="fx-seal">${ico('folder')}</span>
+          <div class="fx-banner-body">
+            <div class="fx-banner-kicker">Projeto concluído</div>
+            <div class="fx-banner-title">${esc(opts.title || '')}</div>
+            ${(xpBadge || rwBadge) ? `<div class="fx-banner-pills">${xpBadge}${rwBadge}</div>` : ''}
+          </div>
+          <span class="fx-sheen"></span>
+        </div>`;
+      } else if (type === 'goal') {
+        ttl = 2450;
+        const rays = Array.from({length: 8}, (_, i) => `<i class="fx-ray" style="--ra:${i * 45}deg"></i>`).join('');
+        const confetti = Array.from({length: 28}, (_, i) => {
+          const ang = (Math.PI * 2 * i) / 28;
+          const rad = 110 + (i % 4) * 42;
+          const dx = Math.round(Math.cos(ang) * rad * 1.15);
+          const rise = Math.round(Math.sin(ang) * rad - 42);
+          const fall = Math.round(rise + 210 + (i % 3) * 48);
+          const rot = ((i % 2 ? 1 : -1) * (200 + (i % 5) * 55));
+          const col = colors[i % colors.length];
+          const shape = i % 4 === 0 ? 'star' : (i % 4 === 1 ? 'dia' : (i % 4 === 2 ? 'rib' : 'dot'));
+          return `<i class="fx-confetti fx-confetti--${shape}" style="left:${vw / 2}px;top:116px;--dx:${dx}px;--ry:${rise}px;--fy:${fall}px;--rot:${rot}deg;--fc:${col};animation-delay:${(i % 7) * 28}ms"></i>`;
+        }).join('');
+        const xpBadge = opts.xp > 0 ? `<span class="fx-pill fx-pill--gold">+${Math.round(opts.xp)} XP</span>` : '';
+        html = `<div class="fx-goal-stage">
+          <div class="fx-goal-crest">
+            <span class="fx-rays">${rays}</span>
+            <span class="fx-ring fx-ring--lg"></span>
+            <span class="fx-ring fx-ring--lg fx-ring--delay"></span>
+            <span class="fx-crest-core">${ico('target')}</span>
+          </div>
+          ${confetti}
+          <div class="fx-banner fx-banner--goal">
+            <div class="fx-banner-body">
+              <div class="fx-banner-kicker">Meta concluída!</div>
+              <div class="fx-banner-title">${esc(opts.title || '')}</div>
+              ${xpBadge ? `<div class="fx-banner-pills">${xpBadge}</div>` : ''}
+            </div>
+            <span class="fx-sheen"></span>
+          </div>
+        </div>`;
+      } else if (type === 'levelup') {
+        ttl = 2350;
+        const dust = Array.from({length: 18}, (_, i) => {
+          const left = Math.round((vw / 2) + (i / 17 - 0.5) * Math.min(vw * 0.72, 320));
+          const drift = Math.round((i % 2 ? 1 : -1) * (10 + (i % 4) * 8));
+          const col = i % 2 === 0 ? 'var(--ac)' : 'var(--ok)';
+          return `<i class="fx-stardust" style="left:${left}px;top:128px;--dx:${drift}px;--fc:${col};animation-delay:${(i % 6) * 45}ms"></i>`;
+        }).join('');
+        html = `${dust}<div class="fx-banner fx-banner--levelup">
+          <span class="fx-lv-badge"><span>NV</span><b>${esc(String(opts.level || ''))}</b></span>
+          <div class="fx-banner-body">
+            <div class="fx-banner-kicker">Novo nível alcançado!</div>
+            <div class="fx-banner-title">Subiu para o Nível ${esc(String(opts.level || ''))}</div>
+          </div>
+          <span class="fx-lv-orbit">✦</span>
+          <span class="fx-sheen"></span>
+        </div>`;
+      }
+      wrap.innerHTML = html;
+      layer.appendChild(wrap);
+      setTimeout(() => { if (wrap && wrap.remove) wrap.remove(); }, ttl);
+    } catch (e) {}
+  };
+  if (opts.delayMs > 0) setTimeout(mount, opts.delayMs);
+  else mount();
+}
 function copyTxt(s) {const fb = () => {const a = document.createElement('textarea'); a.value = s; document.body.appendChild(a); a.select(); try {document.execCommand('copy');} catch(e) {} a.remove();}; try {if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(s).then(() => toast('Copiado')).catch(() => {fb(); toast('Copiado');}); else {fb(); toast('Copiado');}} catch {fb(); toast('Copiado');}}
 function downloadJSON(fn, content) {try {const blob = new Blob([content], {type:'application/json'}); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = fn; document.body.appendChild(a); a.click(); setTimeout(() => {URL.revokeObjectURL(url); a.remove();}, 200); return true;} catch(e) {return false;}}
 
@@ -1434,7 +1605,7 @@ function viewWeek() {
       <button class="day-head-arrow day-head-arrow--next" data-a="day" data-i="${nextDay}" aria-label="Próximo dia" title="Próximo dia">${ico('chevron-down','ico--next')}</button>
     </div>
     <div class="day-head-lvl"><span class="lvl-ind">Nv ${lvlInfo.lv} · ${Math.round(gxp)} XP</span></div>
-    <div class="day-head-bar">${bar(allProg.pct, '', '')}</div>
+    <div class="day-head-bar${(typeof window !== 'undefined' && Date.now() < (window.__barSurgeUntil || 0)) ? ' is-surging' : ''}">${bar(allProg.pct, '', '')}</div>
     <div class="day-head-extra">
       ${weekNav}
       <div class="days">${DAYS.map((d,i) => {const a = dayTasks(i).filter(t => inWeekScope(t)); const dNum = weekDateForDay(i).getDate(); return `<button class="${i===day?'on':''}" data-testid="day-btn" aria-label="${DAYS_FULL[i]} ${dNum}" data-a="day" data-i="${i}">${d} ${dNum}${i===todayI() && weekOffset===0?'<i></i>':''}<small>${a.filter(t=>isDoneThisWeek(t)).length}/${a.length}</small></button>`;}).join('')}</div>
@@ -2127,23 +2298,49 @@ function cardQueue(t) {
   return html;
 }
 
-/* v121 — rascunhos de formulários de criação (Vagas/Rede) sobrevivem a re-render. */
+/* v121 — rascunhos de formulários de criação (Vagas/Rede/Metas) sobrevivem a re-render.
+   v199 — rascunhos `goal:*` também são espelhados em localStorage para não perder nada ao recarregar. */
 const FORM_DRAFT_KEY = 'atelier_form_drafts_v1';
+const GOAL_DRAFT_LS = 'atelier_goal_draft';
 let _formDrafts = null;
+function _syncGoalDraftLS(d) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const out = {}; let any = false;
+    Object.keys(d).forEach(k => { if (k.indexOf('goal:') === 0 && d[k] !== '') { out[k] = d[k]; any = true; } });
+    // Preserva escolha explícita de string vazia (ex.: Ano alvo = "Sem ano").
+    if (Object.prototype.hasOwnProperty.call(d, 'goal:year') && d['goal:year'] === '') { out['goal:year'] = ''; any = true; }
+    if (any) localStorage.setItem(GOAL_DRAFT_LS, JSON.stringify(out));
+    else localStorage.removeItem(GOAL_DRAFT_LS);
+  } catch (e) {}
+}
 function formDrafts() {
   if (_formDrafts) return _formDrafts;
-  try { _formDrafts = JSON.parse(sessionStorage.getItem(FORM_DRAFT_KEY) || '{}') || {}; }
-  catch (e) { _formDrafts = {}; }
+  let base = {};
+  try { base = JSON.parse(sessionStorage.getItem(FORM_DRAFT_KEY) || '{}') || {}; }
+  catch (e) { base = {}; }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const g = JSON.parse(localStorage.getItem(GOAL_DRAFT_LS) || '{}') || {};
+      Object.keys(g).forEach(k => {
+        if (!Object.prototype.hasOwnProperty.call(base, k)) base[k] = g[k];
+      });
+    }
+  } catch (e) {}
+  _formDrafts = base;
   return _formDrafts;
 }
+function draftHas(key) { return Object.prototype.hasOwnProperty.call(formDrafts(), key); }
 function draftGet(key) { const v = formDrafts()[key]; return v == null ? '' : String(v); }
 function draftSet(key, value) {
   const d = formDrafts(); d[key] = String(value == null ? '' : value);
   try { sessionStorage.setItem(FORM_DRAFT_KEY, JSON.stringify(d)); } catch (e) {}
+  if (String(key).indexOf('goal:') === 0) _syncGoalDraftLS(d);
 }
 function draftClear(prefix) {
   const d = formDrafts(); Object.keys(d).forEach(k => { if (k.indexOf(prefix) === 0) delete d[k]; });
   try { sessionStorage.setItem(FORM_DRAFT_KEY, JSON.stringify(d)); } catch (e) {}
+  if (prefix === 'goal' || String(prefix).indexOf('goal:') === 0) _syncGoalDraftLS(d);
 }
 if (typeof document !== 'undefined' && document.addEventListener) {
   const absorb = ev => {
@@ -2154,7 +2351,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('input', absorb, true);
   document.addEventListener('change', absorb, true);
 }
-try { window.__atelierDraftClear = draftClear; } catch (e) {}
+try { window.__atelierDraftSet = draftSet; window.__atelierDraftClear = draftClear; } catch (e) {}
 
 function viewJobs() {
   let filtered = alive(S.applications);
@@ -2411,8 +2608,11 @@ function courseCard(p, today) {
   return `<div class="card proj-card proj-card--course proj-card--${st.state}" style="--c:${sm.color};--pc:${sm.color}">
     <div class="proj-card-head">
       <div class="proj-heading">
-        <div class="proj-kicker"><span class="proj-status">${ico(sm.icon)} ${sm.label}</span><span class="proj-status-note">${esc(studyTypeLabel(study.type))}</span></div>
-        <h3 class="proj-name">${esc(p.n)}</h3>
+        <div class="proj-title-row">
+          <h3 class="proj-name">${esc(p.n)}</h3>
+          <span class="proj-status">${ico(sm.icon)} ${sm.label}</span>
+          <span class="proj-status-note">${esc(studyTypeLabel(study.type))}</span>
+        </div>
         <div class="proj-meta">
           ${instTerm}
           <span class="course-hours">${ico('clock')} ${mins ? fmtMin(mins) : '0min'}</span>
@@ -2421,7 +2621,7 @@ function courseCard(p, today) {
         <div class="course-summary">${summaryText}</div>
       </div>
     </div>
-    <div class="proj-pct-row" aria-label="Progresso ${pct}%">
+    <div class="proj-pct-row${pct >= 100 ? ' is-full' : ''}" aria-label="Progresso ${pct}%">
       <div class="proj-pct-bar"><i style="width:${pct}%"></i></div>
       <span class="proj-pct">${pct}%</span>
     </div>
@@ -2465,9 +2665,13 @@ function projectCard(p) {
   const clientName = (client && client.n) || p.client || 'Sem cliente';
   const cur = p.currency || 'BRL';
   const valUnit = p.billingType === 'hourly' ? `${CURRENCIES[cur].sym}/h` : p.billingType === 'minute' ? `${CURRENCIES[cur].sym}/min` : CURRENCIES[cur].sym;
-  const money = earnings.total > 0
+  const hasBilling = earnings.total > 0 || Number(p.billingValue) > 0;
+  const moneyText = earnings.total > 0
     ? fmtMoney(earnings.total, cur)
-    : (Number(p.billingValue) > 0 ? `${fmtMoney(p.billingValue, cur)}${p.billingType === 'hourly' ? '/h' : p.billingType === 'minute' ? '/min' : ''}` : (p.reward ? esc(p.reward) : '—'));
+    : (Number(p.billingValue) > 0 ? `${fmtMoney(p.billingValue, cur)}${p.billingType === 'hourly' ? '/h' : p.billingType === 'minute' ? '/min' : ''}` : '');
+  const moneyHtml = hasBilling
+    ? `<span class="proj-money">${ico('wallet')} ${moneyText}</span>${p.reward ? `<span class="proj-reward">${ico('sparkle')} ${esc(p.reward)}</span>` : ''}`
+    : (p.reward ? `<span class="proj-money proj-reward">${ico('sparkle')} ${esc(p.reward)}</span>` : `<span class="proj-money proj-money--empty">—</span>`);
   const dueLabel = p.due ? fmtDate(p.due) : 'Sem prazo';
   const completeBtn = isComplete
     ? `<button type="button" class="proj-done-btn is-done" data-a="puncomplete" data-id="${p.id}" title="Reabrir projeto">${ico('repeat')} Reabrir</button>`
@@ -2475,18 +2679,21 @@ function projectCard(p) {
   return `<div class="card proj-card proj-card--${status.id}" style="--c:${color};--pc:${status.color}">
     <div class="proj-card-head">
       <div class="proj-heading">
-        <div class="proj-kicker"><span class="proj-status">${status.label}</span>${isComplete ? `<span class="proj-status-note">${fmtDate(iso(new Date(p.completedAt)))}</span>` : ''}</div>
-        <h3 class="proj-name">${esc(p.n)}</h3>
+        <div class="proj-title-row">
+          <h3 class="proj-name">${esc(p.n)}</h3>
+          <span class="proj-status"><i></i>${status.label}</span>
+          ${isComplete ? `<span class="proj-status-note">${fmtDate(iso(new Date(p.completedAt)))}</span>` : ''}
+        </div>
         <div class="proj-meta">
           <span class="proj-client">${ico('user')} ${esc(clientName)}</span>
           <span class="proj-due">${ico('calendar')} ${esc(dueLabel)}</span>
           <span>${ico('flag')} ${stepsLabel} ${stepsDone}/${stepsTotal}</span>
-          <span class="proj-money">${money}</span>
+          ${moneyHtml}
         </div>
       </div>
       ${completeBtn}
     </div>
-    <div class="proj-pct-row" aria-label="Progresso ${pct}%">
+    <div class="proj-pct-row${pct >= 100 ? ' is-full' : ''}" aria-label="Progresso ${pct}%">
       <div class="proj-pct-bar"><i style="width:${pct}%"></i></div>
       <span class="proj-pct">${pct}%</span>
     </div>
@@ -2711,60 +2918,83 @@ function goalMatchesFilter(g) {
 }
 function goalComposerHtml(allGoals) {
   const curY = new Date().getFullYear();
-  const dk = goalDraftKind || 'milestone';
+  const gdv = (k, def) => draftHas('goal:' + k) ? draftGet('goal:' + k) : (def == null ? '' : String(def));
+  const dk = gdv('kind', goalDraftKind || 'milestone') || 'milestone';
+  goalDraftKind = dk;
   const areas = getAreas();
   const skills = alive(S.skills).filter(s => !s.archived);
   const parents = allGoals.filter(g => g.status !== 'archived' && !g.parentId);
   const kindBtns = GOAL_KINDS.map(k => `<button type="button" class="goal-kind-pill${dk === k.id ? ' on' : ''}" data-a="goalDraftKind" data-kind="${esc(k.id)}" aria-pressed="${dk === k.id}">${ico(k.icon)}<span>${esc(k.short)}</span></button>`).join('');
 
+  const targetVal = gdv('targetVal');
+  const currentVal = gdv('currentVal');
+  const currency = gdv('currency', 'BRL') || 'BRL';
+  const urlVal = gdv('url');
+  const unitVal = gdv('unit');
+  const leadAction = gdv('leadAction');
+  const leadPerWeek = gdv('leadPerWeek', dk === 'habit' ? '3' : '0');
+  const skillVal = gdv('skillId');
+  const msVal = gdv('milestones');
+  const yearVal = draftHas('goal:year') ? draftGet('goal:year') : String(curY);
+  const horizonVal = gdv('horizon', 'quarter') || 'quarter';
+  const areaVal = gdv('area');
+  const dueVal = gdv('due');
+  const titleVal = gdv('t');
+  const outcomeVal = gdv('outcome');
+  const obstacleVal = gdv('obstacle');
+  const ifThenVal = gdv('ifThen');
+  const parentVal = gdv('parentId');
+  const hasDraft = !!(titleVal || outcomeVal || obstacleVal || ifThenVal || msVal || targetVal || leadAction || urlVal || unitVal);
+
   let typeFields = '';
   if (dk === 'purchase') {
-    typeFields = `<label>Valor alvo<input id="gTargetVal" type="number" step="0.01" min="0" placeholder="Ex.: 4500"></label>
-      <label>Já guardado<input id="gCurrentVal" type="number" step="0.01" min="0" placeholder="0"></label>
-      <label>Moeda<select id="gCurrency">${selOptions(Object.keys(CURRENCIES).map(c => [c, CURRENCIES[c].sym + ' ' + c]), 'BRL')}</select></label>
-      <label>Link (opcional)<input id="gUrl" type="url" placeholder="https://..."></label>`;
+    typeFields = `<label>Valor alvo<input id="gTargetVal" data-draft="goal:targetVal" type="number" step="0.01" min="0" value="${esc(targetVal)}" placeholder="Ex.: 4500"></label>
+      <label>Já guardado<input id="gCurrentVal" data-draft="goal:currentVal" type="number" step="0.01" min="0" value="${esc(currentVal)}" placeholder="0"></label>
+      <label>Moeda<select id="gCurrency" data-draft="goal:currency">${selOptions(Object.keys(CURRENCIES).map(c => [c, CURRENCIES[c].sym + ' ' + c]), currency)}</select></label>
+      <label>Link (opcional)<input id="gUrl" data-draft="goal:url" type="url" value="${esc(urlVal)}" placeholder="https://..."></label>`;
   } else if (dk === 'numeric') {
-    typeFields = `<label>Valor alvo<input id="gTargetVal" type="number" step="1" min="0" placeholder="Ex.: 12"></label>
-      <label>Valor atual<input id="gCurrentVal" type="number" step="1" min="0" placeholder="0"></label>
-      <label>Unidade<input id="gUnit" placeholder="Ex.: clientes, livros, vídeos"></label>`;
+    typeFields = `<label>Valor alvo<input id="gTargetVal" data-draft="goal:targetVal" type="number" step="0.01" min="0" value="${esc(targetVal)}" placeholder="Ex.: 12"></label>
+      <label>Valor atual<input id="gCurrentVal" data-draft="goal:currentVal" type="number" step="0.01" min="0" value="${esc(currentVal)}" placeholder="0"></label>
+      <label>Unidade<input id="gUnit" data-draft="goal:unit" value="${esc(unitVal)}" placeholder="Ex.: clientes, livros, vídeos"></label>`;
   } else if (dk === 'habit') {
-    typeFields = `<label class="full">Ação semanal (o que você controla)<input id="gLeadAction" placeholder="Ex.: Estudar 45min de animação"></label>
-      <label>Vezes por semana<input id="gLeadPerWeek" type="number" min="1" max="14" value="3"></label>`;
+    typeFields = `<label class="full">Ação semanal (o que você controla)<input id="gLeadAction" data-draft="goal:leadAction" value="${esc(leadAction)}" placeholder="Ex.: Estudar 45min de animação"></label>
+      <label>Vezes por semana<input id="gLeadPerWeek" data-draft="goal:leadPerWeek" type="number" min="1" max="14" value="${esc(leadPerWeek || '3')}"></label>`;
   } else if (dk === 'learning') {
-    typeFields = `<label>Habilidade ligada<select id="gSkillId"><option value="">—</option>${skills.map(s => `<option value="${esc(s.id)}">${esc(s.n)}</option>`).join('')}</select></label>
-      <label class="full">Primeiros marcos (1 por linha)<textarea id="gInitMilestones" rows="2" placeholder="Concluir módulo 1&#10;Fazer projeto prático"></textarea></label>`;
+    typeFields = `<label>Habilidade ligada<select id="gSkillId" data-draft="goal:skillId"><option value="">—</option>${skills.map(s => `<option value="${esc(s.id)}"${skillVal === s.id ? ' selected' : ''}>${esc(s.n)}</option>`).join('')}</select></label>
+      <label class="full">Primeiros marcos (1 por linha)<textarea id="gInitMilestones" data-draft="goal:milestones" rows="2" placeholder="Concluir módulo 1&#10;Fazer projeto prático">${esc(msVal)}</textarea></label>`;
   } else {
-    typeFields = `<label class="full">Primeiros marcos (1 por linha)<textarea id="gInitMilestones" rows="2" placeholder="Definir escopo&#10;Entregar versão inicial"></textarea></label>`;
+    typeFields = `<label class="full">Primeiros marcos (1 por linha)<textarea id="gInitMilestones" data-draft="goal:milestones" rows="2" placeholder="Definir escopo&#10;Entregar versão inicial">${esc(msVal)}</textarea></label>`;
   }
 
   return `<div class="card goal-composer">
     <div class="goal-composer-head">
-      <b>Nova meta</b>
-      <button type="button" class="btn-sm" data-a="goalToggleAdd" aria-label="Fechar criação de meta">${ico('x')}</button>
+      <div><b>Nova meta</b><span class="goal-composer-tip">Clareza (Locke &amp; Latham) + plano Se–Então (WOOP) · rascunho salvo automaticamente</span></div>
+      <button type="button" class="btn-sm" data-a="goalToggleAdd" aria-label="Recolher criação de meta" title="Recolher (rascunho fica salvo)">${ico('x')}</button>
     </div>
     <div class="goal-kind-picker" role="group" aria-label="Tipo de meta">${kindBtns}</div>
     <div class="form">
-      <label class="full">Título claro e específico<input id="gn" placeholder="${dk === 'purchase' ? 'Ex.: Comprar monitor 4K para edição' : dk === 'habit' ? 'Ex.: Praticar portfólio toda semana' : dk === 'numeric' ? 'Ex.: Fechar 5 clientes recorrentes' : 'Ex.: Lançar portfólio 2026 atualizado'}"></label>
-      <label>Horizonte<select id="gHorizon">${selOptions(GOAL_HORIZONS.map(h => [h.id, h.n]), 'quarter')}</select></label>
-      <label>Ano alvo<select id="gYear"><option value="">Sem ano</option><option value="${curY}" selected>${curY}</option><option value="${curY + 1}">${curY + 1}</option><option value="${curY + 2}">${curY + 2}</option></select></label>
-      <label>Área<select id="gArea"><option value="">—</option>${areas.map(a => `<option value="${esc(a.id)}">${esc(a.n)}</option>`).join('')}</select></label>
-      <label>Prazo exato<input id="gd" type="date"></label>
+      <label class="full">Título claro e específico<input id="gn" data-draft="goal:t" value="${esc(titleVal)}" placeholder="${dk === 'purchase' ? 'Ex.: Comprar monitor 4K para edição' : dk === 'habit' ? 'Ex.: Praticar portfólio toda semana' : dk === 'numeric' ? 'Ex.: Fechar 5 clientes recorrentes' : 'Ex.: Lançar portfólio 2026 atualizado'}"></label>
+      <label>Horizonte<select id="gHorizon" data-draft="goal:horizon">${selOptions(GOAL_HORIZONS.map(h => [h.id, h.n]), horizonVal)}</select></label>
+      <label>Ano alvo<select id="gYear" data-draft="goal:year"><option value=""${yearVal === '' ? ' selected' : ''}>Sem ano</option>${[curY, curY + 1, curY + 2, curY + 3].map(y => `<option value="${y}"${yearVal === String(y) ? ' selected' : ''}>${y}</option>`).join('')}</select></label>
+      <label>Área<select id="gArea" data-draft="goal:area"><option value="">—</option>${areas.map(a => `<option value="${esc(a.id)}"${areaVal === a.id ? ' selected' : ''}>${esc(a.n)}</option>`).join('')}</select></label>
+      <label>Prazo exato<input id="gd" data-draft="goal:due" type="date" value="${esc(dueVal)}"></label>
       ${typeFields}
     </div>
-    <details class="goal-woop-details">
+    <details class="goal-woop-details" data-eid="goalWoopComposer"${openEdits.has('goalWoopComposer') ? ' open' : ''}>
       <summary>${ico('sparkle')} Tornar científica (WOOP + ritmo semanal)</summary>
       <div class="form" style="margin-top:8px">
-        <label class="full">Resultado desejado (por que importa?)<input id="gOutcome" placeholder="O que melhora de verdade quando você conseguir?"></label>
-        <label class="full">Principal obstáculo interno/externo<input id="gObstacle" placeholder="Ex.: Cansaço no fim do dia, falta de foco..."></label>
-        <label class="full">Plano Se–Então (WOOP)<input id="gIfThen" placeholder="Ex.: Se eu sentir cansaço às 18h, então faço só 15min antes de parar."></label>
-        ${dk !== 'habit' ? `<label>Ação semanal<input id="gLeadAction" placeholder="Ex.: Guardar R$ 150 ou prospectar 3 estúdios"></label>
-        <label>Vezes/semana<input id="gLeadPerWeek" type="number" min="0" max="14" value="0"></label>` : ''}
-        ${parents.length ? `<label class="full">Meta maior (pai, opcional)<select id="gParentId"><option value="">— Independente —</option>${parents.map(p => `<option value="${esc(p.id)}">${esc(p.t)}</option>`).join('')}</select></label>` : ''}
+        <label class="full">Resultado desejado (por que importa?)<input id="gOutcome" data-draft="goal:outcome" value="${esc(outcomeVal)}" placeholder="O que melhora de verdade quando você conseguir?"></label>
+        <label class="full">Principal obstáculo interno/externo<input id="gObstacle" data-draft="goal:obstacle" value="${esc(obstacleVal)}" placeholder="Ex.: Cansaço no fim do dia, falta de foco..."></label>
+        <label class="full">Plano Se–Então (WOOP)<input id="gIfThen" data-draft="goal:ifThen" value="${esc(ifThenVal)}" placeholder="Ex.: Se eu sentir cansaço às 18h, então faço só 15min antes de parar."></label>
+        ${dk !== 'habit' ? `<label>Ação semanal<input id="gLeadAction" data-draft="goal:leadAction" value="${esc(leadAction)}" placeholder="Ex.: Guardar R$ 150 ou prospectar 3 estúdios"></label>
+        <label>Vezes/semana<input id="gLeadPerWeek" data-draft="goal:leadPerWeek" type="number" min="0" max="14" value="${esc(leadPerWeek || '0')}"></label>` : ''}
+        ${parents.length ? `<label class="full">Meta maior (pai, opcional)<select id="gParentId" data-draft="goal:parentId"><option value="">— Independente —</option>${parents.map(p => `<option value="${esc(p.id)}"${parentVal === p.id ? ' selected' : ''}>${esc(p.t)}</option>`).join('')}</select></label>` : ''}
       </div>
     </details>
     <div class="acts" style="margin-top:10px">
       <button type="button" class="goal-btn-primary" data-a="gadd">${ico('plus')} Criar meta</button>
-      <button type="button" data-a="goalToggleAdd">Cancelar</button>
+      <button type="button" data-a="goalToggleAdd">Recolher</button>
+      ${hasDraft ? `<button type="button" class="goal-clear-link" data-a="goalDiscardDraft">Limpar rascunho</button>` : ''}
     </div>
   </div>`;
 }
@@ -2823,8 +3053,8 @@ function goalCardHtml(g, ctx) {
         ${safeUrl ? `<a class="btn-sm goal-ext-link" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">Ver produto ↗</a>` : ''}
       </div>
       ${openContrib ? `<div class="goal-inline-form">
-        <input id="gcAmt_${esc(g.id)}" type="number" step="0.01" placeholder="Valor (${esc(g.currency)})" aria-label="Valor do aporte">
-        <input id="gcNote_${esc(g.id)}" type="text" placeholder="Nota (opcional)" aria-label="Nota do aporte">
+        <input id="gcAmt_${esc(g.id)}" data-draft="goalcard:cAmt:${esc(g.id)}" value="${esc(draftGet('goalcard:cAmt:' + g.id))}" type="number" step="0.01" placeholder="Valor (${esc(g.currency)})" aria-label="Valor do aporte">
+        <input id="gcNote_${esc(g.id)}" data-draft="goalcard:cNote:${esc(g.id)}" value="${esc(draftGet('goalcard:cNote:' + g.id))}" type="text" placeholder="Nota (opcional)" aria-label="Nota do aporte">
         <button type="button" class="goal-btn-primary" data-a="gcontrib" data-id="${esc(g.id)}">Salvar</button>
       </div>` : ''}`;
     } else if (!isDone && g.kind === 'numeric') {
@@ -2881,7 +3111,7 @@ function goalCardHtml(g, ctx) {
   const checkInOpen = goalCheckInId === g.id;
   const checkInHtml = checkInOpen ? `<div class="goal-inline-form goal-checkin-form">
     <select id="gciConf_${esc(g.id)}" aria-label="Confiança na meta">${GOAL_CONFIDENCE.map(c => `<option value="${esc(c.id)}" ${g.confidence === c.id ? 'selected' : ''}>${esc(c.n)}</option>`).join('')}</select>
-    <input id="gciNote_${esc(g.id)}" type="text" placeholder="O que avançou ou travou?" aria-label="Nota do check-in">
+    <input id="gciNote_${esc(g.id)}" data-draft="goalcard:ciNote:${esc(g.id)}" value="${esc(draftGet('goalcard:ciNote:' + g.id))}" type="text" placeholder="O que avançou ou travou?" aria-label="Nota do check-in">
     <button type="button" class="goal-btn-primary" data-a="gcheckin" data-id="${esc(g.id)}">Registrar</button>
     <button type="button" class="btn-sm" data-a="goalCloseInline">Cancelar</button>
   </div>` : '';
@@ -2903,23 +3133,23 @@ function goalCardHtml(g, ctx) {
   return `<article class="card goal-card${isDone ? ' is-done' : ''}${isPaused ? ' is-paused' : ''}${g.pinned && !isDone ? ' is-pinned' : ''}" style="--c:${aCol}">
     <div class="goal-card-head">
       <div class="goal-card-title-wrap">
-        <div class="goal-kicker">
+        <h3 class="goal-title">${esc(g.t || '(Sem título)')}</h3>
+        <div class="goal-meta-line">
           <span class="goal-kind-badge">${ico(km.icon)} ${esc(km.short)}</span>
           <span class="tag">${esc(hm.short)}${yr ? ' · ' + yr : ''}</span>
           ${g.area ? `<span class="tag tag-area" style="--c:${aCol}">${esc(areaLabel(g.area))}</span>` : ''}
           ${!isDone ? `<span class="goal-conf-pill" style="--gc:${cm.color}"><i></i>${esc(cm.n)}</span>` : '<span class="goal-conf-pill" style="--gc:var(--ok)"><i></i>Concluída</span>'}
-          ${!isDone ? `<span class="goal-clarity-pill${clarity.score === 5 ? ' full' : ''}" title="Critérios científicos preenchidos: ${clarity.score}/5">Clareza ${clarity.score}/5</span>` : ''}
+          ${!isDone ? `<span class="goal-clarity-pill${clarity.score === 5 ? ' full' : ''}" title="Clareza científica: ${clarity.score}/5 critérios preenchidos">${clarity.score}/5</span>` : ''}
           ${dueBadge}
           ${stale >= 14 && !isDone ? `<span class="badge soon">${stale}d sem check-in</span>` : ''}
         </div>
-        <h3 class="goal-title">${esc(g.t || '(Sem título)')}</h3>
         ${g.outcome ? `<div class="goal-outcome">${esc(g.outcome)}</div>` : ''}
       </div>
       <div class="goal-head-acts">
         ${!isDone ? `<button type="button" class="goal-icon-btn${g.pinned ? ' on' : ''}" data-a="gpin" data-id="${esc(g.id)}" title="${g.pinned ? 'Tirar do foco' : 'Fixar no foco (até 3)'}" aria-label="${g.pinned ? 'Tirar do foco' : 'Fixar no foco'}">${ico('star', g.pinned ? 'ico--on' : '')}</button>` : ''}
         ${isDone
           ? `<button type="button" class="goal-icon-btn on" data-a="greopen" data-id="${esc(g.id)}" title="Reabrir meta" aria-label="Reabrir meta">${ico('repeat')}</button>`
-          : `<button type="button" class="goal-icon-btn" data-a="gdone" data-id="${esc(g.id)}" title="Concluir meta" aria-label="Concluir meta">${ico('check')}</button>`}
+          : `<button type="button" class="goal-icon-btn goal-done-btn" data-a="gdone" data-id="${esc(g.id)}" title="Concluir meta" aria-label="Concluir meta">${ico('check')}</button>`}
       </div>
     </div>
     <div class="goal-body">
@@ -2967,7 +3197,7 @@ function goalCardHtml(g, ctx) {
           <div class="goal-subhead">${ico('flag')} Marcos (${prog.milestonesDone}/${ms.length})</div>
           ${ms.length ? `<div class="subs">${msRows}</div>` : '<div class="msg">Quebre em passos pequenos e verificáveis.</div>'}
           <div class="add" style="margin-top:6px">
-            <input data-gmadd="${esc(g.id)}" placeholder="Novo marco (Enter)">
+            <input data-gmadd="${esc(g.id)}" data-draft="goalcard:msAdd:${esc(g.id)}" value="${esc(draftGet('goalcard:msAdd:' + g.id))}" placeholder="Novo marco (Enter)">
             <button type="button" data-a="gmadd" data-id="${esc(g.id)}" aria-label="Adicionar marco">${ico('plus')}</button>
           </div>
         </div>
@@ -3028,32 +3258,52 @@ function viewGoals() {
   const filteredPinned = f.status === 'active' ? filtered.filter(g => g.pinned && g.status !== 'done' && g.status !== 'archived') : [];
   const filteredRest = filtered.filter(g => !filteredPinned.includes(g));
 
+  const hasNoYear = allGoals.some(g => !goalEffectiveYear(g));
+  const activeSecLabels = [];
+  if (f.status !== 'active') activeSecLabels.push(({done:'Concluídas',paused:'Pausadas',archived:'Arquivadas',all:'Todas'})[f.status] || f.status);
+  if (f.horizon !== 'all') activeSecLabels.push(goalHorizonMeta(f.horizon).short);
+  if (f.kind !== 'all') activeSecLabels.push(goalKindMeta(f.kind).short);
+  if (f.area) activeSecLabels.push(areaLabel(f.area));
+  const activeSecFilters = activeSecLabels.length;
+
   const yearBar = `<div class="goal-year-bar" role="group" aria-label="Filtrar por ano">
     <button type="button" class="goal-chip${f.year === 'all' ? ' on' : ''}" data-a="goalFilterYear" data-v="all">Todos</button>
     ${years.map(y => `<button type="button" class="goal-chip${String(f.year) === String(y) ? ' on' : ''}" data-a="goalFilterYear" data-v="${y}">${y}</button>`).join('')}
-    <button type="button" class="goal-chip${f.year === 'none' ? ' on' : ''}" data-a="goalFilterYear" data-v="none">Sem ano</button>
+    ${(hasNoYear || f.year === 'none') ? `<button type="button" class="goal-chip${f.year === 'none' ? ' on' : ''}" data-a="goalFilterYear" data-v="none">Sem ano</button>` : ''}
   </div>`;
 
-  const filtersBar = `<div class="goal-filter-bar">
-    <div class="goal-pill-scroll" role="group" aria-label="Status">
-      ${[['active','Ativas'],['done','Concluídas'],['paused','Pausadas'],['archived','Arquivadas'],['all','Todas']].map(([v, l]) => `<button type="button" class="goal-chip${f.status === v ? ' on' : ''}" data-a="goalFilterStatus" data-v="${v}">${l}</button>`).join('')}
-    </div>
-    <div class="goal-pill-scroll" role="group" aria-label="Horizonte">
-      <button type="button" class="goal-chip${f.horizon === 'all' ? ' on' : ''}" data-a="goalFilterHorizon" data-v="all">Todo horizonte</button>
-      ${GOAL_HORIZONS.map(h => `<button type="button" class="goal-chip${f.horizon === h.id ? ' on' : ''}" data-a="goalFilterHorizon" data-v="${h.id}">${esc(h.short)}</button>`).join('')}
-    </div>
-    <div class="goal-pill-scroll" role="group" aria-label="Tipo">
-      <button type="button" class="goal-chip${f.kind === 'all' ? ' on' : ''}" data-a="goalFilterKind" data-v="all">Todos tipos</button>
-      ${GOAL_KINDS.map(k => `<button type="button" class="goal-chip${f.kind === k.id ? ' on' : ''}" data-a="goalFilterKind" data-v="${k.id}">${ico(k.icon)} ${esc(k.short)}</button>`).join('')}
-    </div>
-    <select id="goalFilterArea" aria-label="Filtrar por área"><option value="">Todas áreas</option>${getAreas().map(a => `<option value="${esc(a.id)}" ${f.area === a.id ? 'selected' : ''}>${esc(a.n)}</option>`).join('')}</select>
+  const controlsBar = `<div class="goal-controls-bar">
+    ${yearBar}
+    <button type="button" class="goal-filter-toggle${goalFiltersOpen || activeSecFilters ? ' on' : ''}" data-a="goalToggleFilters" aria-expanded="${goalFiltersOpen}" aria-controls="goalFilterDrawer">${ico('sliders')}<span>Filtros</span>${activeSecFilters ? `<span class="goal-filter-badge">${activeSecFilters}</span>` : ''}</button>
   </div>`;
+
+  const activeFiltersStrip = (!goalFiltersOpen && activeSecFilters > 0)
+    ? `<div class="goal-active-filters" role="status"><span>${activeSecLabels.map(x => `<b>${esc(x)}</b>`).join(' · ')}</span><button type="button" class="goal-clear-link" data-a="goalClearFilters">Limpar</button></div>`
+    : '';
+
+  const filtersDrawer = goalFiltersOpen ? `<div class="goal-filter-drawer" id="goalFilterDrawer">
+    <div class="goal-filter-row"><span class="goal-filter-lbl">Status</span><div class="goal-pill-scroll" role="group" aria-label="Status">
+      ${[['active','Ativas'],['done','Concluídas'],['paused','Pausadas'],['archived','Arquivadas'],['all','Todas']].map(([v, l]) => `<button type="button" class="goal-chip${f.status === v ? ' on' : ''}" data-a="goalFilterStatus" data-v="${v}">${l}</button>`).join('')}
+    </div></div>
+    <div class="goal-filter-row"><span class="goal-filter-lbl">Horizonte</span><div class="goal-pill-scroll" role="group" aria-label="Horizonte">
+      <button type="button" class="goal-chip${f.horizon === 'all' ? ' on' : ''}" data-a="goalFilterHorizon" data-v="all">Todos</button>
+      ${GOAL_HORIZONS.map(h => `<button type="button" class="goal-chip${f.horizon === h.id ? ' on' : ''}" data-a="goalFilterHorizon" data-v="${h.id}">${esc(h.short)}</button>`).join('')}
+    </div></div>
+    <div class="goal-filter-row"><span class="goal-filter-lbl">Tipo</span><div class="goal-pill-scroll" role="group" aria-label="Tipo">
+      <button type="button" class="goal-chip${f.kind === 'all' ? ' on' : ''}" data-a="goalFilterKind" data-v="all">Todos</button>
+      ${GOAL_KINDS.map(k => `<button type="button" class="goal-chip${f.kind === k.id ? ' on' : ''}" data-a="goalFilterKind" data-v="${k.id}">${ico(k.icon)} ${esc(k.short)}</button>`).join('')}
+    </div></div>
+    <div class="goal-filter-row goal-filter-row--area">
+      <select id="goalFilterArea" aria-label="Filtrar por área"><option value="">Todas áreas</option>${getAreas().map(a => `<option value="${esc(a.id)}" ${f.area === a.id ? 'selected' : ''}>${esc(a.n)}</option>`).join('')}</select>
+      ${(activeSecFilters || f.year !== 'all') ? `<button type="button" class="btn-sm goal-clear-btn" data-a="goalClearFilters">${ico('x')} Limpar filtros</button>` : ''}
+    </div>
+  </div>` : '';
 
   const kpis = `<div class="goal-kpis">
-    <div class="kpi"><div class="kpi-label">Foco / Ativas</div><div class="kpi-value">${pinnedAll.length}/3 · ${activeAll.length}</div></div>
+    <div class="kpi"><div class="kpi-label">Foco</div><div class="kpi-value">${pinnedAll.length}/3</div></div>
     <div class="kpi"><div class="kpi-label">No trilho</div><div class="kpi-value" style="color:var(--ok)">${onTrackCount}</div></div>
     <div class="kpi"><div class="kpi-label">Atenção</div><div class="kpi-value" style="color:${attentionCount ? 'var(--wr)' : 'var(--mu)'}">${attentionCount}</div></div>
-    <div class="kpi"><div class="kpi-label">Ações / Concluídas</div><div class="kpi-value">${weekLeadTotal} · ${doneCount}</div></div>
+    <div class="kpi"><div class="kpi-label">Sem./Feitas</div><div class="kpi-value">${weekLeadTotal}/${doneCount}</div></div>
   </div>`;
 
   let listHtml = '';
@@ -3083,14 +3333,16 @@ function viewGoals() {
     });
   }
 
+  const hasSavedGoalDraft = !goalAddOpen && !!draftGet('goal:t').trim();
   return `<div class="goals-view">
     <div class="goal-topbar">
-      <div><h1 class="goal-page-title">Metas</h1><p class="goal-page-sub">Foco em clareza (Locke &amp; Latham), plano Se–Então (WOOP) e ações semanais que você controla.</p></div>
-      <button type="button" class="goal-btn-primary" data-a="goalToggleAdd">${ico(goalAddOpen ? 'x' : 'plus')} ${goalAddOpen ? 'Fechar' : 'Nova meta'}</button>
+      <div class="goal-topbar-left"><h1 class="goal-page-title">Metas</h1><span class="goal-top-count">${activeAll.length} ativa${activeAll.length === 1 ? '' : 's'} · ${pinnedAll.length}/3 foco</span></div>
+      <button type="button" class="goal-btn-primary" data-a="goalToggleAdd">${ico(goalAddOpen ? 'x' : 'plus')} ${goalAddOpen ? 'Fechar' : (hasSavedGoalDraft ? 'Continuar meta' : 'Nova meta')}</button>
     </div>
     ${kpis}
-    ${yearBar}
-    ${filtersBar}
+    ${controlsBar}
+    ${activeFiltersStrip}
+    ${filtersDrawer}
     ${goalAddOpen ? goalComposerHtml(allGoals) : ''}
     ${listHtml}
   </div>`;
@@ -3313,7 +3565,7 @@ function viewPeople() {
   const all = alive(S.contacts);
   const nPro = all.filter(c => c.type === 'pro' && !c.archived).length;
   const nPer = all.filter(c => c.type === 'personal' && !c.archived).length;
-  const seg = `<div class="view-toggle people-seg" role="tablist" aria-label="Rede ou pessoal"><button role="tab" aria-selected="${peopleMode === 'pro'}" class="${peopleMode === 'pro' ? 'on' : ''}" data-a="peopleSeg" data-type="pro">${ico('briefcase')} Rede <span class="count">${nPro}</span></button><button role="tab" aria-selected="${peopleMode === 'personal'}" class="${peopleMode === 'personal' ? 'on' : ''}" data-a="peopleSeg" data-type="personal">${ico('user')} Pessoal <span class="count">${nPer}</span></button></div>`;
+  const seg = `<div class="view-toggle people-seg" role="tablist" aria-label="Rede profissional ou pessoal e amizades"><button role="tab" aria-selected="${peopleMode === 'pro'}" class="${peopleMode === 'pro' ? 'on' : ''}" data-a="peopleSeg" data-type="pro">${ico('briefcase')} Rede profissional <span class="count">${nPro}</span></button><button role="tab" aria-selected="${peopleMode === 'personal'}" class="${peopleMode === 'personal' ? 'on' : ''}" data-a="peopleSeg" data-type="personal">${ico('user')} Pessoal · Amizades <span class="count">${nPer}</span></button></div>`;
   // No desktop/tablet o segmento vive na subnav; o título mantém o nome da lista.
   const head = seg + `<h3 class="people-desktop-heading">${peopleMode === 'personal' ? 'Amizades e vínculos' : 'Rede profissional'}</h3>`;
   return viewContacts(peopleMode, head);

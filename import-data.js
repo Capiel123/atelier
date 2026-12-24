@@ -134,6 +134,7 @@
       confidence: text(g.confidence, 'on_track'),
       checkIns: arr(g.checkIns),
       completedAt: iso(g.completedAt),
+      xpClaimed: !!g.xpClaimed,
       order: int(g.order, 0)
     };
     return {

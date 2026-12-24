@@ -101,9 +101,9 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .nav-area{padding:10px 14px;font-size:13.5px}
   #subnav{margin-bottom:14px}
   .nav-subitem{padding:8px 12px;font-size:13px}
-  /* O segmento de Pessoas vive na subnav; no conteúdo fica só o título. */
-  .people-seg{display:none}
-  .people-desktop-heading{display:block;margin-top:0}
+  /* v199 — no desktop (rail/expandida sem subnav fixa), o alternador de Pessoas fica visível no topo da aba. */
+  .people-seg{display:flex}
+  .people-desktop-heading{display:none}
   .card{padding:14px 16px}
   .kpi-grid{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
   h3{font-size:15px;margin-top:20px}
@@ -1741,21 +1741,33 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
    Alvos ≥44px, KPIs 2×2, pills roláveis sem overflow e inputs 16px.
    ========================================================= */
 @media(max-width:640px){
-  .goal-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-  .goal-kpis .kpi{padding:8px 10px}
-  .goal-topbar .goal-btn-primary{width:100%;min-height:44px}
+  .goal-topbar{flex-wrap:nowrap;align-items:center;gap:8px}
+  .goal-page-title{font-size:19px}
+  .goal-topbar .goal-btn-primary{width:auto;min-height:44px;padding:0 14px;font-size:13px}
+  .goal-kpis{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+  .goal-kpis .kpi{padding:6px 6px}
+  .goal-kpis .kpi-label{font-size:9px;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .goal-kpis .kpi-value{font-size:13.5px}
+  .goal-controls-bar{gap:6px}
   .goal-year-bar,.goal-pill-scroll{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:2px;max-width:100%}
   .goal-year-bar::-webkit-scrollbar,.goal-pill-scroll::-webkit-scrollbar{display:none}
+  .goal-filter-toggle{min-height:44px;padding:0 12px;flex:none}
+  .goal-filter-row{flex-direction:column;align-items:stretch;gap:4px}
+  .goal-filter-drawer select{width:100%;max-width:none;min-height:44px;padding:8px 36px 8px 12px;font-size:16px !important}
+  .goal-clear-link{min-height:36px;padding:4px 8px}
   .goal-filter-bar{flex-direction:column;align-items:stretch}
   .goal-filter-bar select{max-width:none;min-height:44px;font-size:16px !important}
   .goal-chip{min-height:44px;flex:none}
   .goal-kind-picker{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
   .goal-kind-pill{min-height:44px;flex:none}
   .goal-icon-btn{min-width:44px;min-height:44px}
-  .goal-card-foot .btn-sm,.goal-inline-ctrl .btn-sm,.goal-quick-plus,.goal-next-ms .btn-sm,.goal-lead-strip .btn-sm,.goal-det-acts button,.goal-link-pickers .btn-sm,.goal-inline-form button{min-height:44px;padding:6px 12px}
-  .goal-details>summary{min-height:44px}
+  .goal-card-foot .btn-sm,.goal-inline-ctrl .btn-sm,.goal-quick-plus,.goal-next-ms .btn-sm,.goal-lead-strip .btn-sm,.goal-det-acts button,.goal-link-pickers .btn-sm,.goal-inline-form button,.goal-clear-btn{min-height:44px;padding:6px 12px}
+  .card>details.goal-details>summary{min-height:44px;padding-right:10px}
   .goal-inline-form input,.goal-inline-form select,.goal-link-pickers select{min-height:44px;font-size:16px !important}
   .goal-templates{grid-template-columns:1fr}
   .goal-tpl{min-height:56px}
   .goal-card .subs .sub{flex-wrap:wrap}
+  .proj-done-btn{min-height:44px;padding:6px 12px}
+  .people-seg button{min-height:44px;font-size:12.5px}
+  .contact-filter-bar select,.filter-bar select,.job-filter-bar select{padding-right:32px;background-position:right 10px center}
 }

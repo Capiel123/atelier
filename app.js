@@ -13,6 +13,7 @@ const MUTATING_ACTIONS = new Set(['tog','stog','log','del','sdel','subUp','subDo
 let _pointerActionDown = false;
 let _pointerActionTimer = null;
 let _deferredBlurRender = false;
+let _togRenderTmr = null;
 function markPointerAction(ev) {
   const actEl = ev && ev.target && ev.target.closest && ev.target.closest('[data-a]');
   if (!actEl || ['INPUT','SELECT','TEXTAREA'].includes(actEl.tagName)) return;
@@ -683,7 +684,24 @@ document.addEventListener('click', ev => {
     case 'gotoProject': {projView = 'project'; tab = 'proj'; render(); setTimeout(() => {const el = document.querySelector(`[data-p="projects:${id}:n"]`)?.closest('.card'); if (el) {el.scrollIntoView({behavior:'smooth', block:'center'}); el.classList.add('highlight'); setTimeout(() => el.classList.remove('highlight'), 2100);}}, 100); return;}
     case 'clientAdd': {const n = V('clientN'); if (!n) return; S.clients.push(mkClient({n})); break;}
     case 'clientDel': if (!confirm('Excluir cliente? Ele vai para o lixo. Projetos vinculados ficam sem cliente.')) return; softDelete('clients', id); alive(S.projects).forEach(p => {if (p.clientId === id) {p.clientId = ''; touch(p);}}); alive(S.contacts).forEach(ct => {if (ct.clientId === id) {ct.clientId = null; touch(ct);}}); break;
-    case 'pcomplete': {const p = S.projects.find(x => x.id === id); if (p && !p.completedAt) {if (!confirm('Marcar este projeto como concluído? Você pode reabrir depois.')) return; p.completedAt = Date.now(); touch(p); toast('Projeto concluído');} break;}
+    case 'pcomplete': {
+      const p = S.projects.find(x => x.id === id);
+      if (p && !p.completedAt) {
+        if (!confirm('Marcar este projeto como concluído? Você pode reabrir depois.')) return;
+        const orig = (typeof fxOrigin === 'function') ? fxOrigin(btn) : {};
+        p.completedAt = Date.now(); touch(p);
+        const res = awardProjectXp(p);
+        toast('Projeto concluído' + (res.awarded ? ' · +' + res.xp + ' XP' : ''));
+        save(); render();
+        if (typeof pulseXpBar === 'function') pulseXpBar(res.xp, res.leveledUp);
+        if (typeof celebrate === 'function') {
+          celebrate('project', { x: orig.x, y: orig.y, title: p.n, xp: res.xp, reward: p.reward || '' });
+          if (res.leveledUp) celebrate('levelup', { level: res.newLv, delayMs: 580 });
+        }
+        return;
+      }
+      break;
+    }
     case 'puncomplete': {const p = S.projects.find(x => x.id === id); if (p) {p.completedAt = null; touch(p); toast('Reaberto');} break;}
     case 'pgadd': {
       const p = S.projects.find(x => x.id === id); if (!p) break;
@@ -697,7 +715,9 @@ document.addEventListener('click', ev => {
     case 'pgtog': {
       const p = S.projects.find(x => x.id === id); if (!p) break;
       const g = (p.goals || []).find(x => x.id === btn.dataset.g); if (!g) break;
+      const orig = (typeof fxOrigin === 'function') ? fxOrigin(btn) : {};
       g.d = !g.d; touch(p);
+      if (g.d && typeof celebrate === 'function') celebrate('sub', { x: orig.x, y: orig.y, label: 'Etapa ✓' });
       break;
     }
     case 'pgdel': {
@@ -739,24 +759,36 @@ document.addEventListener('click', ev => {
         const card = btn.closest('.card');
         const isReduced = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         const hadTimerOnTask = !!(S.timer && S.timer.taskId === t.id);
+        const orig = (typeof fxOrigin === 'function') ? fxOrigin(btn) : {};
+        const prevLv = levelInfo(globalXp()).lv;
+        const wasClaimed = !!t.xpClaimed;
+        const gainedXp = (!wasClaimed && !isPersonalSection(t)) ? taskBaseXp(t) : 0;
         // Persiste imediatamente antes da animação para não perder a conclusão em sync/render/troca de aba.
         t.done = true; t.doneAt = Date.now(); t.next = false; touch(t);
         if (!isPersonalSection(t)) {
-          const xp = taskBaseXp(t);
-          toast('+' + xp + ' XP');
+          toast('+' + (gainedXp || taskBaseXp(t)) + ' XP');
         } else {
           toast('Concluída (sem XP)');
         }
         awardTaskXp(t);
+        const newLv = levelInfo(globalXp()).lv;
         try { createNextOccurrence(t); } catch (e) {}
         if (S.timer && S.timer.taskId === t.id) stopTimer();
         if (focusTaskId === taskId) closeFocus();
         save();
+        const combo = (typeof nextFxCombo === 'function') ? nextFxCombo() : 1;
+        if (typeof triggerBarSurge === 'function') triggerBarSurge();
+        if (typeof pulseXpBar === 'function') pulseXpBar(gainedXp, newLv > prevLv);
+        if (typeof celebrate === 'function') {
+          celebrate('task', { x: orig.x, y: orig.y, xp: gainedXp, combo });
+          if (newLv > prevLv) celebrate('levelup', { level: newLv, delayMs: 260 });
+        }
         if (card && !isReduced && !hadTimerOnTask) {
           card.classList.add('task-completing');
           btn.classList.add('checked');
           btn.textContent = '✓';
-          setTimeout(() => { render(); }, 300);
+          clearTimeout(_togRenderTmr);
+          _togRenderTmr = setTimeout(() => { _togRenderTmr = null; render(); }, 240);
           return;
         }
         render();
@@ -773,7 +805,20 @@ document.addEventListener('click', ev => {
       if (!t) break;
       const sb = (t.subs||[]).find(x => x.id === sub); if (!sb) break;
       sb.d = !sb.d;
-      if (sb.d && !isPersonalSection(t)) {const xp = subXp(sb, t); if (awardSubXp(t, sb)) toast('+' + xp + ' XP');}
+      if (sb.d && !isPersonalSection(t)) {
+        const prevLv = levelInfo(globalXp()).lv;
+        const xp = subXp(sb, t);
+        if (awardSubXp(t, sb)) {
+          const newLv = levelInfo(globalXp()).lv;
+          toast('+' + xp + ' XP');
+          const orig = (typeof fxOrigin === 'function') ? fxOrigin(btn) : {};
+          if (typeof pulseXpBar === 'function') pulseXpBar(xp, newLv > prevLv);
+          if (typeof celebrate === 'function') {
+            celebrate('sub', { x: orig.x, y: orig.y, xp });
+            if (newLv > prevLv) celebrate('levelup', { level: newLv, delayMs: 260 });
+          }
+        }
+      }
       else if (sb.d) {awardSubXp(t, sb);}
       // v98 (K24): concluir a subtarefa ativa move o timer para a próxima pendente.
       if (sb.d && reconcileTimerSub(t, sb.id) && typeof renderFocus === 'function' && document.getElementById('focusOverlay')) renderFocus();
@@ -1233,9 +1278,24 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'cm': cal = new Date(cal.getFullYear(), cal.getMonth() + (+i), 1); break;
-    /* --- Metas científicas (v198) --- */
+    /* --- Metas científicas (v198 / v199 rascunho persistente) --- */
+    case 'goalToggleFilters': goalFiltersOpen = !goalFiltersOpen; render(); return;
+    case 'goalClearFilters': goalFilter = {year:'all', horizon:'all', kind:'all', area:'', status:'active', text:''}; render(); return;
     case 'goalToggleAdd': goalAddOpen = !goalAddOpen; render(); if (goalAddOpen) setTimeout(() => { const el = document.getElementById('gn'); if (el) el.focus(); }, 0); return;
-    case 'goalDraftKind': goalDraftKind = btn.dataset.kind || 'milestone'; render(); return;
+    case 'goalDraftKind': {
+      goalDraftKind = btn.dataset.kind || 'milestone';
+      if (typeof draftSet === 'function') draftSet('goal:kind', goalDraftKind);
+      render();
+      return;
+    }
+    case 'goalDiscardDraft': {
+      if (window.__atelierDraftClear) window.__atelierDraftClear('goal:');
+      goalDraftKind = 'milestone';
+      openEdits.delete('goalWoopComposer');
+      toast('Rascunho limpo');
+      render();
+      return;
+    }
     case 'goalFilterYear': goalFilter.year = btn.dataset.v || 'all'; render(); return;
     case 'goalFilterHorizon': goalFilter.horizon = btn.dataset.v || 'all'; render(); return;
     case 'goalFilterKind': goalFilter.kind = btn.dataset.v || 'all'; render(); return;
@@ -1244,15 +1304,17 @@ document.addEventListener('click', ev => {
     case 'goalOpenContrib': goalContribId = goalContribId === id ? null : id; goalCheckInId = null; render(); return;
     case 'goalCloseInline': goalCheckInId = null; goalContribId = null; render(); return;
     case 'gadd': {
+      const parsePtNum = raw => { const n = Number(String(raw == null ? '' : raw).trim().replace(',', '.')); return isFinite(n) ? n : 0; };
       const tt = V('gn'); if (!tt) { toast('Escreva um título claro para a meta', true); return; }
       const kindEl = document.getElementById('gHorizon');
       const rawLines = (document.getElementById('gInitMilestones') || {}).value || '';
       const initMs = rawLines.split('\n').map(x => x.trim()).filter(Boolean).map((mt, mi) => ({id: uid(), t: mt, d: false, due: '', order: mi, doneAt: null}));
       const yrVal = V('gYear');
       const skVal = V('gSkillId');
+      const draftedKind = (typeof draftGet === 'function' && draftGet('goal:kind')) || goalDraftKind || 'milestone';
       const gNew = mkGoal({
         t: tt,
-        kind: goalDraftKind || 'milestone',
+        kind: draftedKind,
         horizon: kindEl ? kindEl.value : 'quarter',
         year: yrVal ? +yrVal : null,
         area: V('gArea') || '',
@@ -1260,22 +1322,35 @@ document.addEventListener('click', ev => {
         outcome: V('gOutcome') || '',
         obstacle: V('gObstacle') || '',
         ifThen: V('gIfThen') || '',
-        targetVal: +(V('gTargetVal') || 0) || 0,
-        currentVal: +(V('gCurrentVal') || 0) || 0,
+        targetVal: Math.max(0, parsePtNum(V('gTargetVal'))),
+        currentVal: Math.max(0, parsePtNum(V('gCurrentVal'))),
         unit: V('gUnit') || '',
         currency: V('gCurrency') || 'BRL',
         url: V('gUrl') || '',
         leadAction: V('gLeadAction') || '',
-        leadPerWeek: +(V('gLeadPerWeek') || 0) || 0,
+        leadPerWeek: Math.max(0, Math.round(parsePtNum(V('gLeadPerWeek')))),
         parentId: V('gParentId') || '',
         milestones: initMs,
         skillIds: skVal ? [skVal] : []
       });
       goalSyncProgressField(gNew);
       S.goals.push(gNew);
+      if (window.__atelierDraftClear) window.__atelierDraftClear('goal:');
+      goalDraftKind = 'milestone';
+      openEdits.delete('goalWoopComposer');
       goalAddOpen = false;
+      if (typeof goalMatchesFilter === 'function' && !goalMatchesFilter(gNew)) {
+        if (goalFilter.status !== 'active' && goalFilter.status !== 'all') goalFilter.status = 'active';
+        const gy = typeof goalEffectiveYear === 'function' ? goalEffectiveYear(gNew) : gNew.year;
+        if (goalFilter.year !== 'all' && ((goalFilter.year === 'none' && gy) || (goalFilter.year !== 'none' && String(gy || '') !== String(goalFilter.year)))) goalFilter.year = 'all';
+        if (goalFilter.horizon !== 'all' && gNew.horizon !== goalFilter.horizon) goalFilter.horizon = 'all';
+        if (goalFilter.kind !== 'all' && gNew.kind !== goalFilter.kind) goalFilter.kind = 'all';
+        if (goalFilter.area && gNew.area !== goalFilter.area) goalFilter.area = '';
+      }
       toast('Meta criada');
-      break;
+      save(); render();
+      if (typeof celebrate === 'function') celebrate('goalStep', { label: 'Nova meta criada!' });
+      return;
     }
     case 'gdel': if (!confirm('Excluir meta? Ela vai para o lixo.')) return; softDelete('goals', id); break;
     case 'gpin': {
@@ -1286,10 +1361,18 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'gdone': {
-      const g = (S.goals || []).find(x => x.id === id); if (!g) break;
+      const g = (S.goals || []).find(x => x.id === id); if (!g || g.status === 'done') break;
+      const orig = (typeof fxOrigin === 'function') ? fxOrigin(btn) : {};
       g.status = 'done'; g.pinned = false; g.p = 100; g.completedAt = Date.now(); touch(g);
-      toast('Meta concluída!');
-      break;
+      const res = awardGoalXp(g);
+      toast('Meta concluída!' + (res.awarded ? ' · +' + res.xp + ' XP' : ''));
+      save(); render();
+      if (typeof pulseXpBar === 'function') pulseXpBar(res.xp, res.leveledUp);
+      if (typeof celebrate === 'function') {
+        celebrate('goal', { x: orig.x, y: orig.y, title: g.t, xp: res.xp, kind: g.kind });
+        if (res.leveledUp) celebrate('levelup', { level: res.newLv, delayMs: 650 });
+      }
+      return;
     }
     case 'greopen': {
       const g = (S.goals || []).find(x => x.id === id); if (!g) break;
@@ -1314,8 +1397,10 @@ document.addEventListener('click', ev => {
     case 'gstep': {
       const g = (S.goals || []).find(x => x.id === id); if (!g) break;
       const delta = Number(btn.dataset.delta || 0);
+      const orig = (typeof fxOrigin === 'function') ? fxOrigin(btn) : {};
       g.currentVal = Math.max(0, num(g.currentVal) + delta);
       goalSyncProgressField(g); touch(g);
+      if (delta > 0 && typeof celebrate === 'function') celebrate('goalStep', { x: orig.x, y: orig.y, label: '+' + delta + (g.unit ? ' ' + g.unit : '') });
       break;
     }
     case 'gcontrib': {
@@ -1323,25 +1408,34 @@ document.addEventListener('click', ev => {
       const amtRaw = btn.dataset.amt != null ? btn.dataset.amt : ((document.getElementById('gcAmt_' + id) || {}).value || '');
       const amt = Number(String(amtRaw).replace(',', '.'));
       if (!isFinite(amt) || amt === 0) { toast('Informe um valor válido para o aporte', true); return; }
+      const orig = (typeof fxOrigin === 'function') ? fxOrigin(btn) : {};
       const note = ((document.getElementById('gcNote_' + id) || {}).value || '').trim();
       g.contributions = Array.isArray(g.contributions) ? g.contributions : [];
       g.contributions.push({id: uid(), date: iso(new Date()), amount: amt, note});
       g.currentVal = Math.max(0, num(g.currentVal) + amt);
       goalSyncProgressField(g); touch(g);
+      if (window.__atelierDraftClear) {
+        window.__atelierDraftClear('goalcard:cAmt:' + id);
+        window.__atelierDraftClear('goalcard:cNote:' + id);
+      }
       goalContribId = null;
-      toast('Aporte registrado: ' + fmtMoney(amt, g.currency || 'BRL'));
+      toast(g.p >= 100 && g.status !== 'done' ? '100% alcançado! Toque em ✓ para concluir a meta' : ('Aporte registrado: ' + fmtMoney(amt, g.currency || 'BRL')));
+      if (amt > 0 && typeof celebrate === 'function') celebrate('goalStep', { x: orig.x, y: orig.y, label: '+' + fmtMoney(amt, g.currency || 'BRL') });
       break;
     }
     case 'glead': {
       const g = (S.goals || []).find(x => x.id === id); if (!g) break;
+      const orig = (typeof fxOrigin === 'function') ? fxOrigin(btn) : {};
       g.leadLogs = Array.isArray(g.leadLogs) ? g.leadLogs : [];
       g.leadLogs.push({id: uid(), date: iso(new Date()), week: goalCurrentWeekIso(), count: 1, note: ''});
       goalSyncProgressField(g); touch(g);
       toast('Ação registrada nesta semana');
+      if (typeof celebrate === 'function') celebrate('goalStep', { x: orig.x, y: orig.y, label: '+1 esta semana' });
       break;
     }
     case 'gcheckin': {
       const g = (S.goals || []).find(x => x.id === id); if (!g) break;
+      const orig = (typeof fxOrigin === 'function') ? fxOrigin(btn) : {};
       const conf = (document.getElementById('gciConf_' + id) || {}).value || 'on_track';
       const note = ((document.getElementById('gciNote_' + id) || {}).value || '').trim();
       g.confidence = conf;
@@ -1349,8 +1443,10 @@ document.addEventListener('click', ev => {
       g.checkIns = Array.isArray(g.checkIns) ? g.checkIns : [];
       g.checkIns.push({id: uid(), at: Date.now(), confidence: conf, note, p: g.p});
       touch(g);
+      if (window.__atelierDraftClear) window.__atelierDraftClear('goalcard:ciNote:' + id);
       goalCheckInId = null;
       toast('Check-in salvo');
+      if (typeof celebrate === 'function') celebrate('goalStep', { x: orig.x, y: orig.y, label: 'Check-in ✓' });
       break;
     }
     case 'gmadd': {
@@ -1360,14 +1456,27 @@ document.addEventListener('click', ev => {
       g.milestones = Array.isArray(g.milestones) ? g.milestones : [];
       g.milestones.push({id: uid(), t: txt, d: false, due: '', order: g.milestones.length, doneAt: null});
       goalSyncProgressField(g); touch(g);
+      if (window.__atelierDraftClear) window.__atelierDraftClear('goalcard:msAdd:' + id);
       if (inp) inp.value = '';
       break;
     }
     case 'gmtog': {
       const g = (S.goals || []).find(x => x.id === id); if (!g) break;
       const m = (g.milestones || []).find(x => x.id === btn.dataset.m); if (!m) break;
+      const orig = (typeof fxOrigin === 'function') ? fxOrigin(btn) : {};
       m.d = !m.d; m.doneAt = m.d ? Date.now() : null;
+      let res = { awarded: false, xp: 0, leveledUp: false, newLv: 0 };
+      if (m.d) res = awardGoalMilestoneXp(g, m);
       goalSyncProgressField(g); touch(g);
+      if (m.d) {
+        if (g.p >= 100 && g.status !== 'done') toast('Todos os marcos concluídos! Toque em ✓ para celebrar a meta');
+        else if (res.awarded) toast('Marco concluído · +' + res.xp + ' XP');
+        if (typeof pulseXpBar === 'function' && res.awarded) pulseXpBar(res.xp, res.leveledUp);
+        if (typeof celebrate === 'function') {
+          celebrate('goalStep', { x: orig.x, y: orig.y, label: res.awarded ? 'Marco ✓ +' + res.xp + ' XP' : 'Marco ✓', xp: res.xp });
+          if (res.leveledUp) celebrate('levelup', { level: res.newLv, delayMs: 320 });
+        }
+      }
       break;
     }
     case 'gmdel': {
@@ -1880,7 +1989,9 @@ document.addEventListener('keydown', ev => {
     ev.preventDefault();
   }
   else if (el.dataset.pgadd && el.value.trim()) {const p = S.projects.find(x => x.id === el.dataset.pgadd); if (p) {p.goals = p.goals || []; p.goals.push({id: uid(), t: el.value.trim(), d:false, order:p.goals.length}); touch(p); el.value = ''; save(); render();} ev.preventDefault();}
-  else if (el.dataset.gmadd && el.value.trim()) {const g = (S.goals || []).find(x => x.id === el.dataset.gmadd); if (g) {snapshot(); g.milestones = Array.isArray(g.milestones) ? g.milestones : []; g.milestones.push({id: uid(), t: el.value.trim(), d:false, due:'', order:g.milestones.length, doneAt:null}); if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g); touch(g); el.value = ''; save(); render();} ev.preventDefault();}
+  else if (el.dataset.gmadd && el.value.trim()) {const g = (S.goals || []).find(x => x.id === el.dataset.gmadd); if (g) {snapshot(); g.milestones = Array.isArray(g.milestones) ? g.milestones : []; g.milestones.push({id: uid(), t: el.value.trim(), d:false, due:'', order:g.milestones.length, doneAt:null}); if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g); touch(g); if (window.__atelierDraftClear) window.__atelierDraftClear('goalcard:msAdd:' + el.dataset.gmadd); el.value = ''; save(); render();} ev.preventDefault();}
+  else if (el.id && (el.id.startsWith('gcAmt_') || el.id.startsWith('gcNote_'))) { ev.preventDefault(); const gid = el.id.split('_').slice(1).join('_'); const b = document.querySelector('[data-a="gcontrib"][data-id="' + gid + '"]:not([data-amt])'); if (b) b.click(); }
+  else if (el.id && el.id.startsWith('gciNote_')) { ev.preventDefault(); const gid = el.id.slice('gciNote_'.length); const b = document.querySelector('[data-a="gcheckin"][data-id="' + gid + '"]'); if (b) b.click(); }
   else if (el.id === 'gn' && el.value.trim()) { ev.preventDefault(); const b = document.querySelector('.goal-composer [data-a="gadd"]'); if (b) b.click(); }
 });
 
