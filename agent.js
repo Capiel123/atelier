@@ -729,6 +729,7 @@
     var after = null;
     if (entityType === 'tasks') { var t = (s.tasks || []).find(function (x) { return x.id === entityId; }); after = t ? compactTask(t) : null; }
     if (entityType === 'applications') { var jb = (s.applications || []).find(function (x) { return x.id === entityId; }); after = jb ? jobOut(jb) : null; }
+    if (entityType === 'goals') { var gg = (s.goals || []).find(function (x) { return x.id === entityId; }); after = gg ? clone(gg) : null; }
     var audit = {
       operationId: operationId, op: op, entityType: entityType, entityId: entityId,
       actor: (authUser() && authUser().id) || 'local-session',
@@ -739,7 +740,7 @@
     // próxima, repetir/parar série) registram os ids criados e os irmãos alterados
     // para o desfazer restaurar tudo — não só a entidade principal.
     if (extraAudit && Array.isArray(extraAudit.createdTaskIds) && extraAudit.createdTaskIds.length) audit.createdTaskIds = extraAudit.createdTaskIds.slice();
-    if (extraAudit && Array.isArray(extraAudit.related) && extraAudit.related.length) audit.related = extraAudit.related.map(function (r) { return { id: r.id, before: r.before ? clone(r.before) : null }; });
+    if (extraAudit && Array.isArray(extraAudit.related) && extraAudit.related.length) audit.related = extraAudit.related.map(function (r) { var o = { id: r.id, before: r.before ? clone(r.before) : null }; if (r.collection) o.collection = r.collection; return o; });
     auditAdd(audit);
     data = data || {};
     data.operationId = operationId;
@@ -1066,6 +1067,1052 @@
     touchJob(j);
     return finishWrite('registrarFollowUp', b.operationId, 'applications', j.id, before, xpB, { job: jobOut(j), followUpsDone: j.followUpsDone });
   }
+  /* =========================================================
+     METAS (v201) — leitura, acompanhamento e escrita completas
+     Espelha a aba Metas: listar/detalhar, lacunas, modelos,
+     criar, editar campos, status/foco, marcos, aportes, hábito,
+     check-in, vínculos, tarefa de hoje e relatório Markdown.
+     ========================================================= */
+  function normLoose(v) { return String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim(); }
+  function numArg(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : NaN;
+    var str = String(v == null ? '' : v).trim();
+    if (!str) return NaN;
+    str = str.replace(/[^\d,.-]/g, '');
+    if (str.indexOf(',') >= 0 && str.indexOf('.') >= 0) str = str.replace(/\./g, '').replace(',', '.');
+    else if (str.indexOf(',') >= 0) str = str.replace(',', '.');
+    var n = Number(str);
+    return isFinite(n) ? n : NaN;
+  }
+  function boolArg(v) {
+    if (typeof v === 'boolean') return v;
+    var s = normLoose(v);
+    if (['true', '1', 'sim', 's', 'yes', 'y', 'on'].indexOf(s) >= 0) return true;
+    if (['false', '0', 'nao', 'n', 'no', 'off'].indexOf(s) >= 0) return false;
+    return null;
+  }
+  function goalStatusLabel(st) { return ({ active: 'Ativa', paused: 'Pausada', done: 'Concluída', archived: 'Arquivada' })[st] || st || 'Ativa'; }
+  function goalConfLabel(c) { return ({ on_track: 'No trilho', risk: 'Atenção', off: 'Travada' })[c] || c || 'No trilho'; }
+  function goalKindById(id) { try { if (typeof GOAL_KINDS !== 'undefined') { var k = GOAL_KINDS.find(function (x) { return x.id === id; }); if (k) return k; } } catch (e) {} return { id: id, n: id || 'Marco', short: id || 'Marco' }; }
+  function goalHorizonById(id) { try { if (typeof GOAL_HORIZONS !== 'undefined') { var k = GOAL_HORIZONS.find(function (x) { return x.id === id; }); if (k) return k; } } catch (e) {} return { id: id, n: id || 'Anual', short: id || 'Anual' }; }
+  function normGoalKindArg(v) {
+    var s = normLoose(v).replace(/[^a-z]/g, '');
+    if (!s) return '';
+    if (['milestone', 'marco', 'marcos', 'projeto', 'projetos', 'project'].indexOf(s) >= 0) return 'milestone';
+    if (['purchase', 'compra', 'compras', 'financeira', 'financeiro'].indexOf(s) >= 0) return 'purchase';
+    if (['numeric', 'numerica', 'numerico', 'numero', 'numeros'].indexOf(s) >= 0) return 'numeric';
+    if (['habit', 'habito', 'habitos', 'habitosemanal', 'rotina'].indexOf(s) >= 0) return 'habit';
+    if (['learning', 'estudo', 'estudos', 'aprendizado', 'skill', 'habilidade', 'habilidades'].indexOf(s) >= 0) return 'learning';
+    return null;
+  }
+  function normGoalHorizonArg(v) {
+    var s = normLoose(v).replace(/[^a-z0-9]/g, '');
+    if (!s) return '';
+    if (['sprint', 'curto', 'curtoprazo', '30', '30d', '30dias', 'mensal', 'mes'].indexOf(s) >= 0) return 'sprint';
+    if (['quarter', 'ciclo', '90', '90d', '90dias', 'trimestre', 'trimestral'].indexOf(s) >= 0) return 'quarter';
+    if (['year', 'anual', 'ano', 'yearly'].indexOf(s) >= 0) return 'year';
+    if (['multi', 'longo', 'longoprazo', '2anos', 'plurianual', 'multianual'].indexOf(s) >= 0) return 'multi';
+    return null;
+  }
+  function normGoalConfArg(v) {
+    var s = normLoose(v).replace(/[^a-z]/g, '');
+    if (!s) return '';
+    if (['ontrack', 'notrilho', 'ok', 'tranquila', 'bem'].indexOf(s) >= 0) return 'on_track';
+    if (['risk', 'atencao', 'risco', 'alerta'].indexOf(s) >= 0) return 'risk';
+    if (['off', 'travada', 'travado', 'parada', 'difícil', 'dificil'].indexOf(s) >= 0) return 'off';
+    return null;
+  }
+  function goalTemplateDefaults(tpl, yNow) {
+    var y = yNow || new Date().getFullYear();
+    var map = {
+      purchase: { titulo: 'Reserva para upgrade do setup', tipo: 'purchase', horizonte: 'year', ano: y, area: 'Trabalho', prazo: y + '-12-15', valorAlvo: 4500, valorAtual: 0, moeda: 'BRL', resultado: 'Trabalhar mais rápido e com mais conforto.', obstaculo: 'Gastos impulsivos no fim do mês', planoSeEntao: 'Se receber um projeto pago, então reservo 15% na hora.', acaoSemanal: 'Separar aporte mensal', vezesPorSemana: 1 },
+      quarter: { titulo: 'Fechar ciclo de 90 dias do portfólio', tipo: 'milestone', horizonte: 'quarter', ano: y, area: 'Carreira', resultado: 'Ter portfólio forte para fechar projetos melhores.', obstaculo: 'Perfeccionismo atrasando a publicação', planoSeEntao: 'Se eu travar no polimento, então publico a versão 80% hoje.', acaoSemanal: 'Avançar 1 bloco de portfólio', vezesPorSemana: 3, marcos: ['Selecionar 3 projetos principais', 'Escrever estudos de caso curtos', 'Publicar e divulgar'] },
+      habit: { titulo: 'Rotina consistente de prospecção', tipo: 'habit', horizonte: 'quarter', ano: y, area: 'Negócio', resultado: 'Manter pipeline ativo sem depender de sorte.', obstaculo: 'Dias cheios de edição', planoSeEntao: 'Se a manhã estiver lotada, então envio ao menos 1 mensagem após o almoço.', acaoSemanal: 'Bloco de prospecção', vezesPorSemana: 4 },
+      career: { titulo: 'Subir nível profissional em ' + (y + 1), tipo: 'learning', horizonte: 'multi', ano: y + 1, area: 'Carreira', resultado: 'Conquistar projetos recorrentes e maior valor por hora.', obstaculo: 'Estudar sem aplicar em peças reais', planoSeEntao: 'Se eu assistir uma aula, então aplico em 1 exercício curto no mesmo dia.', acaoSemanal: 'Prática deliberada', vezesPorSemana: 2, marcos: ['Definir trilha de estudo principal', 'Entregar 2 estudos práticos'] }
+    };
+    return map[normLoose(tpl)] || null;
+  }
+  function modelosMetaData() {
+    var y = new Date().getFullYear();
+    return {
+      modelos: [
+        { id: 'purchase', nome: 'Compra planejada', descricao: 'Valor alvo, aportes e ritmo mensal.', camposPadrao: goalTemplateDefaults('purchase', y) },
+        { id: 'quarter', nome: 'Meta de 90 dias', descricao: 'Marcos claros + plano Se–Então.', camposPadrao: goalTemplateDefaults('quarter', y) },
+        { id: 'habit', nome: 'Hábito semanal', descricao: 'Consistência visual de 6 semanas.', camposPadrao: goalTemplateDefaults('habit', y) },
+        { id: 'career', nome: 'Visão 2026–2027', descricao: 'Meta maior com habilidade ligada.', camposPadrao: goalTemplateDefaults('career', y) }
+      ],
+      comoUsar: 'Chame criarMeta com modelo:"purchase"|"quarter"|"habit"|"career" e sobrescreva os campos que quiser (ex.: titulo, prazo, valorAlvo).'
+    };
+  }
+  function resolveAreaArg(v) {
+    var s = getS(); var raw = String(v == null ? '' : v).trim();
+    if (!raw) return '';
+    var areas = (s && Array.isArray(s.areas)) ? s.areas : [];
+    var hit = areas.find(function (a) { return a.id === raw; }) || areas.find(function (a) { return normLoose(a.n) === normLoose(raw); });
+    return hit ? hit.id : null;
+  }
+  function resolveSkillArg(v) {
+    var s = getS(); var raw = String(v == null ? '' : v).trim();
+    if (!raw) return null;
+    var skills = aliveArr((s && s.skills) || []).filter(function (x) { return !x.archived; });
+    var hit = skills.find(function (x) { return x.id === raw; }) || skills.find(function (x) { return normLoose(x.n) === normLoose(raw); });
+    if (hit) return hit;
+    var pref = skills.filter(function (x) { return normLoose(x.n).indexOf(normLoose(raw)) === 0; });
+    return pref.length === 1 ? pref[0] : null;
+  }
+  function findGoal(ref) {
+    var s = getS(); if (!s || !ref) return null;
+    var goals = aliveArr(s.goals || []);
+    var raw = String(ref).trim();
+    var byId = goals.find(function (g) { return g.id === raw; });
+    if (byId) return byId;
+    var nt = normTitle(raw);
+    var exact = goals.filter(function (g) { return normTitle(g.t) === nt; });
+    if (exact.length) return exact[0];
+    var pref = goals.filter(function (g) { return normTitle(g.t).indexOf(nt) === 0; });
+    return pref.length === 1 ? pref[0] : null;
+  }
+  function needGoal(args) {
+    args = args || {};
+    var ref = args.id || args.metaId || args.goalId || args.meta || args.ref || args.titulo || args.title || '';
+    var g = findGoal(ref);
+    if (!g) return { error: err('not_found', 'Meta não encontrada: ' + (ref || '(sem id/título)') + '. Use atelier_metas para listar os ids.', {}) };
+    return { goal: g, ref: ref };
+  }
+  function touchGoal(g) { try { if (typeof touch === 'function') touch(g); else g.updatedAt = Date.now(); } catch (e) { g.updatedAt = Date.now(); } }
+  function restoreGoal(g, before) {
+    Object.keys(g).forEach(function (k) { delete g[k]; });
+    Object.keys(before).forEach(function (k) { g[k] = clone(before[k]); });
+  }
+  function goalMissingFields(g) {
+    var out = [];
+    var add = function (campo, rotulo, dica, essencial, ferramenta) {
+      out.push({ campo: campo, rotulo: rotulo, dica: dica, essencial: !!essencial, ferramenta: ferramenta || 'atelier_meta_editar' });
+    };
+    var kind = g.kind || 'milestone';
+    if (!g.area) add('area', 'Área', 'Escolha uma área existente (ex.: Carreira, Trabalho, Pessoal).', false);
+    if (!String(g.outcome || '').trim()) add('resultado', 'Resultado desejado (WOOP)', 'Por que essa meta importa? O que melhora quando ela for concluída?', true);
+    if (!String(g.obstacle || '').trim()) add('obstaculo', 'Principal obstáculo (WOOP)', 'O que costuma te travar (interno ou externo)?', true);
+    if (!String(g.ifThen || '').trim()) add('planoSeEntao', 'Plano Se–Então (WOOP)', 'Se acontecer X, então farei Y.', true);
+    if (!g.due) add('prazo', 'Prazo exato (ou ano alvo)', 'Data limite em YYYY-MM-DD ou dd/mm/aaaa.', !goalEffectiveYear(g));
+    if (kind === 'purchase') {
+      if (!(num(g.targetVal) > 0)) add('valorAlvo', 'Valor alvo', 'Quanto custa o item? Ex.: 4500.', true);
+      if (!(num(g.currentVal) > 0) && !(g.contributions || []).length) add('valorAtual', 'Valor já guardado', 'Quanto você já tem guardado hoje?', false);
+      if (!String(g.url || '').trim()) add('link', 'Link do produto', 'URL opcional para consultar o item.', false);
+    } else if (kind === 'numeric') {
+      if (!(num(g.targetVal) > 0)) add('valorAlvo', 'Valor alvo', 'Número que quer atingir. Ex.: 5.', true);
+      if (!String(g.unit || '').trim()) add('unidade', 'Unidade', 'Ex.: clientes, livros, vídeos.', true);
+      if (!(num(g.currentVal) > 0)) add('valorAtual', 'Valor atual', 'Onde você está hoje.', false);
+    } else if (kind === 'habit') {
+      if (!String(g.leadAction || '').trim()) add('acaoSemanal', 'Ação semanal', 'O que você faz toda semana (o que controla).', true);
+      if (!(num(g.leadPerWeek) > 0)) add('vezesPorSemana', 'Vezes por semana', 'Meta de frequência semanal (1 a 14).', true);
+    } else {
+      if (!(g.milestones || []).length) add('marcos', 'Marcos / submetas', 'Quebre em passos pequenos e verificáveis.', true, 'atelier_meta_marco');
+      if (!String(g.leadAction || '').trim()) add('acaoSemanal', 'Ação semanal', 'O que você faz toda semana para avançar.', true);
+      if (!(num(g.leadPerWeek) > 0)) add('vezesPorSemana', 'Vezes por semana', 'Meta de frequência semanal (1 a 14).', false);
+    }
+    if (kind !== 'habit' && String(g.leadAction || '').trim() && !(num(g.leadPerWeek) > 0)) add('vezesPorSemana', 'Vezes por semana', 'Quantas vezes por semana a ação deve acontecer?', false);
+    if (!(g.projectIds || []).length && !(g.taskIds || []).length) add('vinculos', 'Vínculos', 'Ligue a meta a um projeto ou tarefa para aproximar a execução.', false, 'atelier_meta_vinculo');
+    return out;
+  }
+  function goalOut(g) {
+    if (!g) return null;
+    var s = getS() || {};
+    var now = new Date();
+    var today = todayStr();
+    var prog = (typeof goalProgress === 'function') ? goalProgress(g, now) : { pct: num(g.p) || 0, mode: 'manual', label: (num(g.p) || 0) + '%', sublabel: '', remaining: 0, monthlyPace: 0, milestonesDone: 0, milestonesTotal: 0 };
+    var clar = (typeof goalClarity === 'function') ? goalClarity(g) : { score: 0, max: 5, items: [] };
+    var yr = (typeof goalEffectiveYear === 'function') ? goalEffectiveYear(g) : g.year;
+    var cons = (typeof goalWeeklyConsistency === 'function') ? goalWeeklyConsistency(g, 6) : null;
+    var gById = {}, pMap = {}, skMap = {}, tMap = {};
+    aliveArr(s.goals || []).forEach(function (x) { gById[x.id] = x; });
+    aliveArr(s.projects || []).forEach(function (p) { pMap[p.id] = p; });
+    aliveArr(s.skills || []).forEach(function (k) { skMap[k.id] = k; });
+    aliveArr(s.tasks || []).forEach(function (t) { tMap[t.id] = t; });
+    var ms = (g.milestones || []).slice().sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
+    var msOut = ms.map(function (m, i) {
+      return { id: m.id, titulo: m.t || '', feito: !!m.d, prazo: m.due || '', ordem: m.order != null ? m.order : i, concluidoEm: m.doneAt ? new Date(m.doneAt).toISOString() : null, xpConcedido: !!m.xpClaimed };
+    });
+    var nextMs = msOut.filter(function (m) { return !m.feito; })[0] || null;
+    var parent = g.parentId ? gById[g.parentId] : null;
+    var submetas = aliveArr(s.goals || []).filter(function (x) { return x.parentId === g.id; }).map(function (x) {
+      var xp = (typeof goalProgress === 'function') ? goalProgress(x, now) : { pct: num(x.p) || 0 };
+      return { id: x.id, titulo: x.t || '', status: x.status || 'active', statusLabel: goalStatusLabel(x.status || 'active'), progressoPct: xp.pct };
+    });
+    var contribs = (g.contributions || []).slice().sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); }).map(function (c) { return { id: c.id, data: c.date, valor: num(c.amount) || 0, nota: c.note || '' }; });
+    var totalAportes = contribs.reduce(function (a, c) { return a + c.valor; }, 0);
+    var leadLogs = (g.leadLogs || []).slice().sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); }).map(function (l) { return { id: l.id, data: l.date, semana: l.week || '', quantidade: Math.max(1, Math.round(num(l.count) || 1)), nota: l.note || '' }; });
+    var checkins = (g.checkIns || []).slice().sort(function (a, b) { return (b.at || 0) - (a.at || 0); }).map(function (c) {
+      return { id: c.id, em: c.at ? new Date(c.at).toISOString() : null, confianca: c.confidence || 'on_track', confiancaLabel: goalConfLabel(c.confidence), progresso: c.p != null ? c.p : null, nota: c.note || '' };
+    });
+    var linkedTasks = (g.taskIds || []).map(function (id) { return tMap[id]; }).filter(Boolean).map(function (t) {
+      return { id: t.id, titulo: t.t || '', feita: !!t.done, concluidaEm: t.doneAt ? new Date(t.doneAt).toISOString() : null };
+    });
+    var linkedProjs = (g.projectIds || []).map(function (id) { return pMap[id]; }).filter(Boolean).map(function (p) { return { id: p.id, nome: p.n || '' }; });
+    var linkedSkills = (g.skillIds || []).map(function (id) { return skMap[id]; }).filter(Boolean).map(function (k) { return { id: k.id, nome: k.n || '' }; });
+    var km = goalKindById(g.kind), hm = goalHorizonById(g.horizon);
+    var diasRestantes = null;
+    if (g.due && /^\d{4}-\d{2}-\d{2}$/.test(g.due)) {
+      diasRestantes = Math.round((new Date(g.due + 'T00:00:00') - new Date(today + 'T00:00:00')) / 86400000);
+    }
+    var out = {
+      id: g.id,
+      titulo: g.t || '',
+      status: g.status || 'active',
+      statusLabel: goalStatusLabel(g.status || 'active'),
+      tipo: g.kind || 'milestone',
+      tipoLabel: km.n || km.short || g.kind || 'Marco',
+      horizonte: g.horizon || 'year',
+      horizonteLabel: hm.n || g.horizon || 'Anual',
+      ano: yr || null,
+      area: g.area || '',
+      areaNome: g.area ? areaName(g.area) : '',
+      prazo: g.due || '',
+      diasRestantes: diasRestantes,
+      foco: !!(g.pinned && g.status !== 'done' && g.status !== 'archived'),
+      confianca: g.confidence || 'on_track',
+      confiancaLabel: goalConfLabel(g.confidence || 'on_track'),
+      clareza: {
+        pontuacao: clar.score, max: clar.max || 5,
+        faltando: (clar.items || []).filter(function (x) { return !x.ok; }).map(function (x) { return x.label; }),
+        criterios: (clar.items || []).map(function (x) { return { chave: x.key, ok: !!x.ok, rotulo: x.label }; })
+      },
+      progresso: {
+        pct: prog.pct, modo: prog.mode, rotulo: prog.label, subrotulo: prog.sublabel,
+        restante: prog.remaining, ritmoMensal: prog.monthlyPace,
+        marcosFeitos: prog.milestonesDone, marcosTotal: prog.milestonesTotal
+      },
+      resultado: g.outcome || '',
+      obstaculo: g.obstacle || '',
+      planoSeEntao: g.ifThen || '',
+      alvo: num(g.targetVal) || 0,
+      atual: num(g.currentVal) || 0,
+      unidade: g.unit || '',
+      moeda: g.currency || 'BRL',
+      link: g.url || '',
+      acaoSemanal: g.leadAction || '',
+      vezesPorSemana: Math.round(num(g.leadPerWeek) || 0),
+      estaSemana: (typeof goalWeekLeadCount === 'function') ? goalWeekLeadCount(g) : 0,
+      consistencia: cons ? {
+        acertos: cons.hitCount, total: cons.total, sequencia: cons.streak, meta: cons.target,
+        serie: cons.series.map(function (x) { return { semana: x.week, feito: x.count, meta: x.target, bateu: x.hit, atual: x.isCurrent }; })
+      } : null,
+      registrosSemanais: leadLogs,
+      marcos: msOut,
+      proximoMarco: nextMs,
+      submetas: submetas,
+      metaPai: parent ? { id: parent.id, titulo: parent.t || '' } : null,
+      projetos: linkedProjs,
+      habilidades: linkedSkills,
+      tarefas: linkedTasks,
+      aportes: contribs,
+      totalAportes: totalAportes,
+      checkins: checkins,
+      criadaEm: g.createdAt ? new Date(g.createdAt).toISOString() : null,
+      atualizadaEm: g.updatedAt ? new Date(g.updatedAt).toISOString() : null,
+      concluidaEm: g.completedAt ? new Date(g.completedAt).toISOString() : null,
+      xpConcedido: !!g.xpClaimed,
+      xpConclusao: (typeof goalCompletionXp === 'function') ? goalCompletionXp(g) : null
+    };
+    out.camposFaltando = goalMissingFields(g);
+    out.sugestoesPreenchimento = out.camposFaltando.filter(function (x) { return !x.essencial; }).map(function (x) { return x.campo; });
+    return out;
+  }
+  function parseGoalMilestonesInput(v) {
+    var raw = v;
+    if (typeof raw === 'string') raw = raw.split(/\r?\n|;/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (!raw) return { items: [] };
+    if (!Array.isArray(raw)) return { error: 'Marcos devem ser uma lista ou texto com um marco por linha.' };
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      var it = raw[i], title = '', done = false, due = '', doneAt = null, id = '', xpClaimed = false, order = i;
+      if (typeof it === 'string') title = it.trim();
+      else if (it && typeof it === 'object') {
+        title = String(it.titulo != null ? it.titulo : (it.t != null ? it.t : (it.title != null ? it.title : (it.nome != null ? it.nome : '')))).trim();
+        var bv = it.feito != null ? it.feito : (it.done != null ? it.done : it.d);
+        done = boolArg(bv) === true;
+        var dv = it.prazo != null ? it.prazo : it.due;
+        if (dv != null && String(dv).trim() !== '') { due = parseDateArg(dv); if (!due) return { error: 'Prazo inválido no marco ' + (i + 1) + '.' }; }
+        id = it.id ? String(it.id) : '';
+        doneAt = done ? (Number(it.doneAt) || Date.now()) : null;
+        xpClaimed = !!it.xpClaimed;
+        if (it.ordem != null || it.order != null) { var o = parseInt(it.ordem != null ? it.ordem : it.order, 10); if (isFinite(o)) order = o; }
+      } else return { error: 'Marco inválido na posição ' + (i + 1) + '.' };
+      if (!title) return { error: 'Marco sem título na posição ' + (i + 1) + '.' };
+      out.push({ id: id || newId('ms'), t: title, d: done, due: due, order: order, doneAt: doneAt, xpClaimed: xpClaimed });
+    }
+    return { items: out };
+  }
+  function applyGoalFields(g, p, opts) {
+    opts = opts || {};
+    p = p || {};
+    var s = getS();
+    var has = function (k) { return Object.prototype.hasOwnProperty.call(p, k) && p[k] !== undefined; };
+    var firstVal = function (keys) { for (var i = 0; i < keys.length; i++) { if (has(keys[i])) return { found: true, key: keys[i], value: p[keys[i]] }; } return { found: false }; };
+    var f;
+
+    f = firstVal(['titulo', 'title', 't', 'nome', 'name']);
+    if (f.found) {
+      var tt = String(f.value == null ? '' : f.value).trim();
+      if (!tt) return { code: 'invalid_args', message: 'O título da meta não pode ficar vazio.' };
+      if (tt.length > 200) return { code: 'invalid_args', message: 'Título da meta excede 200 caracteres.' };
+      g.t = tt;
+    } else if (opts.requireTitle) return { code: 'invalid_args', message: 'Informe titulo.' };
+
+    f = firstVal(['tipo', 'kind', 'type']);
+    if (f.found) {
+      var kd = normGoalKindArg(f.value);
+      if (!kd) return { code: 'invalid_args', message: 'Tipo inválido: ' + f.value + '. Use milestone (marco/projeto), purchase (compra), numeric (numérica), habit (hábito) ou learning (estudo).' };
+      g.kind = kd;
+    }
+    f = firstVal(['horizonte', 'horizon', 'prazoTipo']);
+    if (f.found) {
+      var hd = normGoalHorizonArg(f.value);
+      if (!hd) return { code: 'invalid_args', message: 'Horizonte inválido: ' + f.value + '. Use sprint (curto prazo), quarter (90 dias), year (anual) ou multi (longo prazo).' };
+      g.horizon = hd;
+    }
+    f = firstVal(['ano', 'year', 'targetYear', 'anoAlvo']);
+    if (f.found) {
+      if (f.value === '' || f.value === null) g.year = null;
+      else {
+        var yv = Number(String(f.value).replace(/[^\d]/g, ''));
+        if (!isFinite(yv) || yv < 2020 || yv > 2100) return { code: 'invalid_args', message: 'Ano inválido: ' + f.value + '. Use um ano entre 2020 e 2100.' };
+        g.year = Math.round(yv);
+      }
+    }
+    f = firstVal(['area', 'área']);
+    if (f.found) {
+      var rawArea = f.value == null ? '' : String(f.value).trim();
+      if (!rawArea) g.area = '';
+      else {
+        var aid = resolveAreaArg(rawArea);
+        if (aid === null) {
+          var areaNames = ((s && s.areas) || []).filter(function (a) { return !a.archived; }).map(function (a) { return a.n || a.id; });
+          return { code: 'invalid_args', message: 'Área não encontrada: ' + rawArea + '. Áreas disponíveis: ' + areaNames.join(', ') };
+        }
+        g.area = aid;
+      }
+    }
+    f = firstVal(['prazo', 'due', 'dataLimite']);
+    if (f.found) {
+      if (f.value === '' || f.value === null) g.due = '';
+      else {
+        var pd = parseDateArg(f.value);
+        if (!pd) return { code: 'invalid_args', message: 'Prazo inválido: ' + f.value + '. Use YYYY-MM-DD, dd/mm/aaaa, hoje, amanha, +Nd, +Ns ou +Nm.' };
+        g.due = pd;
+      }
+    }
+    f = firstVal(['resultado', 'resultadoDesejado', 'outcome', 'porQue', 'porque']);
+    if (f.found) g.outcome = String(f.value == null ? '' : f.value).trim();
+    f = firstVal(['obstaculo', 'obstacle']);
+    if (f.found) g.obstacle = String(f.value == null ? '' : f.value).trim();
+    f = firstVal(['planoSeEntao', 'plano', 'seEntao', 'ifThen']);
+    if (f.found) g.ifThen = String(f.value == null ? '' : f.value).trim();
+    f = firstVal(['valorAlvo', 'alvo', 'targetVal', 'target']);
+    if (f.found) {
+      var tv = numArg(f.value);
+      if (!isFinite(tv) || tv < 0) return { code: 'invalid_args', message: 'valorAlvo inválido: use um número >= 0.' };
+      g.targetVal = tv;
+    }
+    f = firstVal(['valorAtual', 'atual', 'currentVal', 'current', 'guardado', 'valorGuardado']);
+    if (f.found) {
+      var cv = numArg(f.value);
+      if (!isFinite(cv) || cv < 0) return { code: 'invalid_args', message: 'valorAtual inválido: use um número >= 0.' };
+      g.currentVal = cv;
+    }
+    f = firstVal(['unidade', 'unit']);
+    if (f.found) g.unit = String(f.value == null ? '' : f.value).trim();
+    f = firstVal(['moeda', 'currency']);
+    if (f.found) {
+      var cur = String(f.value || '').trim().toUpperCase();
+      if (!cur || typeof CURRENCIES === 'undefined' || !CURRENCIES[cur]) return { code: 'invalid_args', message: 'Moeda inválida: ' + f.value + '. Use BRL, USD, EUR etc.' };
+      g.currency = cur;
+    }
+    f = firstVal(['link', 'url']);
+    if (f.found) {
+      var u = String(f.value == null ? '' : f.value).trim();
+      if (u && !/^https?:\/\//i.test(u)) return { code: 'invalid_args', message: 'Link inválido: use uma URL começando com http:// ou https://.' };
+      g.url = u;
+    }
+    f = firstVal(['acaoSemanal', 'actionSemanal', 'leadAction', 'indicadorSemanal']);
+    if (f.found) g.leadAction = String(f.value == null ? '' : f.value).trim();
+    f = firstVal(['vezesPorSemana', 'vezes', 'frequenciaSemanal', 'leadPerWeek', 'vezesSemana']);
+    if (f.found) {
+      var lw = numArg(f.value);
+      if (!isFinite(lw) || lw < 0 || lw > 14) return { code: 'invalid_args', message: 'vezesPorSemana deve ser um número entre 0 e 14.' };
+      g.leadPerWeek = Math.round(lw);
+    }
+    f = firstVal(['metaPai', 'pai', 'parentId', 'parent', 'metaMaior']);
+    if (f.found) {
+      var pv = f.value == null ? '' : String(f.value).trim();
+      if (!pv) g.parentId = '';
+      else {
+        var pg = findGoal(pv);
+        if (!pg) return { code: 'invalid_args', message: 'Meta maior não encontrada: ' + pv + '.' };
+        if (pg.id === g.id) return { code: 'invalid_args', message: 'Uma meta não pode ser pai dela mesma.' };
+        if (opts.isCreate) { /* sem ciclo possível antes de existir; ainda assim valida cadeia */ }
+        var curP = pg.parentId, guard = 0;
+        while (curP && guard < 50) {
+          if (curP === g.id) return { code: 'invalid_args', message: 'Ciclo de metas: a meta escolhida como pai já é submeta desta meta.' };
+          var nx = aliveArr((s && s.goals) || []).find(function (x) { return x.id === curP; });
+          curP = nx ? nx.parentId : '';
+          guard++;
+        }
+        g.parentId = pg.id;
+      }
+    }
+    f = firstVal(['confianca', 'confidence']);
+    if (f.found) {
+      var cf = normGoalConfArg(f.value);
+      if (!cf) return { code: 'invalid_args', message: 'Confiança inválida: ' + f.value + '. Use on_track (no trilho), risk (atenção) ou off (travada).' };
+      g.confidence = cf;
+    }
+    f = firstVal(['foco', 'pinned', 'fixada', 'pin']);
+    if (f.found) {
+      var pn = boolArg(f.value);
+      if (pn === null) return { code: 'invalid_args', message: 'foco deve ser true/false (sim/não).' };
+      if (pn && g.status !== 'done' && g.status !== 'archived' && !g.pinned) {
+        var pinnedCount = aliveArr((s && s.goals) || []).filter(function (x) { return x.id !== g.id && x.pinned && x.status !== 'done' && x.status !== 'archived'; }).length;
+        if (pinnedCount >= 3) return { code: 'focus_limit', message: 'Máximo de 3 metas em foco (ciência: menos metas = mais execução). Desafixe uma antes.' };
+      }
+      g.pinned = !!(pn && g.status !== 'done' && g.status !== 'archived');
+    }
+    f = firstVal(['progresso', 'progress', 'p']);
+    if (f.found) {
+      var pv2 = numArg(f.value);
+      if (!isFinite(pv2) || pv2 < 0 || pv2 > 100) return { code: 'invalid_args', message: 'progresso deve ser um número entre 0 e 100.' };
+      g.p = Math.max(0, Math.min(100, Math.round(pv2)));
+    }
+    var parseIdList = function (v) {
+      if (v == null) return [];
+      if (Array.isArray(v)) return v;
+      return String(v).split(/[,;\n]/).map(function (x) { return x.trim(); }).filter(Boolean);
+    };
+    f = firstVal(['projetos', 'projectIds', 'projetoIds']);
+    if (f.found) {
+      var plist = parseIdList(f.value); var pids = [];
+      for (var i = 0; i < plist.length; i++) {
+        var pid = resolveProj(plist[i]);
+        if (!pid) return { code: 'invalid_args', message: 'Projeto não encontrado: ' + plist[i] + '.' };
+        if (pids.indexOf(pid) < 0) pids.push(pid);
+      }
+      g.projectIds = pids;
+    }
+    f = firstVal(['habilidades', 'skillIds', 'habilidadeIds']);
+    if (f.found) {
+      var slist = parseIdList(f.value); var sids = [];
+      for (var j = 0; j < slist.length; j++) {
+        var sk = resolveSkillArg(slist[j]);
+        if (!sk) return { code: 'invalid_args', message: 'Habilidade não encontrada: ' + slist[j] + '.' };
+        if (sids.indexOf(sk.id) < 0) sids.push(sk.id);
+      }
+      g.skillIds = sids;
+    }
+    f = firstVal(['tarefas', 'taskIds', 'tarefasVinculadas', 'tarefaIds']);
+    if (f.found) {
+      var tlist = parseIdList(f.value); var tids = [];
+      for (var k = 0; k < tlist.length; k++) {
+        var ft = findTask(tlist[k]);
+        if (!ft) return { code: 'invalid_args', message: 'Tarefa não encontrada: ' + tlist[k] + '.' };
+        if (tids.indexOf(ft.id) < 0) tids.push(ft.id);
+      }
+      g.taskIds = tids;
+    }
+    var mf = firstVal(['marcos', 'milestones']);
+    var mt = firstVal(['marcosTexto', 'primeirosMarcos', 'marcosIniciais']);
+    if (mf.found || mt.found) {
+      if (opts.isCreate || opts.replaceMilestones) {
+        var parsed = parseGoalMilestonesInput(mf.found ? mf.value : mt.value);
+        if (parsed.error) return { code: 'invalid_args', message: parsed.error };
+        g.milestones = parsed.items;
+      } else {
+        return { code: 'invalid_args', message: 'Para alterar marcos use marcoMeta (adicionar, concluir, reabrir, alternar, editar, excluir, mover) ou envie substituirMarcos:true para trocar a lista inteira.' };
+      }
+    }
+    return null;
+  }
+
+  /* ---- leitura de metas ---- */
+  function filterGoals(args) {
+    args = args || {};
+    var s = getS();
+    var rawGoals = aliveArr((s && s.goals) || []);
+    var goals = rawGoals.map(function (g) { return (typeof normalizeGoal === 'function') ? normalizeGoal(g) : g; }).filter(Boolean);
+    var stRaw = args.status != null ? args.status : (args.escopo != null ? args.escopo : (args.scope != null ? args.scope : 'active'));
+    var st = normLoose(stRaw);
+    if (!st) st = 'active';
+    if (['ativas', 'ativa', 'active', 'andamento', 'emandamento', 'abertas'].indexOf(st) >= 0) st = 'active';
+    else if (['concluidas', 'concluida', 'concluidos', 'done'].indexOf(st) >= 0) st = 'done';
+    else if (['pausadas', 'pausada', 'paused'].indexOf(st) >= 0) st = 'paused';
+    else if (['arquivadas', 'arquivada', 'archived'].indexOf(st) >= 0) st = 'archived';
+    else if (['todas', 'todos', 'all', 'tudo'].indexOf(st) >= 0) st = 'all';
+    else return { error: err('invalid_args', 'status/escopo inválido: ' + stRaw + '. Use active (ativas + pausadas), paused, done, archived ou all.') };
+    if (st === 'active') goals = goals.filter(function (g) { return g.status === 'active' || g.status === 'paused'; });
+    else if (st !== 'all') goals = goals.filter(function (g) { return g.status === st; });
+
+    if (args.ano != null && args.ano !== '' && normLoose(args.ano) !== 'all' && normLoose(args.ano) !== 'todos' && normLoose(args.ano) !== 'todas') {
+      var ya = normLoose(args.ano);
+      if (ya === 'none' || ya === 'semano' || ya === 'sem') goals = goals.filter(function (g) { return !goalEffectiveYear(g); });
+      else { var yn = parseInt(args.ano, 10); goals = goals.filter(function (g) { return Number(goalEffectiveYear(g)) === yn; }); }
+    }
+    if (args.tipo != null && args.tipo !== '' && normLoose(args.tipo) !== 'all' && normLoose(args.tipo) !== 'todos' && normLoose(args.tipo) !== 'todas') {
+      var kk = normGoalKindArg(args.tipo);
+      if (!kk) return { error: err('invalid_args', 'tipo inválido: ' + args.tipo) };
+      goals = goals.filter(function (g) { return g.kind === kk; });
+    }
+    if (args.horizonte != null && args.horizonte !== '' && normLoose(args.horizonte) !== 'all' && normLoose(args.horizonte) !== 'todos' && normLoose(args.horizonte) !== 'todas') {
+      var hh = normGoalHorizonArg(args.horizonte);
+      if (!hh) return { error: err('invalid_args', 'horizonte inválido: ' + args.horizonte) };
+      goals = goals.filter(function (g) { return g.horizon === hh; });
+    }
+    if (args.area != null && args.area !== '' && normLoose(args.area) !== 'all' && normLoose(args.area) !== 'todas') {
+      var aid = resolveAreaArg(args.area);
+      if (aid === null) return { error: err('invalid_args', 'Área não encontrada: ' + args.area) };
+      goals = goals.filter(function (g) { return g.area === aid; });
+    }
+    if (args.confianca != null && args.confianca !== '') {
+      var cf = normGoalConfArg(args.confianca);
+      if (!cf) return { error: err('invalid_args', 'confianca inválida: ' + args.confianca) };
+      goals = goals.filter(function (g) { return (g.confidence || 'on_track') === cf; });
+    }
+    if (args.foco != null) {
+      var fb = boolArg(args.foco);
+      if (fb !== null) goals = goals.filter(function (g) { return (!!g.pinned && g.status !== 'done' && g.status !== 'archived') === fb; });
+    }
+    if (args.pai != null && args.pai !== '') {
+      var pg = findGoal(args.pai);
+      goals = pg ? goals.filter(function (g) { return g.parentId === pg.id; }) : [];
+    }
+    var q = normLoose(args.texto || args.q || args.busca || args.buscar || '');
+    if (q) {
+      goals = goals.filter(function (g) {
+        var hay = normLoose([g.t, g.outcome, g.obstacle, g.ifThen, g.leadAction, g.unit, g.area ? areaName(g.area) : '', g.id, String(goalEffectiveYear(g) || '')].join(' '));
+        return hay.indexOf(q) >= 0;
+      });
+    }
+    if (boolArg(args.comLacunas) === true) {
+      goals = goals.filter(function (g) { return goalMissingFields(g).some(function (x) { return x.essencial; }); });
+    }
+    goals.sort(function (a, b) {
+      var pa = (a.pinned && a.status !== 'done' && a.status !== 'archived') ? 0 : 1;
+      var pb = (b.pinned && b.status !== 'done' && b.status !== 'archived') ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return String(a.t || '').localeCompare(String(b.t || ''), 'pt-BR');
+    });
+    return { goals: goals, status: st };
+  }
+  function goalsResumo(list) {
+    var r = { total: list.length, ativas: 0, pausadas: 0, concluidas: 0, arquivadas: 0, noTrilho: 0, atencao: 0, travadas: 0, comLacunas: 0, focadas: 0, marcosTotal: 0, marcosFeitos: 0, acaoSemanalFeita: 0, acaoSemanalMeta: 0, clarezaMedia: 0 };
+    var sumClar = 0;
+    list.forEach(function (m) {
+      if (m.status === 'active') r.ativas++; else if (m.status === 'paused') r.pausadas++; else if (m.status === 'done') r.concluidas++; else if (m.status === 'archived') r.arquivadas++;
+      if (m.status === 'active' || m.status === 'paused') {
+        if (m.confianca === 'on_track') r.noTrilho++; else if (m.confianca === 'risk') r.atencao++; else r.travadas++;
+        r.acaoSemanalFeita += m.estaSemana || 0;
+        r.acaoSemanalMeta += m.vezesPorSemana || 0;
+        if (m.foco) r.focadas++;
+      }
+      if (m.camposFaltando && m.camposFaltando.some(function (x) { return x.essencial; })) r.comLacunas++;
+      sumClar += m.clareza ? m.clareza.pontuacao : 0;
+      (m.marcos || []).forEach(function (ms) { r.marcosTotal++; if (ms.feito) r.marcosFeitos++; });
+    });
+    r.clarezaMedia = list.length ? Math.round((sumClar / list.length) * 10) / 10 : 0;
+    return r;
+  }
+  function metasListData(args) {
+    args = args || {};
+    var flt = filterGoals(args);
+    if (flt.error) return flt.error;
+    var out = flt.goals.map(goalOut);
+    var resumo = goalsResumo(out);
+    var lim = clampLimit(args);
+    var off = Math.max(0, parseInt(args.offset, 10) || 0);
+    var slice = out.slice(off, off + lim);
+    return ok('metas', {
+      total: out.length, count: slice.length, offset: off, truncated: off + slice.length < out.length,
+      filtros: { status: flt.status, ano: args.ano != null ? args.ano : null, tipo: args.tipo || null, horizonte: args.horizonte || null, area: args.area || null, texto: args.texto || args.q || null },
+      resumo: resumo, metas: slice
+    });
+  }
+  function metasResumoData(args) {
+    args = args || {};
+    var a = Object.assign({}, args);
+    if (a.status == null && a.escopo == null && a.scope == null) a.status = 'all';
+    var flt = filterGoals(a);
+    if (flt.error) return flt.error;
+    var out = flt.goals.map(goalOut);
+    var atencao = out.filter(function (m) { return (m.status === 'active' || m.status === 'paused' || m.status === 'done') && (m.confianca !== 'on_track' || (m.diasRestantes != null && m.diasRestantes < 0 && m.status !== 'done') || (m.camposFaltando || []).some(function (x) { return x.essencial; })); }).map(function (m) {
+      var motivos = [];
+      if (m.status !== 'done' && m.confianca !== 'on_track') motivos.push('confiança: ' + m.confiancaLabel);
+      if (m.status !== 'done' && m.diasRestantes != null && m.diasRestantes < 0) motivos.push('prazo vencido há ' + (-m.diasRestantes) + ' dia(s)');
+      var ess = (m.camposFaltando || []).filter(function (x) { return x.essencial; }).map(function (x) { return x.campo; });
+      if (ess.length) motivos.push('campos essenciais faltando: ' + ess.join(', '));
+      return { id: m.id, titulo: m.titulo, status: m.status, motivos: motivos };
+    });
+    return ok('resumoMetas', { total: out.length, resumo: goalsResumo(out), atencao: atencao });
+  }
+  function lacunasMetasData(args) {
+    args = args || {};
+    var a = Object.assign({}, args);
+    if (a.status == null && a.escopo == null && a.scope == null) a.status = 'active';
+    var flt = filterGoals(a);
+    if (flt.error) return flt.error;
+    var list = flt.goals.map(goalOut).map(function (m) {
+      var essenciais = (m.camposFaltando || []).filter(function (x) { return x.essencial; });
+      var opcionais = (m.camposFaltando || []).filter(function (x) { return !x.essencial; });
+      return { id: m.id, titulo: m.titulo, status: m.status, clareza: m.clareza.pontuacao, totalLacunas: (m.camposFaltando || []).length, essenciais: essenciais, opcionais: opcionais };
+    }).filter(function (m) { return m.totalLacunas > 0; });
+    return ok('lacunasMetas', {
+      total: list.length, metasComLacunas: list.length,
+      metas: list,
+      comoPreencher: 'Para cada meta, chame atelier_meta_editar com o id e os campos (ex.: resultado, obstaculo, planoSeEntao, prazo, area, valorAlvo, unidade, acaoSemanal, vezesPorSemana, link). Para marcos use atelier_meta_marco; para vínculos use atelier_meta_vinculo. Campos essenciais primeiro.'
+    });
+  }
+  function goalsReportData(args) {
+    args = args || {};
+    var scRaw = normLoose(args.escopo != null ? args.escopo : (args.scope != null ? args.scope : (args.status != null ? args.status : 'active')));
+    var sc = 'active';
+    if (['done', 'concluidas', 'concluida', 'concluidos'].indexOf(scRaw) >= 0) sc = 'done';
+    else if (['all', 'todas', 'todos', 'tudo'].indexOf(scRaw) >= 0) sc = 'all';
+    var fmt = normLoose(args.formato || args.format || 'md');
+    var md = (typeof goalsReportMarkdown === 'function') ? goalsReportMarkdown(sc) : '';
+    var metas = (typeof goalsReportScopeGoals === 'function') ? goalsReportScopeGoals(sc).map(goalOut) : [];
+    var fname = (typeof goalsReportFilename === 'function') ? goalsReportFilename(sc) : ('atelier-metas-' + sc + '.md');
+    var resumo = goalsResumo(metas);
+    if (['json', 'dados', 'data'].indexOf(fmt) >= 0) {
+      return ok('relatorioMetas', { escopo: sc, formato: 'json', nomeArquivo: fname, total: metas.length, resumo: resumo, metas: metas });
+    }
+    return ok('relatorioMetas', { escopo: sc, formato: 'markdown', nomeArquivo: fname, total: metas.length, resumo: resumo, markdown: md });
+  }
+
+  /* ---- escrita de metas ---- */
+  function wCriarMeta(args) {
+    var b = beginWrite('criarMeta', args); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
+    var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
+    s.goals = Array.isArray(s.goals) ? s.goals : [];
+    var input = Object.assign({}, args);
+    var tplKey = args.modelo || args.template || args.model;
+    if (tplKey) {
+      var tpl = goalTemplateDefaults(tplKey, new Date().getFullYear());
+      if (!tpl) return err('invalid_args', 'Modelo desconhecido: ' + tplKey + '. Use purchase, quarter, habit ou career.', { modelos: ['purchase', 'quarter', 'habit', 'career'] });
+      var merged = Object.assign({}, tpl);
+      Object.keys(args).forEach(function (k) { if (args[k] !== undefined) merged[k] = args[k]; });
+      if (args.titulo === undefined) {
+        if (args.title !== undefined) merged.titulo = args.title;
+        else if (args.t !== undefined) merged.titulo = args.t;
+        else if (args.nome !== undefined) merged.titulo = args.nome;
+      }
+      input = merged;
+    }
+    if (input.ano === undefined && input.year === undefined && input.targetYear === undefined && input.anoAlvo === undefined) input.ano = new Date().getFullYear();
+    var titleRaw = input.titulo != null ? input.titulo : (input.title != null ? input.title : (input.t != null ? input.t : (input.nome != null ? input.nome : '')));
+    var title = String(titleRaw == null ? '' : titleRaw).trim();
+    if (!title) return err('invalid_args', 'criarMeta exige titulo.');
+    if (title.length > 200) return err('invalid_args', 'Título da meta excede 200 caracteres.');
+    var allowDup = boolArg(input.permitirDuplicada) === true;
+    if (!allowDup) {
+      var dup = aliveArr(s.goals).find(function (g) { return normTitle(g.t) === normTitle(title) && g.status !== 'archived'; });
+      if (dup) return err('duplicate_goal', 'Já existe uma meta com esse título: ' + dup.t + ' (' + dup.id + '). Use editarMeta para alterá-la ou envie permitirDuplicada:true.', { id: dup.id });
+    }
+    var g = (typeof mkGoal === 'function') ? mkGoal({ t: title }) : { id: newId('g'), t: title, p: 0, due: '', kind: 'milestone', horizon: 'year', year: null, area: '', status: 'active', pinned: false, outcome: '', obstacle: '', ifThen: '', targetVal: 0, currentVal: 0, unit: '', currency: 'BRL', url: '', contributions: [], leadAction: '', leadPerWeek: 0, leadLogs: [], milestones: [], projectIds: [], skillIds: [], taskIds: [], parentId: '', confidence: 'on_track', checkIns: [], completedAt: null, xpClaimed: false, order: 0, deletedAt: null, createdAt: Date.now(), updatedAt: Date.now() };
+    var e = applyGoalFields(g, input, { isCreate: true, requireTitle: true });
+    if (e) return err(e.code || 'invalid_args', e.message);
+    if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g);
+    touchGoal(g);
+    g.order = aliveArr(s.goals).length;
+    s.goals.push(g);
+    return finishWrite('criarMeta', b.operationId, 'goals', g.id, null, captureXp(s), { meta: goalOut(g) });
+  }
+  function wEditarMeta(args) {
+    var b = beginWrite('editarMeta', args); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
+    var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
+    var f = needGoal(args); if (f.error) return f.error;
+    var g = f.goal, before = clone(g), xpB = captureXp(s);
+    var patch = (args.campos && typeof args.campos === 'object' && !Array.isArray(args.campos)) ? args.campos : ((args.patch && typeof args.patch === 'object' && !Array.isArray(args.patch)) ? args.patch : args);
+    var rep = boolArg(args.substituirMarcos) === true;
+    var e = applyGoalFields(g, patch, { replaceMilestones: rep });
+    if (e) { restoreGoal(g, before); return err(e.code || 'invalid_args', e.message, e.id ? { id: e.id } : null); }
+    if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g);
+    touchGoal(g);
+    return finishWrite('editarMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g) });
+  }
+  function wStatusMeta(args) {
+    var b = beginWrite('statusMeta', args); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
+    var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
+    var f = needGoal(args); if (f.error) return f.error;
+    var g = f.goal, before = clone(g), xpB = captureXp(s);
+    var acaoRaw = args.acao != null ? args.acao : (args.action != null ? args.action : (args.operacao != null ? args.operacao : args.status));
+    var a = normOp(acaoRaw);
+    var now = Date.now();
+    var dedupe = function (data) {
+      if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g);
+      touchGoal(g);
+      return finishWrite('statusMeta', b.operationId, 'goals', g.id, before, xpB, Object.assign({ meta: goalOut(g), acao: a, deduped: true }, data || {}));
+    };
+    if (['concluir', 'concluirmeta', 'done', 'complete', 'finalizar', 'marcarconcluida', 'concluida'].indexOf(a) >= 0) {
+      if (g.status === 'done') return dedupe({ note: 'Meta já estava concluída; XP não foi concedido de novo.' });
+      g.status = 'done'; g.pinned = false; g.p = 100; g.completedAt = now; g.deletedAt = null;
+      if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g);
+      var xpRes = { awarded: false, xp: 0, leveledUp: false, prevLv: 0, newLv: 0 };
+      try { if (typeof awardGoalXp === 'function') xpRes = awardGoalXp(g) || xpRes; } catch (e) {}
+      touchGoal(g);
+      return finishWrite('statusMeta', b.operationId, 'goals', g.id, before, xpB, {
+        meta: goalOut(g), acao: 'concluir',
+        xp: { concedido: !!xpRes.awarded, pontos: xpRes.xp || 0, subiuNivel: !!xpRes.leveledUp, nivelAnterior: xpRes.prevLv || null, nivelNovo: xpRes.newLv || null }
+      });
+    }
+    if (['reabrir', 'reabrirmeta', 'reopen', 'reativar', 'ativar'].indexOf(a) >= 0) {
+      if (g.status === 'active') return dedupe({ note: 'Meta já estava ativa.' });
+      g.status = 'active'; g.completedAt = null; g.deletedAt = null;
+      if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g);
+      touchGoal(g);
+      return finishWrite('statusMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), acao: 'reabrir' });
+    }
+    if (['pausar', 'pausarmeta', 'pause', 'pausada'].indexOf(a) >= 0) {
+      if (g.status === 'done') return err('invalid_state', 'Meta concluída: use reabrir antes de pausar.');
+      if (g.status === 'archived') return err('invalid_state', 'Meta arquivada: use restaurar antes de pausar.');
+      if (g.status === 'paused') return dedupe({ note: 'Meta já estava pausada.' });
+      g.status = 'paused'; g.pinned = false; touchGoal(g);
+      return finishWrite('statusMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), acao: 'pausar' });
+    }
+    if (['retomar', 'retomarmeta', 'resume', 'despausar', 'continuar'].indexOf(a) >= 0) {
+      if (g.status === 'done') return err('invalid_state', 'Meta concluída: use reabrir.');
+      if (g.status === 'archived') return err('invalid_state', 'Meta arquivada: use restaurar.');
+      if (g.status === 'active') return dedupe({ note: 'Meta já estava ativa.' });
+      g.status = 'active'; touchGoal(g);
+      return finishWrite('statusMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), acao: 'retomar' });
+    }
+    if (['arquivar', 'arquivarmeta', 'archive', 'arquivada'].indexOf(a) >= 0) {
+      if (g.status === 'archived') return dedupe({ note: 'Meta já estava arquivada.' });
+      g.status = 'archived'; g.pinned = false; touchGoal(g);
+      return finishWrite('statusMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), acao: 'arquivar' });
+    }
+    if (['restaurar', 'restaurarmeta', 'restore', 'desarquivar', 'unarchive'].indexOf(a) >= 0) {
+      if (g.status !== 'archived') return dedupe({ note: 'Meta não estava arquivada.' });
+      g.status = 'active'; g.completedAt = null;
+      if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g);
+      touchGoal(g);
+      return finishWrite('statusMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), acao: 'restaurar' });
+    }
+    if (['fixar', 'fixarmeta', 'pin', 'focar', 'foco'].indexOf(a) >= 0) {
+      if (g.status === 'done') return err('invalid_state', 'Meta concluída não entra no foco: reabra antes.');
+      if (g.status === 'archived') return err('invalid_state', 'Meta arquivada não entra no foco: restaure antes.');
+      if (g.pinned) return dedupe({ note: 'Meta já estava em foco.' });
+      var pinnedCount = aliveArr(s.goals).filter(function (x) { return x.id !== g.id && x.pinned && x.status !== 'done' && x.status !== 'archived'; }).length;
+      if (pinnedCount >= 3) return err('focus_limit', 'Máximo de 3 metas em foco (ciência: menos metas = mais execução). Desafixe uma meta antes.');
+      g.pinned = true; touchGoal(g);
+      return finishWrite('statusMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), acao: 'fixar' });
+    }
+    if (['desafixar', 'desafixarmeta', 'unpin', 'tirardofoco', 'removerfoco'].indexOf(a) >= 0) {
+      if (!g.pinned) return dedupe({ note: 'Meta não estava em foco.' });
+      g.pinned = false; touchGoal(g);
+      return finishWrite('statusMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), acao: 'desafixar' });
+    }
+    if (['excluir', 'excluirmeta', 'apagar', 'apagarmeta', 'deletar', 'deletarmeta', 'delete', 'remover', 'removermeta'].indexOf(a) >= 0) {
+      g.deletedAt = now; g.pinned = false; touchGoal(g);
+      return finishWrite('statusMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), acao: 'excluir', nota: 'Meta movida para a lixeira. Use desfazer com o operationId para restaurar.' });
+    }
+    return err('invalid_args', 'Ação desconhecida: ' + (acaoRaw == null ? '(vazia)' : acaoRaw) + '. Use concluir, reabrir, pausar, retomar, arquivar, restaurar, fixar, desafixar ou excluir.');
+  }
+  function findMilestone(g, ref) {
+    if (!g || !ref) return null;
+    var ms = Array.isArray(g.milestones) ? g.milestones : [];
+    var raw = String(ref).trim();
+    var byId = ms.find(function (m) { return m && m.id === raw; });
+    if (byId) return byId;
+    var nt = normTitle(raw);
+    var exact = ms.filter(function (m) { return m && normTitle(m.t) === nt; });
+    if (exact.length) return exact[0];
+    var pref = ms.filter(function (m) { return m && normTitle(m.t).indexOf(nt) === 0; });
+    return pref.length === 1 ? pref[0] : null;
+  }
+  function reorderMilestones(g) {
+    var ms = Array.isArray(g.milestones) ? g.milestones : (g.milestones = []);
+    ms.sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
+    ms.forEach(function (m, i) { m.order = i; });
+    return ms;
+  }
+  function createTaskFromGoal(g, title, args) {
+    args = args || {};
+    var s = getS();
+    var queue = boolArg(args.fila != null ? args.fila : (args.queue != null ? args.queue : args.paraFila)) === true;
+    var dataStr = '';
+    if (!queue && (args.data != null || args.date != null)) {
+      dataStr = parseDateArg(args.data != null ? args.data : args.date);
+      if (!dataStr) return { error: err('invalid_args', 'Data inválida para a tarefa. Use YYYY-MM-DD, dd/mm/aaaa, hoje, amanha, +Nd, +7d etc.') };
+    }
+    var prRaw = args.prioridade != null ? args.prioridade : (args.pr != null ? args.pr : 1);
+    var pr = parseInt(prRaw, 10); if (!isFinite(pr)) pr = 1;
+    var dayIdx = (typeof todayI === 'function') ? todayI() : 0;
+    var task = null;
+    if (typeof goalCreateLinkedTask === 'function') {
+      task = goalCreateLinkedTask(g, { title: title, pr: pr, queue: queue, day: dataStr ? ((new Date(dataStr + 'T00:00:00').getDay() + 6) % 7) : dayIdx });
+    }
+    if (!task && typeof mkTask === 'function') {
+      task = mkTask(title, { area: g.area || 'Carreira', proj: (g.projectIds || [])[0] || '', skills: (g.skillIds || []).slice(0, 1), pr: pr, section: g.area === 'Pessoal' ? 'personal' : 'work', scheduled_date: dataStr || (queue ? '' : todayStr()) });
+      s.tasks.push(task);
+      g.taskIds = Array.isArray(g.taskIds) ? g.taskIds : [];
+      if (g.taskIds.indexOf(task.id) < 0) g.taskIds.push(task.id);
+    }
+    if (!task) return { error: err('mk_unavailable', 'Não foi possível criar a tarefa (mkTask/goalCreateLinkedTask indisponível).') };
+    var targetDate = queue ? '' : (dataStr || todayStr());
+    try { if (typeof setTaskDate === 'function') setTaskDate(task, targetDate); else { task.scheduled_date = targetDate; task.day = targetDate ? ((new Date(targetDate + 'T00:00:00').getDay() + 6) % 7) : null; } } catch (e) { task.scheduled_date = targetDate; }
+    touchTask(task);
+    return { task: task, targetDate: targetDate || 'fila' };
+  }
+  function wMarcoMeta(args) {
+    var b = beginWrite('marcoMeta', args); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
+    var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
+    var f = needGoal(args); if (f.error) return f.error;
+    var g = f.goal, before = clone(g), xpB = captureXp(s);
+    var ms = Array.isArray(g.milestones) ? g.milestones : (g.milestones = []);
+    var mref = args.marcoId || args.idMarco || args.milestoneId || args.marco || args.refMarco || args.tituloMarco || '';
+    var acaoRaw = args.acao != null ? args.acao : args.action;
+    var a = normOp(acaoRaw);
+    if (!a) a = mref ? 'alternar' : 'adicionar';
+    var syncAndFinish = function (data, extra) {
+      if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g);
+      touchGoal(g);
+      return finishWrite('marcoMeta', b.operationId, 'goals', g.id, before, xpB, Object.assign({ meta: goalOut(g) }, data || {}), extra || null);
+    };
+    if (['adicionar', 'add', 'novo', 'criar', 'criarmarco', 'adicionarmarco'].indexOf(a) >= 0) {
+      var title = String(args.titulo != null ? args.titulo : (args.title != null ? args.title : (args.texto != null ? args.texto : (args.t != null ? args.t : (args.nome != null ? args.nome : ''))))).trim();
+      if (!title) return err('invalid_args', 'Informe titulo para adicionar um marco.');
+      if (title.length > 200) return err('invalid_args', 'Título do marco excede 200 caracteres.');
+      var due = '';
+      if ((args.prazo != null && args.prazo !== '') || (args.due != null && args.due !== '')) {
+        var dv = args.prazo != null ? args.prazo : args.due;
+        due = parseDateArg(dv);
+        if (!due) return err('invalid_args', 'Prazo inválido para o marco: ' + dv);
+      }
+      var mk = { id: args.marcoId || newId('ms'), t: title, d: false, due: due, order: ms.length ? Math.max.apply(null, ms.map(function (m) { return m.order || 0; })) + 1 : 0, doneAt: null, xpClaimed: false };
+      ms.push(mk);
+      return syncAndFinish({ marco: { id: mk.id, titulo: mk.t, feito: false, prazo: mk.due, ordem: mk.order }, acao: 'adicionar' });
+    }
+    if (a === 'editar' || a === 'renomear' || a === 'atualizar' || a === 'editarmarco') {
+      var mE = findMilestone(g, mref); if (!mE) return err('not_found', 'Marco não encontrado: ' + (mref || '(sem referência)'));
+      var nt = args.novoTitulo != null ? args.novoTitulo : (args.novo != null ? args.novo : (args.titulo != null ? args.titulo : (args.texto != null ? args.texto : (args.t != null ? args.t : null))));
+      var changed = false;
+      if (nt != null) { var ntt = String(nt).trim(); if (!ntt) return err('invalid_args', 'Título do marco não pode ficar vazio.'); if (ntt.length > 200) return err('invalid_args', 'Título do marco excede 200 caracteres.'); mE.t = ntt; changed = true; }
+      if (args.prazo !== undefined || args.due !== undefined) {
+        var pdv = args.prazo !== undefined ? args.prazo : args.due;
+        if (pdv === '' || pdv === null) { mE.due = ''; changed = true; }
+        else { var pd2 = parseDateArg(pdv); if (!pd2) return err('invalid_args', 'Prazo inválido para o marco: ' + pdv); mE.due = pd2; changed = true; }
+      }
+      if (!changed) return err('invalid_args', 'Informe titulo (ou novoTitulo) e/ou prazo para editar o marco.');
+      return syncAndFinish({ marco: { id: mE.id, titulo: mE.t, feito: !!mE.d, prazo: mE.due, ordem: mE.order }, acao: 'editar' });
+    }
+    if (a === 'excluir' || a === 'excluirmarco' || a === 'remover' || a === 'deletar' || a === 'delete' || a === 'removermarco') {
+      var mD = findMilestone(g, mref); if (!mD) return err('not_found', 'Marco não encontrado: ' + (mref || '(sem referência)'));
+      var idxD = g.milestones.indexOf(mD);
+      g.milestones.splice(idxD, 1);
+      reorderMilestones(g);
+      return syncAndFinish({ acao: 'excluir', marcoId: mD.id, titulo: mD.t, note: 'Marco removido. O snapshot before da auditoria permite desfazer tudo com desfazer.' });
+    }
+    if (a === 'mover' || a === 'subir' || a === 'descer' || a === 'reordenar' || a === 'movermarco') {
+      var mM = findMilestone(g, mref); if (!mM) return err('not_found', 'Marco não encontrado: ' + (mref || '(sem referência)'));
+      var arr = reorderMilestones(g);
+      var idx = arr.indexOf(mM);
+      var target = idx;
+      var dirRaw = normLoose(args.direcao != null ? args.direcao : (args.direction != null ? args.direction : (a === 'subir' ? 'subir' : (a === 'descer' ? 'descer' : ''))));
+      if (args.posicao != null || args.ordem != null) {
+        var pos = parseInt(args.posicao != null ? args.posicao : args.ordem, 10);
+        if (!isFinite(pos)) return err('invalid_args', 'posicao deve ser um número (1 = primeiro).');
+        target = Math.max(0, Math.min(arr.length - 1, pos - 1));
+      } else if (['subir', 'cima', 'up', '-1', 'anterior'].indexOf(dirRaw) >= 0) target = idx - 1;
+      else if (['descer', 'baixo', 'down', '+1', '1', 'proximo', 'próximo'].indexOf(dirRaw) >= 0) target = idx + 1;
+      else return err('invalid_args', 'Informe direcao (subir|descer) ou posicao (1 = primeiro).');
+      if (target < 0 || target >= arr.length) return err('invalid_args', 'O marco já está no limite da lista.');
+      if (target === idx) return syncAndFinish({ marco: { id: mM.id, titulo: mM.t, ordem: mM.order }, acao: 'mover', deduped: true });
+      arr.splice(idx, 1); arr.splice(target, 0, mM);
+      arr.forEach(function (mm, mi) { mm.order = mi; });
+      g.milestones = arr;
+      return syncAndFinish({ marco: { id: mM.id, titulo: mM.t, ordem: mM.order }, acao: 'mover' });
+    }
+    if (['paraHoje', 'parahoje', 'tarefa', 'criartarefa', 'criartarefahoje', 'tarefahoje'].indexOf(a) >= 0) {
+      var mT = findMilestone(g, mref); if (!mT) return err('not_found', 'Marco não encontrado: ' + (mref || '(sem referência)'));
+      var resT = createTaskFromGoal(g, mT.t, args);
+      if (resT.error) return resT.error;
+      touchGoal(g);
+      return finishWrite('marcoMeta', b.operationId, 'tasks', resT.task.id, null, xpB, {
+        tarefa: compactTask(resT.task), meta: goalOut(g), marco: { id: mT.id, titulo: mT.t, feito: !!mT.d }, acao: 'paraHoje', data: resT.targetDate
+      }, { related: [{ id: g.id, collection: 'goals', before: before }] });
+    }
+    // concluir / reabrir / alternar
+    var m = findMilestone(g, mref);
+    if (!m) return err('not_found', 'Marco não encontrado: ' + (mref || '(sem referência)') + '. Informe marcoId ou o título do marco.');
+    var wantDone;
+    if (a === 'concluir' || a === 'done' || a === 'marcar' || a === 'concluirmarco') wantDone = true;
+    else if (a === 'reabrir' || a === 'reopen' || a === 'desmarcar' || a === 'reabrirmarco') wantDone = false;
+    else if (a === 'alternar' || a === 'toggle') wantDone = !m.d;
+    else return err('invalid_args', 'Ação de marco desconhecida: ' + (acaoRaw == null ? a : acaoRaw) + '. Use adicionar, concluir, reabrir, alternar, editar, excluir, mover, subir, descer ou paraHoje.');
+    if (!!m.d === wantDone) return syncAndFinish({ marco: { id: m.id, titulo: m.t, feito: !!m.d }, acao: wantDone ? 'concluir' : 'reabrir', deduped: true, note: 'Marco já estava nesse estado; nada mudou.' });
+    m.d = wantDone;
+    if (wantDone) {
+      m.doneAt = Date.now();
+      var mxp = { awarded: false, xp: 0, leveledUp: false, prevLv: 0, newLv: 0 };
+      try { if (typeof awardGoalMilestoneXp === 'function') mxp = awardGoalMilestoneXp(g, m) || mxp; } catch (e) {}
+      return syncAndFinish({ marco: { id: m.id, titulo: m.t, feito: true, concluidoEm: new Date(m.doneAt).toISOString() }, acao: 'concluir', xp: { concedido: !!mxp.awarded, pontos: mxp.xp || 0, subiuNivel: !!mxp.leveledUp } });
+    }
+    m.doneAt = null;
+    return syncAndFinish({ marco: { id: m.id, titulo: m.t, feito: false }, acao: 'reabrir' });
+  }
+  function wAporteMeta(args) {
+    var b = beginWrite('aporteMeta', args); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
+    var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
+    var f = needGoal(args); if (f.error) return f.error;
+    var g = f.goal, before = clone(g), xpB = captureXp(s);
+    if ((g.kind || 'milestone') !== 'purchase') return err('invalid_args', 'Aportes são para metas do tipo compra (purchase). Para metas numéricas use editarMeta com valorAtual.');
+    var vRaw = args.valor != null ? args.valor : (args.amount != null ? args.amount : (args.quantia != null ? args.quantia : (args.valorAporte != null ? args.valorAporte : null)));
+    if (vRaw == null) return err('invalid_args', 'Informe valor do aporte (ex.: 500 ou "3500,50").');
+    var amt = numArg(vRaw);
+    if (!isFinite(amt) || amt === 0) return err('invalid_args', 'Valor de aporte inválido: ' + vRaw + '. Use um número diferente de zero.');
+    var dateStr = todayStr();
+    if (args.data != null || args.date != null) {
+      var pd = parseDateArg(args.data != null ? args.data : args.date);
+      if (!pd) return err('invalid_args', 'Data do aporte inválida: ' + (args.data != null ? args.data : args.date));
+      dateStr = pd;
+    }
+    var note = String(args.nota != null ? args.nota : (args.note != null ? args.note : (args.descricao != null ? args.descricao : ''))).trim();
+    g.contributions = Array.isArray(g.contributions) ? g.contributions : [];
+    var entry = { id: newId('ap'), date: dateStr, amount: amt, note: note };
+    g.contributions.push(entry);
+    g.currentVal = Math.max(0, (num(g.currentVal) || 0) + amt);
+    if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g);
+    touchGoal(g);
+    return finishWrite('aporteMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), aporte: { id: entry.id, data: entry.date, valor: entry.amount, nota: entry.note, totalAportes: goalOut(g).totalAportes } });
+  }
+  function wHabitoMeta(args) {
+    var b = beginWrite('habitoMeta', args); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
+    var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
+    var f = needGoal(args); if (f.error) return f.error;
+    var g = f.goal, before = clone(g), xpB = captureXp(s);
+    var cRaw = args.quantidade != null ? args.quantidade : (args.count != null ? args.count : (args.vezes != null ? args.vezes : 1));
+    var cnt = parseInt(cRaw, 10);
+    if (!isFinite(cnt) || cnt < 1 || cnt > 50) return err('invalid_args', 'quantidade deve ser um inteiro entre 1 e 50.');
+    var dateStr = todayStr();
+    if (args.data != null || args.date != null) {
+      var pd = parseDateArg(args.data != null ? args.data : args.date);
+      if (!pd) return err('invalid_args', 'Data inválida: ' + (args.data != null ? args.data : args.date));
+      dateStr = pd;
+    }
+    var week = '';
+    try { week = iso(weekStart(parseIsoLocal(dateStr))); } catch (e) { week = ''; }
+    var note = String(args.nota != null ? args.nota : (args.note != null ? args.note : '')).trim();
+    g.leadLogs = Array.isArray(g.leadLogs) ? g.leadLogs : [];
+    var entry = { id: newId('lg'), date: dateStr, week: week, count: cnt, note: note };
+    g.leadLogs.push(entry);
+    if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g);
+    touchGoal(g);
+    return finishWrite('habitoMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), registro: { id: entry.id, data: entry.date, semana: entry.week, quantidade: entry.count, nota: entry.note }, estaSemana: (typeof goalWeekLeadCount === 'function' ? goalWeekLeadCount(g) : null) });
+  }
+  function wCheckinMeta(args) {
+    var b = beginWrite('checkinMeta', args); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
+    var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
+    var f = needGoal(args); if (f.error) return f.error;
+    var g = f.goal, before = clone(g), xpB = captureXp(s);
+    var confRaw = args.confianca != null ? args.confianca : (args.confidence != null ? args.confidence : (args.conf != null ? args.conf : (g.confidence || 'on_track')));
+    var conf = normGoalConfArg(confRaw);
+    if (!conf) return err('invalid_args', 'confianca inválida: ' + confRaw + '. Use on_track (no trilho), risk (atenção) ou off (travada).');
+    var note = String(args.nota != null ? args.nota : (args.note != null ? args.note : (args.comentario != null ? args.comentario : ''))).trim();
+    var at = Date.now();
+    if (args.data != null || args.date != null || args.quando != null) {
+      var qv = args.data != null ? args.data : (args.date != null ? args.date : args.quando);
+      var pd = parseDateArg(qv);
+      if (!pd) return err('invalid_args', 'Data do check-in inválida: ' + qv);
+      at = new Date(pd + 'T12:00:00').getTime();
+    }
+    if (args.progresso != null || args.p != null) {
+      var pv = numArg(args.progresso != null ? args.progresso : args.p);
+      if (!isFinite(pv) || pv < 0 || pv > 100) return err('invalid_args', 'progresso do check-in deve ser um número entre 0 e 100.');
+      g.p = Math.max(0, Math.min(100, Math.round(pv)));
+    }
+    g.confidence = conf;
+    if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g);
+    g.checkIns = Array.isArray(g.checkIns) ? g.checkIns : [];
+    var entry = { id: newId('ci'), at: at, confidence: conf, note: note, p: Math.max(0, Math.min(100, Math.round(num(g.p) || 0))) };
+    g.checkIns.push(entry);
+    touchGoal(g);
+    return finishWrite('checkinMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), checkin: { id: entry.id, em: new Date(entry.at).toISOString(), confianca: entry.confidence, confiancaLabel: goalConfLabel(entry.confidence), nota: entry.note, progresso: entry.p } });
+  }
+  function wVinculoMeta(args) {
+    var b = beginWrite('vinculoMeta', args); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
+    var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
+    var f = needGoal(args); if (f.error) return f.error;
+    var g = f.goal, before = clone(g), xpB = captureXp(s);
+    var aRaw = args.acao != null ? args.acao : (args.action != null ? args.action : (args.operacao != null ? args.operacao : 'ligar'));
+    var a = normOp(aRaw);
+    var ligar = ['ligar', 'adicionar', 'add', 'vincular', 'conectar', 'link', 'incluir'].indexOf(a) >= 0;
+    var desligar = ['desligar', 'remover', 'desvincular', 'removervinculo', 'unlink', 'excluir', 'tirar'].indexOf(a) >= 0;
+    if (!ligar && !desligar) return err('invalid_args', 'ação inválida: ' + aRaw + '. Use ligar ou desligar.');
+    var tipoRaw = normOp(args.tipo != null ? args.tipo : (args.type != null ? args.type : (args.entidade != null ? args.entidade : '')));
+    var tipo = '';
+    if (tipoRaw.indexOf('projet') >= 0 || tipoRaw === 'proj' || tipoRaw === 'project') tipo = 'projeto';
+    else if (tipoRaw.indexOf('habilidade') >= 0 || tipoRaw.indexOf('skill') >= 0) tipo = 'habilidade';
+    else if (tipoRaw.indexOf('tarefa') >= 0 || tipoRaw.indexOf('task') >= 0) tipo = 'tarefa';
+    else return err('invalid_args', 'tipo inválido: informe projeto, habilidade ou tarefa.');
+    var ref = args.referencia != null ? args.referencia : (args.ref != null ? args.ref : (args.alvo != null ? args.alvo : (tipo === 'projeto' ? (args.projeto != null ? args.projeto : (args.projectId != null ? args.projectId : '')) : (tipo === 'habilidade' ? (args.habilidade != null ? args.habilidade : (args.skill != null ? args.skill : (args.skillId != null ? args.skillId : ''))) : (args.tarefa != null ? args.tarefa : (args.taskId != null ? args.taskId : args.tituloTarefa != null ? args.tituloTarefa : ''))))));
+    if (!ref) return err('invalid_args', 'Informe referencia (id ou nome do projeto/habilidade/tarefa).');
+    var id = '';
+    if (tipo === 'projeto') { id = resolveProj(ref); if (!id) return err('not_found', 'Projeto não encontrado: ' + ref); }
+    else if (tipo === 'habilidade') { var sk = resolveSkillArg(ref); if (!sk) return err('not_found', 'Habilidade não encontrada: ' + ref); id = sk.id; }
+    else { var tk = findTask(ref); if (!tk) return err('not_found', 'Tarefa não encontrada: ' + ref); id = tk.id; }
+    var field = tipo === 'projeto' ? 'projectIds' : (tipo === 'habilidade' ? 'skillIds' : 'taskIds');
+    g[field] = Array.isArray(g[field]) ? g[field] : [];
+    var idx = g[field].indexOf(id);
+    if (ligar) {
+      if (idx >= 0) {
+        touchGoal(g);
+        return finishWrite('vinculoMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), vinculo: { tipo: tipo, id: id, acao: 'ligar', deduped: true, note: 'Vínculo já existia.' } });
+      }
+      g[field].push(id);
+    } else {
+      if (idx < 0) {
+        touchGoal(g);
+        return finishWrite('vinculoMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), vinculo: { tipo: tipo, id: id, acao: 'desligar', deduped: true, note: 'Vínculo não existia.' } });
+      }
+      g[field].splice(idx, 1);
+    }
+    if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g);
+    touchGoal(g);
+    return finishWrite('vinculoMeta', b.operationId, 'goals', g.id, before, xpB, { meta: goalOut(g), vinculo: { tipo: tipo, id: id, acao: ligar ? 'ligar' : 'desligar' } });
+  }
+  function wTarefaMeta(args) {
+    var b = beginWrite('tarefaMeta', args); if (b.error) return b.error; if (b.dedupedResult) return b.dedupedResult;
+    var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
+    var f = needGoal(args); if (f.error) return f.error;
+    var g = f.goal, before = clone(g), xpB = captureXp(s);
+    var title = '';
+    var mref = args.marcoId || args.idMarco || args.milestoneId || args.marco || args.refMarco || args.tituloMarco || '';
+    if (mref) { var mm = findMilestone(g, mref); if (!mm) return err('not_found', 'Marco não encontrado: ' + mref); title = mm.t; }
+    if (!title) title = String(args.titulo != null ? args.titulo : (args.title != null ? args.title : (args.g ? '' : (args.leadAction ? '' : (g.leadAction || g.t || ''))))).trim();
+    if (!title) return err('invalid_args', 'Não foi possível definir o título da tarefa.');
+    if (title.length > 200) return err('invalid_args', 'Título da tarefa excede 200 caracteres.');
+    var res = createTaskFromGoal(g, title, args);
+    if (res.error) return res.error;
+    touchGoal(g);
+    return finishWrite('tarefaMeta', b.operationId, 'tasks', res.task.id, null, xpB, {
+      tarefa: compactTask(res.task), meta: goalOut(g), data: res.targetDate,
+      note: 'Tarefa criada e vinculada à meta' + (mref ? ' (marco).' : '.')
+    }, { related: [{ id: g.id, collection: 'goals', before: before }] });
+  }
+  function goalsRead(args) {
+    args = args || {};
+    var acao = normLoose(args.acao || args.action || '');
+    if (acao === 'modelos' || acao === 'templates' || acao === 'template' || boolArg(args.modelos) === true) return ok('modelosMeta', modelosMetaData());
+    if (acao === 'lacunas' || acao === 'lacuna' || acao === 'faltando' || acao === 'camposfaltando') return lacunasMetasData(args);
+    if (acao === 'resumo' || acao === 'summary' || acao === 'panorama') return metasResumoData(args);
+    if (acao === 'relatorio' || acao === 'report' || acao === 'relatóriometas') return goalsReportData(args);
+    if (acao === 'detalhe' || acao === 'detalhar' || acao === 'ver' || acao === 'meta' || args.id || args.metaId || args.goalId || args.ref) {
+      var ref = args.id || args.metaId || args.goalId || args.ref;
+      if (!ref) return err('invalid_args', 'Informe id/metaId da meta para ver o detalhe.');
+      var g = findGoal(ref);
+      if (!g) return err('not_found', 'Meta não encontrada: ' + ref);
+      return ok('meta', { meta: goalOut(g) });
+    }
+    return metasListData(args);
+  }
+
   function wProporExclusao(args) {
     var unauth = requireAuth(); if (unauth) return unauth;
     var s = getS(); if (!s) return err('no_state', 'Estado do app indisponível.');
@@ -1129,7 +2176,7 @@
     for (var i = log.length - 1; i >= 0; i--) { if (log[i].operationId === opId) { entry = log[i]; break; } }
     if (!entry) return err('not_found', 'Operação não encontrada no log de auditoria: ' + opId);
     if (entry.undone) return err('invalid_args', 'Esta operação já foi desfeita.', { operationId: opId });
-    var arr = entry.entityType === 'applications' ? s.applications : s.tasks;
+    var arr = entry.entityType === 'applications' ? s.applications : (entry.entityType === 'goals' ? s.goals : s.tasks);
     var idx = arr.findIndex(function (x) { return x.id === entry.entityId; });
     if (entry.before == null) { if (idx >= 0) arr.splice(idx, 1); }
     else if (entry.op === 'confirmarExclusao') {
@@ -1145,12 +2192,14 @@
         for (var k = arr.length - 1; k >= 0; k--) if (arr[k] && arr[k].id === cid) arr.splice(k, 1);
       });
     }
-    if (Array.isArray(entry.related) && entry.entityType === 'tasks') {
+    if (Array.isArray(entry.related)) {
       entry.related.forEach(function (r) {
-        var j = arr.findIndex(function (x) { return x && x.id === r.id; });
-        if (r.before == null) { if (j >= 0) arr.splice(j, 1); }
-        else if (j >= 0) arr[j] = clone(r.before);
-        else arr.push(clone(r.before));
+        var targetArr = r.collection === 'goals' ? s.goals : (r.collection === 'applications' ? s.applications : arr);
+        if (!Array.isArray(targetArr)) return;
+        var j = targetArr.findIndex(function (x) { return x && x.id === r.id; });
+        if (r.before == null) { if (j >= 0) targetArr.splice(j, 1); }
+        else if (j >= 0) targetArr[j] = clone(r.before);
+        else targetArr.push(clone(r.before));
       });
     }
     restoreXp(s, entry.xpBefore);
@@ -1177,6 +2226,8 @@
     });
     return ok('auditoria', { total: all.length, days: ndays || null, remoteSynced: items.length ? items.every(function (i) { return i.remoteSynced; }) : true, items: items });
   }
+  var WRITE_NORMS = ['criar','criartarefa','tarefa','create','editar','editartarefa','mover','moverdata','movertarefa','adiar','adiartarefa','postpone','concluir','concluirtarefa','complete','duplicar','duplicartarefa','copiar','copiartarefa','repetir','repetirtarefa','recorrencia','recorrenciatarefa','definirrecorrencia','pararrecorrencia','pararrecorrencias','pararrepeticao','pararrepetir','removerrecorrencia','removerrepeticao','registrarvaga','criarvaga','vaga','editarvaga','registrarfollowup','followup','faleihoje','proporexclusao','confirmarexclusao','apagar','apagartarefa','excluir','excluirtarefa','deletar','deletartarefa','limpar','delete','desfazer','undo','auditoria','criarmeta','novameta','criarobjetivo','editarmeta','atualizarmeta','preenchermeta','statusmeta','acaometa','concluirmeta','reabrirmeta','pausarmeta','retomarmeta','arquivarmeta','restaurarmeta','fixarmeta','desafixarmeta','excluirmeta','apagarmeta','marcometa','adicionarmarco','concluirmarco','reabrirmarco','editarmarco','excluirmarco','removermarco','movermarco','parahojemarco','aportemeta','aportar','registraraporte','habitometa','registrarhabito','registrarexecucao','registraracao','checkinmeta','registrarcheckin','fazercheckin','vinculometa','ligarmeta','desligarmeta','vincularmeta','desvincularmeta','tarefameta','criartarefameta','tarefadameta'];
+  function isWriteOpName(op) { var nn = normOp(op); return nn !== 'auditoria' && WRITE_NORMS.indexOf(nn) >= 0; }
   function runWrite(op, args) {
     args = args || {};
     if (rateLimited()) return err('rate_limited', 'Limite de chamadas do modo agente atingido (60/min).');
@@ -1197,6 +2248,27 @@
     if (n === 'confirmarexclusao') return wConfirmarExclusao(args);
     if (n === 'desfazer' || n === 'undo') return wUndo(args);
     if (n === 'auditoria') return auditList(args);
+    if (n === 'criarmeta' || n === 'novameta' || n === 'criarobjetivo') return wCriarMeta(args);
+    if (n === 'editarmeta' || n === 'atualizarmeta' || n === 'preenchermeta') return wEditarMeta(args);
+    if (['statusmeta', 'acaometa', 'concluirmeta', 'reabrirmeta', 'pausarmeta', 'retomarmeta', 'arquivarmeta', 'restaurarmeta', 'fixarmeta', 'desafixarmeta', 'excluirmeta', 'apagarmeta'].indexOf(n) >= 0) {
+      var inferredStatus = { concluirmeta: 'concluir', reabrirmeta: 'reabrir', pausarmeta: 'pausar', retomarmeta: 'retomar', arquivarmeta: 'arquivar', restaurarmeta: 'restaurar', fixarmeta: 'fixar', desafixarmeta: 'desafixar', excluirmeta: 'excluir', apagarmeta: 'excluir' }[n];
+      if (inferredStatus && args.acao == null && args.action == null && args.operacao == null && args.status == null) args = Object.assign({}, args, { acao: inferredStatus });
+      return wStatusMeta(args);
+    }
+    if (['marcometa', 'adicionarmarco', 'concluirmarco', 'reabrirmarco', 'editarmarco', 'excluirmarco', 'removermarco', 'movermarco', 'parahojemarco'].indexOf(n) >= 0) {
+      var inferredMarco = { adicionarmarco: 'adicionar', concluirmarco: 'concluir', reabrirmarco: 'reabrir', editarmarco: 'editar', excluirmarco: 'excluir', removermarco: 'excluir', movermarco: 'mover', parahojemarco: 'paraHoje' }[n];
+      if (inferredMarco && args.acao == null && args.action == null) args = Object.assign({}, args, { acao: inferredMarco });
+      return wMarcoMeta(args);
+    }
+    if (n === 'aportemeta' || n === 'aportar' || n === 'registraraporte') return wAporteMeta(args);
+    if (n === 'habitometa' || n === 'registrarhabito' || n === 'registrarexecucao' || n === 'registraracao') return wHabitoMeta(args);
+    if (n === 'checkinmeta' || n === 'registrarcheckin' || n === 'fazercheckin') return wCheckinMeta(args);
+    if (['vinculometa', 'ligarmeta', 'desligarmeta', 'vincularmeta', 'desvincularmeta'].indexOf(n) >= 0) {
+      if ((n === 'ligarmeta' || n === 'vincularmeta') && args.acao == null && args.action == null && args.operacao == null) args = Object.assign({}, args, { acao: 'ligar' });
+      if ((n === 'desligarmeta' || n === 'desvincularmeta') && args.acao == null && args.action == null && args.operacao == null) args = Object.assign({}, args, { acao: 'desligar' });
+      return wVinculoMeta(args);
+    }
+    if (n === 'tarefameta' || n === 'criartarefameta' || n === 'tarefadameta') return wTarefaMeta(args);
     return err('unknown_op', 'Operação de escrita desconhecida: ' + op, {});
   }
 
@@ -1224,9 +2296,14 @@
     return {
       ok: true, mode: 'agent', version: VERSION, write: true, phase: 'etapa2',
       contract: VERSION,
-      readOps: ['hoje', 'semana', 'atrasadas', 'fila', 'projetos', 'contatos', 'vagas', 'historico', 'historicoSemana', 'resumo', 'status', 'propostaDuplicadas', 'auditoria'],
-      writeOps: ['criarTarefa', 'editarTarefa', 'moverTarefa', 'adiarTarefa', 'concluirTarefa', 'duplicarTarefa', 'repetirTarefa', 'pararRecorrencia', 'registrarVaga', 'editarVaga', 'registrarFollowUp', 'proporExclusao', 'confirmarExclusao', 'desfazer'],
-      textCommands: ['[ATELIER:HOJE]', '[ATELIER:SEMANA]', '[ATELIER:ATRASADAS]', '[ATELIER:FILA]', '[ATELIER:PROJETOS]', '[ATELIER:CONTATOS]', '[ATELIER:VAGAS]', '[ATELIER:VAGAS followup=vencido]', '[ATELIER:VAGAS stage=applied priority=alta]', '[ATELIER:HISTORICO dias=7]', '[ATELIER:SEMANA-HISTORICO]', '[ATELIER:AUDITORIA dias=7]', '[ATELIER:RESUMO]', '[ATELIER:TAREFA texto livre]', '[ATELIER:ADIAR id=... em=+7d]', '[ATELIER:DUPLICAR id=... para=+7d]', '[ATELIER:REPETIR id=... freq=semanal intervalo=2 ate=2027-01-31]', '[ATELIER:PARARREPETICAO id=...]'],
+      readOps: ['hoje', 'semana', 'atrasadas', 'fila', 'projetos', 'contatos', 'vagas', 'historico', 'historicoSemana', 'resumo', 'status', 'propostaDuplicadas', 'auditoria', 'metas', 'meta', 'lacunasMetas', 'resumoMetas', 'modelosMeta', 'relatorioMetas'],
+      writeOps: ['criarTarefa', 'editarTarefa', 'moverTarefa', 'adiarTarefa', 'concluirTarefa', 'duplicarTarefa', 'repetirTarefa', 'pararRecorrencia', 'registrarVaga', 'editarVaga', 'registrarFollowUp', 'proporExclusao', 'confirmarExclusao', 'desfazer', 'criarMeta', 'editarMeta', 'statusMeta', 'marcoMeta', 'aporteMeta', 'habitoMeta', 'checkinMeta', 'vinculoMeta', 'tarefaMeta'],
+      goals: {
+        leitura: 'metas aceita acao=listar|detalhe|lacunas|resumo|modelos, id/metaId, status=active|paused|done|archived|all, ano, tipo, horizonte, area, texto, confianca, foco, comLacunas, limit/offset. relatorioMetas aceita escopo=active|done|all e formato=md|json (md devolve o Markdown pronto para baixar/colar).',
+        escrita: 'criarMeta: titulo + tipo (milestone|purchase|numeric|habit|learning), horizonte (sprint|quarter|year|multi), ano, area, prazo, resultado, obstaculo, planoSeEntao, valorAlvo, valorAtual, unidade, moeda, link, acaoSemanal, vezesPorSemana, metaPai, foco, confianca, marcos (lista/texto) ou modelo (purchase|quarter|habit|career). editarMeta: id + os mesmos campos (string vazia limpa; progresso p/ manual; projetos/habilidades/tarefas substituem listas; substituirMarcos:true troca marcos). statusMeta: id + acao concluir|reabrir|pausar|retomar|arquivar|restaurar|fixar|desafixar|excluir. marcoMeta: id + acao adicionar|concluir|reabrir|alternar|editar|excluir|mover|subir|descer|paraHoje + marcoId/titulo/prazo/direcao/posicao. aporteMeta: id + valor, data, nota. habitoMeta: id + quantidade, data, nota. checkinMeta: id + confianca, nota, progresso, data. vinculoMeta: id + acao ligar|desligar + tipo projeto|habilidade|tarefa + referencia. tarefaMeta: id + marcoId/titulo, data, fila, prioridade.',
+        regras: 'Metas usam operationId idempotente, auditoria antes/depois e desfazer. Concluir meta concede XP uma vez (awardGoalXp); concluir marco concede +15 XP uma vez; no máximo 3 metas em foco; excluirMeta move para a lixeira e pode ser desfeita.'
+      },
+      textCommands: ['[ATELIER:HOJE]', '[ATELIER:SEMANA]', '[ATELIER:ATRASADAS]', '[ATELIER:FILA]', '[ATELIER:PROJETOS]', '[ATELIER:CONTATOS]', '[ATELIER:VAGAS]', '[ATELIER:VAGAS followup=vencido]', '[ATELIER:VAGAS stage=applied priority=alta]', '[ATELIER:HISTORICO dias=7]', '[ATELIER:SEMANA-HISTORICO]', '[ATELIER:AUDITORIA dias=7]', '[ATELIER:RESUMO]', '[ATELIER:TAREFA texto livre]', '[ATELIER:ADIAR id=... em=+7d]', '[ATELIER:DUPLICAR id=... para=+7d]', '[ATELIER:REPETIR id=... freq=semanal intervalo=2 ate=2027-01-31]', '[ATELIER:PARARREPETICAO id=...]', '[ATELIER:METAS]', '[ATELIER:METAS status=concluidas]', '[ATELIER:METAS acao=lacunas]', '[ATELIER:RELATORIO-METAS escopo=ativas]', '[ATELIER:RESUMO-METAS]'],
       duplicateTargets: 'duplicarTarefa aceita data/date/para/destino/dia: YYYY-MM-DD, dd/mm/aaaa, hoje, amanha, +Nd, +Ns, +Nm, proximaSemana, segunda..domingo (próxima ocorrência) ou fila. A cópia nasce sem recorrência.',
       recurrence: 'repetirTarefa define {freq: daily|weekly|monthly, interval: 1..52, until?} (aceita diario, semanal, quinzenal, mensal). As próximas ocorrências são agendadas automaticamente no horizonte da série (estendidas ao avançar semanas ou concluir), com ids determinísticos rec_<serie>_<data>; pararRecorrencia encerra a série e remove futuras intocadas.',
       rules: 'Toda escrita exige login, aceita operationId idempotente, grava auditoria (antes/depois) e pode ser desfeita. Delecao e em 2 fases: proporExclusao -> confirmarExclusao com token. Cada vaga aceita no maximo 2 follow-ups: ao bater 2/2 o proximo follow-up e limpo; vaga aplicada/prospecto sem resposta vai para ghosted (Sem resposta).',
@@ -1256,8 +2333,12 @@
     if (n === 'capabilities' || n === 'capacidades' || n === 'ajuda' || n === 'help') return ok('capabilities', capabilities());
     var unauth = requireAuth();
     if (unauth) return unauth;
-    var WRITE_NORMS = ['criar','criartarefa','tarefa','create','editar','editartarefa','mover','moverdata','movertarefa','adiar','adiartarefa','postpone','concluir','concluirtarefa','complete','duplicar','duplicartarefa','copiar','copiartarefa','repetir','repetirtarefa','recorrencia','recorrenciatarefa','definirrecorrencia','pararrecorrencia','pararrecorrencias','pararrepeticao','pararrepetir','removerrecorrencia','removerrepeticao','registrarvaga','criarvaga','vaga','editarvaga','registrarfollowup','followup','faleihoje','proporexclusao','confirmarexclusao','apagar','apagartarefa','excluir','excluirtarefa','deletar','deletartarefa','limpar','delete','desfazer','undo','auditoria'];
-    if (WRITE_NORMS.indexOf(n) >= 0) return runWrite(op, args);
+    if (isWriteOpName(op) || n === 'auditoria') return runWrite(op, args);
+    if (n === 'metas' || n === 'meta' || n === 'objetivos' || n === 'goals' || n === 'listarmetas' || n === 'minhasmetas') return goalsRead(args);
+    if (n === 'lacunasmetas' || n === 'metaslacunas' || n === 'camposfaltandometa' || n === 'metasfaltando') { args = Object.assign({}, args, { acao: 'lacunas' }); return goalsRead(args); }
+    if (n === 'relatoriometas' || n === 'relatoriometa' || n === 'metasrelatorio' || n === 'relatoriodemetas' || n === 'exportarmetas') return goalsReportData(args);
+    if (n === 'resumometas' || n === 'metasresumo') { args = Object.assign({}, args, { acao: 'resumo' }); return goalsRead(args); }
+    if (n === 'modelosmeta' || n === 'modelosmetas' || n === 'modelos') { args = Object.assign({}, args, { acao: 'modelos' }); return goalsRead(args); }
     var alias = { hoje: 'hoje', today: 'hoje', semana: 'semana', week: 'semana', atrasadas: 'atrasadas', overdue: 'atrasadas', fila: 'fila', queue: 'fila', projetos: 'projetos', projects: 'projetos', contatos: 'contatos', contacts: 'contatos', vagas: 'vagas', jobs: 'vagas', historico: 'historico', history: 'historico', historicosemana: 'historicoSemana', semanahistorico: 'historicoSemana', resumo: 'resumo', status: 'resumo', tudo: 'resumo', duplicadas: 'propostaDuplicadas', propostas: 'propostaDuplicadas', propostaduplicadas: 'propostaDuplicadas' };
     var sc = alias[n];
     if (!sc) return err('unknown_op', 'Operação desconhecida: ' + op + '. Use capabilities para ver as operações.', { op: op });
@@ -1286,6 +2367,18 @@
       return proposeDuplicates();
     },
     execute: execute,
+    isWriteOp: isWriteOpName,
+    metas: function (a) { var u = requireAuth(); if (u) return u; return goalsRead(a || {}); },
+    relatorioMetas: function (a) { var u = requireAuth(); if (u) return u; return goalsReportData(a || {}); },
+    criarMeta: function (a) { return runWrite('criarMeta', a || {}); },
+    editarMeta: function (a) { return runWrite('editarMeta', a || {}); },
+    statusMeta: function (a) { return runWrite('statusMeta', a || {}); },
+    marcoMeta: function (a) { return runWrite('marcoMeta', a || {}); },
+    aporteMeta: function (a) { return runWrite('aporteMeta', a || {}); },
+    habitoMeta: function (a) { return runWrite('habitoMeta', a || {}); },
+    checkinMeta: function (a) { return runWrite('checkinMeta', a || {}); },
+    vinculoMeta: function (a) { return runWrite('vinculoMeta', a || {}); },
+    tarefaMeta: function (a) { return runWrite('tarefaMeta', a || {}); },
     criarTarefa: function (a) { return runWrite('criarTarefa', a || {}); },
     editarTarefa: function (a) { return runWrite('editarTarefa', a || {}); },
     moverTarefa: function (a) { return runWrite('moverTarefa', a || {}); },
@@ -1315,7 +2408,7 @@
       var u = requireAuth(); if (u) return u;
       return historyWeek(opts || {});
     },
-    _test: { compactTask: compactTask, weekRange: weekRange, authUser: authUser, jobOut: jobOut, todayData: todayData }
+    _test: { compactTask: compactTask, weekRange: weekRange, authUser: authUser, jobOut: jobOut, todayData: todayData, goalOut: goalOut, goalMissingFields: goalMissingFields }
   };
   // Reenvia auditorias locais ainda não sincronizadas (ex.: criadas offline).
   try { setTimeout(function () { try { lsGet(AUDIT_KEY, []).filter(function (e) { return e && !e._remote; }).slice(-20).forEach(syncAuditEntry); } catch (e) {} }, 1500); } catch (e) {}
