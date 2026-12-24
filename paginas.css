@@ -665,3 +665,17 @@ kbd{background:var(--s2);border:1px solid var(--bd);border-bottom-width:2px;bord
 .goal-tpl .ico{width:18px;height:18px;color:var(--ac)}
 .goal-tpl b{font-size:13px}
 .goal-tpl span{font-size:11.5px;color:var(--mu)}
+
+/* =========================================================
+   v200 — EXPORTAR RELATÓRIO DE METAS (.md)
+   ========================================================= */
+.goal-topbar-acts{display:flex;align-items:center;gap:6px;flex:none}
+.goal-export-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:8px 12px;border-radius:var(--radius-sm);background:var(--s1);border:1px solid var(--bd);color:var(--tx);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.goal-export-btn:hover{border-color:var(--ac);color:var(--ac)}
+.goal-export-btn .ico{width:14px;height:14px}
+.goals-report-content{max-width:720px}
+.goals-report-scope{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 10px}
+.goals-report-preview{margin:0 0 12px;padding:12px;background:var(--s2);border:1px solid var(--bd);border-radius:var(--radius-sm);font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--tx);white-space:pre-wrap;word-break:break-word;max-height:46vh;overflow:auto}
+.goals-report-acts{align-items:stretch}
+.goals-report-content .acts button{min-height:38px;display:inline-flex;align-items:center;justify-content:center;gap:5px}
+.goals-report-content .acts .goal-btn-primary{flex:1 1 auto}

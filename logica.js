@@ -2521,3 +2521,381 @@ function goalCreateLinkedTask(g, opts) {
   touch(g);
   return task;
 }
+/* =========================================================
+   RELATÓRIO DE METAS EM MARKDOWN (v200)
+   Exporta metas ativas, concluídas (ou todas) com submetas,
+   marcos, WOOP, indicadores semanais, aportes, check-ins e
+   vínculos — pronto para acompanhamento por uma IA.
+   ========================================================= */
+function goalsReportStatusMeta(id) {
+  return ({active:{n:'Ativa'}, paused:{n:'Pausada'}, done:{n:'Concluída'}, archived:{n:'Arquivada'}})[id] || {n:'Ativa'};
+}
+function goalsReportClean(v) {
+  return String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+}
+function goalsReportDate(isoStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(isoStr || ''));
+  return m ? m[3] + '/' + m[2] + '/' + m[1] : '';
+}
+function goalsReportDateTime(ms) {
+  const n = Number(ms);
+  if (!n) return '';
+  const d = new Date(n);
+  const p = x => String(x).padStart(2, '0');
+  return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function goalsReportMoney(v, cur) {
+  const sym = (typeof CURRENCIES !== 'undefined' && CURRENCIES[cur]) ? CURRENCIES[cur].sym : (cur || 'R$');
+  const n = Number(v) || 0;
+  const cents = Math.abs(n - Math.round(n)) > 0.004;
+  return sym + ' ' + n.toLocaleString('pt-BR', {minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: 2});
+}
+function goalsReportKindMeta(id) {
+  return (typeof GOAL_KINDS !== 'undefined' ? GOAL_KINDS : []).find(x => x.id === id) || {n: id || 'Marco', short: id || 'Marco'};
+}
+function goalsReportHorizonMeta(id) {
+  return (typeof GOAL_HORIZONS !== 'undefined' ? GOAL_HORIZONS : []).find(x => x.id === id) || {n: id || 'Anual', short: id || 'Anual'};
+}
+function goalsReportConfMeta(id) {
+  return (typeof GOAL_CONFIDENCE !== 'undefined' ? GOAL_CONFIDENCE : []).find(x => x.id === id) || {n: id || 'No trilho'};
+}
+function goalsReportScopeGoals(scope) {
+  const all = alive((typeof S !== 'undefined' && S && S.goals) || []).map(g => normalizeGoal(g)).filter(Boolean);
+  const sc = (scope === 'done' || scope === 'all') ? scope : 'active';
+  if (sc === 'active') return all.filter(g => g.status === 'active' || g.status === 'paused');
+  if (sc === 'done') return all.filter(g => g.status === 'done');
+  return all;
+}
+function goalsReportFilename(scope, refNow) {
+  const sc = (scope === 'done' || scope === 'all') ? scope : 'active';
+  const d = iso(new Date(Number(refNow) || Date.now()));
+  return 'atelier-metas-' + (sc === 'active' ? 'ativas' : sc === 'done' ? 'concluidas' : 'todas') + '-' + d + '.md';
+}
+function goalsReportMarkdown(scope, refNow) {
+  const nowMs = Number(refNow) || Date.now();
+  const now = new Date(nowMs);
+  const todayIso = iso(now);
+  const sc = (scope === 'done' || scope === 'all') ? scope : 'active';
+  const scopeLabel = sc === 'active' ? 'Metas ativas' : sc === 'done' ? 'Metas concluídas' : 'Todas as metas';
+  const goals = goalsReportScopeGoals(sc);
+  const allAliveGoals = alive((typeof S !== 'undefined' && S && S.goals) || []).map(g => normalizeGoal(g)).filter(Boolean);
+  const L = [];
+  const byId = {}, projMap = {}, skillMap = {}, taskMap = {}, allKidsMap = {};
+  goals.forEach(g => { byId[g.id] = g; });
+  allAliveGoals.forEach(g => { if (g.parentId && g.parentId !== g.id) (allKidsMap[g.parentId] = allKidsMap[g.parentId] || []).push(g); });
+  alive((typeof S !== 'undefined' && S && S.projects) || []).forEach(p => { projMap[p.id] = p; });
+  alive((typeof S !== 'undefined' && S && S.skills) || []).forEach(s => { skillMap[s.id] = s; });
+  alive((typeof S !== 'undefined' && S && S.tasks) || []).forEach(t => { taskMap[t.id] = t; });
+
+  const pad = x => String(x).padStart(2, '0');
+  L.push('# Relatório de metas — Ateliê');
+  L.push('');
+  L.push('> Gerado em ' + pad(now.getDate()) + '/' + pad(now.getMonth() + 1) + '/' + now.getFullYear() + ' às ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ' · Escopo: **' + scopeLabel + '** · ' + goals.length + ' meta' + (goals.length === 1 ? '' : 's'));
+  L.push('> Documento em Markdown para uma IA acompanhar suas metas. Cada meta traz ID, status, progresso, clareza científica, WOOP, marcos, submetas, indicador semanal, aportes, check-ins e vínculos.');
+  L.push('');
+  if (!goals.length) {
+    L.push('Nenhuma meta neste escopo.');
+    L.push('');
+    return L.join('\n');
+  }
+
+  /* ---- Resumo ---- */
+  const countByStatus = {active:0, paused:0, done:0, archived:0};
+  goals.forEach(g => { countByStatus[g.status] = (countByStatus[g.status] || 0) + 1; });
+  const working = goals.filter(g => g.status === 'active' || g.status === 'paused');
+  const onTrack = working.filter(g => g.confidence === 'on_track').length;
+  const attn = working.filter(g => g.confidence === 'risk').length;
+  const stuck = working.filter(g => g.confidence === 'off').length;
+  const clarityScores = goals.map(g => goalClarity(g).score);
+  const avgClarity = clarityScores.reduce((a, b) => a + b, 0) / clarityScores.length;
+  const allMs = goals.reduce((arr, g) => arr.concat(g.milestones || []), []);
+  const msDone = allMs.filter(m => m && m.d).length;
+  let leadDone = 0, leadTarget = 0, checkInCount = 0;
+  working.forEach(g => {
+    if (String(g.leadAction || '').trim() || Math.round(num(g.leadPerWeek) || 0) > 0) {
+      leadDone += goalWeekLeadCount(g);
+      leadTarget += Math.max(0, Math.round(num(g.leadPerWeek) || 0));
+    }
+  });
+  goals.forEach(g => { checkInCount += (g.checkIns || []).length; });
+  const contribByCur = {};
+  goals.forEach(g => {
+    (g.contributions || []).forEach(c => {
+      const cur = g.currency || 'BRL';
+      contribByCur[cur] = (contribByCur[cur] || 0) + num(c.amount);
+    });
+  });
+  const kindCounts = {}, yearCounts = {};
+  goals.forEach(g => {
+    const kn = goalsReportKindMeta(g.kind).n;
+    kindCounts[kn] = (kindCounts[kn] || 0) + 1;
+    const yk = goalEffectiveYear(g) ? String(goalEffectiveYear(g)) : 'Sem ano';
+    yearCounts[yk] = (yearCounts[yk] || 0) + 1;
+  });
+  const fmtCounts = obj => Object.keys(obj).map(k => k + ': ' + obj[k]).join(' · ');
+  const statusBits = [];
+  if (countByStatus.active) statusBits.push(countByStatus.active + ' ativa' + (countByStatus.active === 1 ? '' : 's'));
+  if (countByStatus.paused) statusBits.push(countByStatus.paused + ' pausada' + (countByStatus.paused === 1 ? '' : 's'));
+  if (countByStatus.done) statusBits.push(countByStatus.done + ' concluída' + (countByStatus.done === 1 ? '' : 's'));
+  if (countByStatus.archived) statusBits.push(countByStatus.archived + ' arquivada' + (countByStatus.archived === 1 ? '' : 's'));
+
+  const attention = [];
+  working.forEach(g => {
+    const reasons = [];
+    if (g.confidence && g.confidence !== 'on_track') reasons.push('confiança: ' + goalsReportConfMeta(g.confidence).n);
+    const stale = goalStaleDays(g, nowMs);
+    if (stale >= 14) reasons.push(stale + ' dias sem check-in');
+    if (g.due && isIsoDate(g.due)) {
+      const dd = Math.round((new Date(g.due + 'T00:00:00') - new Date(todayIso + 'T00:00:00')) / 86400000);
+      if (dd < 0) reasons.push('prazo vencido há ' + (-dd) + ' dia' + (-dd === 1 ? '' : 's'));
+    }
+    if (reasons.length) attention.push({g, reasons});
+  });
+  const pinned = working.filter(g => g.pinned);
+
+  L.push('## Resumo');
+  L.push('');
+  L.push('- **Metas no recorte:** ' + goals.length + (statusBits.length ? ' (' + statusBits.join(' · ') + ')' : ''));
+  L.push('- **Por tipo:** ' + fmtCounts(kindCounts));
+  L.push('- **Por ano:** ' + fmtCounts(yearCounts));
+  if (working.length) L.push('- **Confiança (metas em andamento):** ' + onTrack + ' no trilho · ' + attn + ' em atenção · ' + stuck + ' travada' + (stuck === 1 ? '' : 's'));
+  L.push('- **Clareza científica média:** ' + avgClarity.toFixed(1).replace('.', ',') + '/5');
+  if (allMs.length) L.push('- **Marcos:** ' + msDone + '/' + allMs.length + ' concluídos (' + Math.round((msDone / allMs.length) * 100) + '%)');
+  if (leadTarget > 0) L.push('- **Ação semanal (semana atual):** ' + leadDone + '/' + leadTarget + ' execuções registradas');
+  const curKeys = Object.keys(contribByCur);
+  if (curKeys.length) L.push('- **Aportes registrados:** ' + curKeys.map(cur => goalsReportMoney(contribByCur[cur], cur) + ' (' + cur + ')').join(' · '));
+  if (checkInCount) L.push('- **Check-ins registrados:** ' + checkInCount);
+  L.push('- **Foco do ciclo:** ' + (pinned.length ? pinned.map(g => goalsReportClean(g.t) + ' (`' + g.id + '`)').join(' · ') : '—'));
+  L.push('- **Precisam de atenção:** ' + (attention.length ? attention.map(a => goalsReportClean(a.g.t) + ' (`' + a.g.id + '`) — ' + a.reasons.join('; ')).join(' · ') : 'nenhuma meta em risco no momento'));
+  L.push('');
+  L.push('## Como usar com uma IA');
+  L.push('');
+  L.push('- Peça o acompanhamento por meta usando o **ID** entre crases como referência (ex.: "atualize a meta `' + goals[0].id + '`").');
+  L.push('- A IA deve propor no máximo 1 próximo passo concreto por meta, respeitando o plano Se–Então e a ação semanal.');
+  L.push('- Datas estão em dd/mm/aaaa; valores estão na moeda indicada em cada meta.');
+  L.push('');
+
+  /* ---- Renderização de uma meta + submetas ---- */
+  const renderGoal = (g, depth, seen) => {
+    if (!g || seen.has(g.id)) return;
+    seen.add(g.id);
+    const h = '#'.repeat(Math.max(1, Math.min(6, depth)));
+    const km = goalsReportKindMeta(g.kind);
+    const hm = goalsReportHorizonMeta(g.horizon);
+    const cm = goalsReportConfMeta(g.confidence);
+    const prog = goalProgress(g, now);
+    const clar = goalClarity(g);
+    const yr = goalEffectiveYear(g);
+    const missing = clar.items.filter(x => !x.ok).map(x => x.label);
+    const children = childrenMap[g.id] || [];
+    const allKids = allKidsMap[g.id] || children;
+
+    L.push(h + ' ' + (goalsReportClean(g.t) || '(Sem título)'));
+    L.push('');
+    L.push('- **ID:** `' + g.id + '` · **Status:** ' + goalsReportStatusMeta(g.status).n + ' · **Tipo:** ' + km.n + ' · **Horizonte:** ' + hm.n + ' · **Ano:** ' + (yr || 'sem ano') + ' · **Área:** ' + (g.area ? areaLabel(g.area) : '—'));
+    const isFocus = g.pinned && g.status !== 'done' && g.status !== 'archived';
+    L.push('- **Foco do ciclo:** ' + (isFocus ? 'sim' : 'não') + ' · **Confiança:** ' + cm.n + ' · **Clareza científica:** ' + clar.score + '/5' + (missing.length ? ' (faltando: ' + missing.join(', ') + ')' : ' (completa)'));
+    if (g.due && isIsoDate(g.due)) {
+      let dueTxt = goalsReportDate(g.due);
+      if (g.status === 'active' || g.status === 'paused') {
+        const dd = Math.round((new Date(g.due + 'T00:00:00') - new Date(todayIso + 'T00:00:00')) / 86400000);
+        if (dd < 0) dueTxt += ' (vencido há ' + (-dd) + ' dia' + (-dd === 1 ? '' : 's') + ')';
+        else if (dd === 0) dueTxt += ' (vence hoje)';
+        else dueTxt += ' (faltam ' + dd + ' dia' + (dd === 1 ? '' : 's') + ')';
+      }
+      L.push('- **Prazo:** ' + dueTxt);
+    } else {
+      L.push('- **Prazo:** sem data exata' + (yr ? ' (ano alvo ' + yr + ')' : ''));
+    }
+    L.push('- **Progresso:** ' + prog.pct + '% — ' + prog.label + (prog.sublabel ? ' · ' + prog.sublabel : ''));
+
+    if (g.kind === 'purchase') {
+      L.push('- **Valor alvo:** ' + goalsReportMoney(g.targetVal, g.currency) + ' · **Já guardado:** ' + goalsReportMoney(g.currentVal, g.currency) + ' · **Moeda:** ' + (g.currency || 'BRL') + (g.url && /^https?:\/\//i.test(g.url) ? ' · **Link:** ' + g.url : ''));
+    } else if (g.kind === 'numeric') {
+      L.push('- **Valor alvo:** ' + (num(g.targetVal) || 0) + (g.unit ? ' ' + g.unit : '') + ' · **Valor atual:** ' + (num(g.currentVal) || 0) + (g.unit ? ' ' + g.unit : ''));
+    }
+
+    const perWeek = Math.round(num(g.leadPerWeek) || 0);
+    if (String(g.leadAction || '').trim() || perWeek > 0) {
+      const cur = goalWeekLeadCount(g, goalCurrentWeekIso(now));
+      const cons = goalWeeklyConsistency(g, 6);
+      L.push('- **Ação semanal (indicador de entrada):** ' + (goalsReportClean(g.leadAction) || '—') + ' · **Meta:** ' + perWeek + 'x/semana · **Esta semana:** ' + cur + '/' + Math.max(1, perWeek) + ' · **Consistência (6 semanas):** ' + cons.hitCount + '/' + cons.total + ' · **Sequência:** ' + cons.streak + ' semana' + (cons.streak === 1 ? '' : 's'));
+    }
+    if (goalsReportClean(g.outcome)) L.push('- **Resultado desejado (WOOP):** ' + goalsReportClean(g.outcome));
+    if (goalsReportClean(g.obstacle)) L.push('- **Principal obstáculo (WOOP):** ' + goalsReportClean(g.obstacle));
+    if (goalsReportClean(g.ifThen)) L.push('- **Plano Se–Então (WOOP):** ' + goalsReportClean(g.ifThen));
+
+    /* Vínculos */
+    const parent = g.parentId ? byId[g.parentId] : null;
+    const linkedProjs = (g.projectIds || []).map(id => projMap[id]).filter(Boolean);
+    const linkedSkills = (g.skillIds || []).map(id => skillMap[id]).filter(Boolean);
+    const linkedTaskIds = g.taskIds || [];
+    const linkedTaskObjs = linkedTaskIds.map(id => taskMap[id]).filter(Boolean);
+    const linkedTasksDone = linkedTaskObjs.filter(t => t.done).length;
+    const linkLines = [];
+    if (parent) linkLines.push('- Meta maior: ' + goalsReportClean(parent.t) + ' (`' + parent.id + '`)');
+    if (linkedProjs.length) linkLines.push('- Projetos: ' + linkedProjs.map(p => goalsReportClean(p.n) + ' (`' + p.id + '`)').join(', '));
+    if (linkedSkills.length) linkLines.push('- Habilidades: ' + linkedSkills.map(s => goalsReportClean(s.n) + ' (`' + s.id + '`)').join(', '));
+    if (linkedTaskIds.length) linkLines.push('- Tarefas vinculadas: ' + linkedTasksDone + '/' + linkedTaskIds.length + ' ' + (linkedTaskIds.length === 1 ? 'concluída' : 'concluídas'));
+    if (linkLines.length) {
+      L.push('');
+      L.push('**Vínculos**');
+      L.push('');
+      linkLines.forEach(x => L.push(x));
+    }
+    if (linkedTaskIds.length) {
+      L.push('');
+      L.push('**Tarefas vinculadas**');
+      L.push('');
+      linkedTaskIds.forEach(tid => {
+        const t = taskMap[tid];
+        if (!t) { L.push('- [ ] `' + tid + '` — tarefa não encontrada'); return; }
+        let line = '- [' + (t.done ? 'x' : ' ') + '] ' + (goalsReportClean(t.t) || '(sem título)') + ' (`' + tid + '`)';
+        if (t.done && t.doneAt) line += ' — concluída em ' + goalsReportDateTime(t.doneAt);
+        L.push(line);
+      });
+    }
+
+    if (allKids.length) {
+      L.push('');
+      L.push('**Submetas (' + allKids.length + ')**');
+      L.push('');
+      allKids.forEach(c => {
+        L.push('- ' + (goalsReportClean(c.t) || '(Sem título)') + ' (`' + c.id + '`) — ' + goalsReportStatusMeta(c.status).n + ' · ' + goalProgress(c, now).pct + '%' + (children.indexOf(c) < 0 ? ' · fora do escopo deste relatório' : ''));
+      });
+    }
+
+    /* Marcos */
+    const msSorted = (g.milestones || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+    if (msSorted.length) {
+      const msDoneG = msSorted.filter(m => m.d).length;
+      L.push('');
+      L.push('**Marcos (' + msDoneG + '/' + msSorted.length + ')**');
+      L.push('');
+      msSorted.forEach(m => {
+        let line = '- [' + (m.d ? 'x' : ' ') + '] ' + (goalsReportClean(m.t) || '(sem descrição)');
+        const bits = [];
+        if (m.d && m.doneAt) bits.push('concluído em ' + goalsReportDateTime(m.doneAt));
+        if (m.due && isIsoDate(m.due)) bits.push('prazo ' + goalsReportDate(m.due));
+        if (bits.length) line += ' — ' + bits.join(' · ');
+        L.push(line);
+      });
+    }
+
+    /* Aportes */
+    const contribs = (g.contributions || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    if (contribs.length) {
+      const totalC = contribs.reduce((a, c) => a + num(c.amount), 0);
+      L.push('');
+      L.push('**Aportes (' + contribs.length + ' · total ' + goalsReportMoney(totalC, g.currency) + ')**');
+      L.push('');
+      const shown = contribs.slice(0, 50);
+      shown.forEach(c => {
+        L.push('- ' + goalsReportDate(c.date) + ' · ' + goalsReportMoney(c.amount, g.currency) + (goalsReportClean(c.note) ? ' · ' + goalsReportClean(c.note) : ''));
+      });
+      if (contribs.length > shown.length) L.push('- _… e mais ' + (contribs.length - shown.length) + ' aporte(s) anterior(es) não listado(s) (total ' + goalsReportMoney(totalC, g.currency) + ')._');
+    }
+
+    /* Consistência semanal (hábitos / indicador semanal) */
+    if (g.kind === 'habit' || perWeek > 0) {
+      const cons = goalWeeklyConsistency(g, 6);
+      L.push('');
+      L.push('**Consistência das últimas 6 semanas (meta ' + Math.max(1, cons.target) + 'x/semana)**');
+      L.push('');
+      cons.series.forEach(s => {
+        L.push('- Semana de ' + goalsReportDate(s.week) + (s.isCurrent ? ' (atual)' : '') + ': ' + s.count + '/' + s.target + (s.hit ? ' ✓' : ''));
+      });
+    }
+
+    /* Registros da ação semanal */
+    const logs = (g.leadLogs || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    if (logs.length) {
+      const weeks = {};
+      logs.forEach(l => {
+        const w = l.week || (l.date && isIsoDate(l.date) ? iso(weekStart(parseIsoLocal(l.date))) : 'sem-semana');
+        (weeks[w] = weeks[w] || []).push(l);
+      });
+      const wkeys = Object.keys(weeks).sort((a, b) => b.localeCompare(a));
+      L.push('');
+      L.push('**Registros da ação semanal (' + logs.length + ' em ' + wkeys.length + ' semana' + (wkeys.length === 1 ? '' : 's') + ')**');
+      L.push('');
+      const shownW = wkeys.slice(0, 30);
+      shownW.forEach(w => {
+        const arr = weeks[w];
+        const cnt = arr.reduce((a, l) => a + Math.max(1, Math.round(num(l.count) || 1)), 0);
+        const dates = arr.map(l => goalsReportDate(l.date)).filter(Boolean).join(', ');
+        const notes = arr.map(l => goalsReportClean(l.note)).filter(Boolean).join('; ');
+        L.push('- Semana de ' + goalsReportDate(w) + ': ' + cnt + (dates ? ' · ' + dates : '') + (notes ? ' · ' + notes : ''));
+      });
+      if (wkeys.length > shownW.length) L.push('- _… e mais ' + (wkeys.length - shownW.length) + ' semana(s) anterior(es)._');
+    }
+
+    /* Check-ins */
+    const cis = (g.checkIns || []).slice().sort((a, b) => (b.at || 0) - (a.at || 0));
+    if (cis.length) {
+      L.push('');
+      L.push('**Check-ins (' + cis.length + ')**');
+      L.push('');
+      const shownC = cis.slice(0, 30);
+      shownC.forEach(c => {
+        let line = '- ' + (goalsReportDateTime(c.at) || '—') + ' · ' + goalsReportConfMeta(c.confidence).n + ' · ' + (c.p != null ? c.p + '%' : '—');
+        if (goalsReportClean(c.note)) line += ' · ' + goalsReportClean(c.note);
+        L.push(line);
+      });
+      if (cis.length > shownC.length) L.push('- _… e mais ' + (cis.length - shownC.length) + ' check-in(s) anterior(es)._');
+    }
+
+    /* Datas */
+    const dates = [];
+    if (g.createdAt) dates.push('**Criada em:** ' + goalsReportDateTime(g.createdAt));
+    if (g.updatedAt) dates.push('**Atualizada em:** ' + goalsReportDateTime(g.updatedAt));
+    if (g.completedAt) dates.push('**Concluída em:** ' + goalsReportDateTime(g.completedAt));
+    if (dates.length) {
+      L.push('');
+      L.push('- ' + dates.join(' · '));
+    }
+    L.push('');
+
+    children.forEach(c => renderGoal(c, depth + 1, seen));
+  };
+
+  /* ---- Seções por status, com submetas aninhadas ---- */
+  const sections = sc === 'active'
+    ? [['active', 'Metas ativas'], ['paused', 'Metas pausadas']]
+    : sc === 'done'
+      ? [['done', 'Metas concluídas']]
+      : [['active', 'Metas ativas'], ['paused', 'Metas pausadas'], ['done', 'Metas concluídas'], ['archived', 'Metas arquivadas']];
+  const childrenMap = {};
+  sections.forEach(([st]) => {
+    const list = goals.filter(g => g.status === st);
+    if (!list.length) return;
+    const ids = new Set(list.map(g => g.id));
+    const cMap = {};
+    list.forEach(g => {
+      if (g.parentId && g.parentId !== g.id && ids.has(g.parentId)) (cMap[g.parentId] = cMap[g.parentId] || []).push(g);
+    });
+    Object.keys(cMap).forEach(k => { childrenMap[k] = cMap[k]; });
+  });
+
+  sections.forEach(([st, title]) => {
+    const list = goals.filter(g => g.status === st);
+    if (!list.length) return;
+    L.push('## ' + title + ' (' + list.length + ')');
+    L.push('');
+    const ids = new Set(list.map(g => g.id));
+    const roots = list.filter(g => !(g.parentId && g.parentId !== g.id && ids.has(g.parentId)));
+    const yearKeys = [...new Set(roots.map(g => goalEffectiveYear(g) || ''))].sort((a, b) => {
+      if (a === '') return 1;
+      if (b === '') return -1;
+      return Number(a) - Number(b);
+    });
+    const seen = new Set();
+    yearKeys.forEach(y => {
+      L.push('### ' + (y || 'Sem ano'));
+      L.push('');
+      roots.filter(g => (goalEffectiveYear(g) || '') === y).forEach(g => renderGoal(g, 4, seen));
+    });
+  });
+
+  return L.join('\n');
+}

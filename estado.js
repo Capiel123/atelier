@@ -8,10 +8,11 @@
 const VERSION = 15.11;
 /* Versão de entrega exibida em Config (independente do schema VERSION). */
 const APP_RELEASE = {
-  version: 'v199',
-  build: '2026-12-24.199',
+  version: 'v200',
+  build: '2026-12-24.200',
   date: '2026-12-24',
   changelog: [
+    'v200: exportação de relatório das metas em Markdown (.md) na aba Metas — ativas, concluídas ou todas, com submetas aninhadas, marcos, WOOP, indicador semanal, aportes, check-ins, vínculos e resumo para acompanhamento por IA.',
     'v199: Projetos refinado (título primeiro com status inline), alternador visível em Pessoas (Rede profissional / Pessoal · Amizades), Metas mobile-first com filtros recolhíveis e chevron de selects corrigido, 4 animações comemorativas não bloqueantes estilo Duolingo (tarefa, projeto, meta e level-up) com XP para projetos/metas/marcos e micro-animações temáticas nas barras de progresso de Hoje.',
     'v198: rail lateral 1-clique mais ampla e amigável (84 px, todas as 14 abas + Config visíveis, sem hover/dropdown), 9 novos ícones SVG temáticos nas 12 famílias (504 símbolos no sprite) e nova aba Metas orientada pela ciência (WOOP, marcos, indicador semanal, compras com ritmo mensal, anos 2026/2027+, clareza 0–5 e vínculos com tarefas/projetos/habilidades).',
     'v197: contador único da outbox em todos os painéis (Sincronização, Agente e Backup): pendente > 0 nunca aparece sincronizado, os três atualizam juntos ao drenar/reenviar e mostram o mesmo erro quando a confirmação falha.',
@@ -505,6 +506,7 @@ let goalAddOpen = false;
 let goalDraftKind = 'milestone';
 let goalCheckInId = null;
 let goalContribId = null;
+let goalsReportScope = 'active';
 let filterState = {text:'', type:'', area:'', proj:'', labels:[], showLabels:false};
 let jobFilter = {stage:'active', area:'', priority:'all', platform:'', text:''};
 let contactFilterState = {

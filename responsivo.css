@@ -1771,3 +1771,17 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .people-seg button{min-height:44px;font-size:12.5px}
   .contact-filter-bar select,.filter-bar select,.job-filter-bar select{padding-right:32px;background-position:right 10px center}
 }
+
+/* =========================================================
+   v200 — EXPORTAR RELATÓRIO DE METAS NO MOBILE (≤640px)
+   ========================================================= */
+@media(max-width:640px){
+  .goal-topbar-acts{gap:6px}
+  .goal-export-btn{min-width:44px;min-height:44px;padding:0 12px}
+  .goal-export-lbl{display:none}
+  .goals-report-content{max-height:88vh;padding:14px}
+  .goals-report-scope .goal-chip{flex:1 1 0}
+  .goals-report-preview{max-height:40vh;font-size:11px;padding:10px}
+  .goals-report-content .acts{gap:6px}
+  .goals-report-content .acts button{min-height:44px;padding:8px 10px;font-size:12.5px;flex:1 1 auto}
+}

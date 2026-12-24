@@ -747,6 +747,18 @@ document.addEventListener('click', ev => {
     case 'reportOpen': {openReportSheet(); return;}
     case 'closeReport': {closeReportSheet(); return;}
     case 'reportCopy': {const rg = reportWeekRange(); copyTxt(weeklyReportMarkdown(buildWeeklyReport(rg.start, rg.end))); return;}
+    /* --- Relatório de metas em Markdown (v200) --- */
+    case 'goalsReportOpen': {openGoalsReportSheet(goalsReportScope || 'active'); return;}
+    case 'closeGoalsReport': {closeGoalsReportSheet(); return;}
+    case 'goalsReportScope': {openGoalsReportSheet(btn.dataset.v || 'active'); return;}
+    case 'goalsReportCopy': {copyTxt(goalsReportMarkdown(goalsReportScope || 'active')); return;}
+    case 'goalsReportDownload': {
+      const md = goalsReportMarkdown(goalsReportScope || 'active');
+      const fn = goalsReportFilename(goalsReportScope || 'active');
+      if (!downloadText(fn, md, 'text/markdown;charset=utf-8')) copyTxt(md);
+      else toast('Relatório .md baixado');
+      return;
+    }
     case 'reportWeekPrev': {reportWeekOffset--; render(); return;}
     case 'reportWeekNext': {reportWeekOffset++; render(); return;}
     case 'reportWeekToday': {reportWeekOffset = 0; render(); return;}
@@ -2227,6 +2239,7 @@ document.addEventListener('keydown', ev => {
     if (document.getElementById('closeFocusModal')) {document.getElementById('closeFocusModal').remove(); return;}
     if (focusTaskId) {closeFocus(); return;}
     const sc = document.getElementById('shortcutsModal'); if (sc) {sc.remove(); return;}
+    closeGoalsReportSheet();
     closeSnoozeMenu(); closeInteractionSheet(); closeWorkLogSheet(); closeReportSheet(); hideMoreSheet();
     return;
   }
@@ -2557,7 +2570,7 @@ function doImport(text) {
 })();
 
 /* --- API PÚBLICA (console para debug) --- */
-window.__atelier = {get S(){return S}, save, render, migrate, seed, undo, contactScore, connectionDepth, xpProgression, applyTheme, THEMES, projectEarnings, clientById, timerElapsedSec, getAreas, areaColor, softDelete, restoreItem, listAllDeleted, levelInfo, taskSection, sectionProgress, taskBaseXp, isPersonalSection, saveWorkLog, workLogsForTask, buildWeeklyReport, weeklyReportMarkdown, reportWeekRange};
+window.__atelier = {get S(){return S}, save, render, migrate, seed, undo, contactScore, connectionDepth, xpProgression, applyTheme, THEMES, projectEarnings, clientById, timerElapsedSec, getAreas, areaColor, softDelete, restoreItem, listAllDeleted, levelInfo, taskSection, sectionProgress, taskBaseXp, isPersonalSection, saveWorkLog, workLogsForTask, buildWeeklyReport, weeklyReportMarkdown, reportWeekRange, goalsReportMarkdown, goalsReportFilename, goalsReportScopeGoals};
 
 /* --- BOTÃO FLUTUANTE (FAB) — só aparece quando há um campo de "nova tarefa" na tela --- */
 (function () {

@@ -178,6 +178,7 @@ function celebrate(type, opts) {
   else mount();
 }
 function copyTxt(s) {const fb = () => {const a = document.createElement('textarea'); a.value = s; document.body.appendChild(a); a.select(); try {document.execCommand('copy');} catch(e) {} a.remove();}; try {if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(s).then(() => toast('Copiado')).catch(() => {fb(); toast('Copiado');}); else {fb(); toast('Copiado');}} catch {fb(); toast('Copiado');}}
+function downloadText(fn, content, mime) {try {const blob = new Blob([content], {type: mime || 'text/markdown;charset=utf-8'}); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = fn; document.body.appendChild(a); a.click(); setTimeout(() => {URL.revokeObjectURL(url); a.remove();}, 200); return true;} catch(e) {return false;}}
 function downloadJSON(fn, content) {try {const blob = new Blob([content], {type:'application/json'}); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = fn; document.body.appendChild(a); a.click(); setTimeout(() => {URL.revokeObjectURL(url); a.remove();}, 200); return true;} catch(e) {return false;}}
 
 /* --- ÍCONES POR IDENTIDADE (v99) ---
@@ -3337,7 +3338,10 @@ function viewGoals() {
   return `<div class="goals-view">
     <div class="goal-topbar">
       <div class="goal-topbar-left"><h1 class="goal-page-title">Metas</h1><span class="goal-top-count">${activeAll.length} ativa${activeAll.length === 1 ? '' : 's'} · ${pinnedAll.length}/3 foco</span></div>
-      <button type="button" class="goal-btn-primary" data-a="goalToggleAdd">${ico(goalAddOpen ? 'x' : 'plus')} ${goalAddOpen ? 'Fechar' : (hasSavedGoalDraft ? 'Continuar meta' : 'Nova meta')}</button>
+      <div class="goal-topbar-acts">
+        <button type="button" class="goal-export-btn" data-a="goalsReportOpen" data-testid="goals-export-btn" title="Exportar relatório em Markdown (.md)" aria-label="Exportar relatório em Markdown">${ico('copy')}<span class="goal-export-lbl">Exportar .md</span></button>
+        <button type="button" class="goal-btn-primary" data-a="goalToggleAdd">${ico(goalAddOpen ? 'x' : 'plus')} ${goalAddOpen ? 'Fechar' : (hasSavedGoalDraft ? 'Continuar meta' : 'Nova meta')}</button>
+      </div>
     </div>
     ${kpis}
     ${controlsBar}
@@ -3988,6 +3992,32 @@ function openReportSheet() {
   document.body.appendChild(el);
 }
 function closeReportSheet() {document.getElementById('reportSheet')?.remove();}
+
+/* --- RELATÓRIO DE METAS EM MARKDOWN (v200) --- */
+function openGoalsReportSheet(scope) {
+  goalsReportScope = (scope === 'done' || scope === 'all') ? scope : 'active';
+  closeGoalsReportSheet();
+  const md = goalsReportMarkdown(goalsReportScope);
+  const count = goalsReportScopeGoals(goalsReportScope).length;
+  const scopes = [['active','Ativas'],['done','Concluídas'],['all','Todas']];
+  const el = document.createElement('div');
+  el.id = 'goalsReportSheet'; el.className = 'shortcuts-modal';
+  el.innerHTML = `<div class="shortcuts-content report-content goals-report-content" role="dialog" aria-modal="true" aria-label="Relatório de metas em Markdown">
+    <div class="big" style="margin:0 0 4px"><b>Relatório de metas</b><button data-a="closeGoalsReport" aria-label="Fechar relatório de metas" title="Fechar relatório de metas">${ico('x')}</button></div>
+    <div class="msg" style="margin-bottom:10px">Markdown pronto para acompanhar suas metas com uma IA · ${count} meta${count === 1 ? '' : 's'} no recorte</div>
+    <div class="goals-report-scope" role="group" aria-label="Quais metas exportar">
+      ${scopes.map(([v, l]) => `<button type="button" class="goal-chip${goalsReportScope === v ? ' on' : ''}" data-a="goalsReportScope" data-v="${v}" aria-pressed="${goalsReportScope === v}">${l}</button>`).join('')}
+    </div>
+    <pre class="goals-report-preview" data-testid="goals-report-preview" tabindex="0" aria-label="Pré-visualização do relatório em Markdown">${esc(md)}</pre>
+    <div class="acts goals-report-acts">
+      <button type="button" class="goal-btn-primary" data-a="goalsReportDownload" data-testid="goals-report-download">${ico('copy')} Baixar .md</button>
+      <button type="button" data-a="goalsReportCopy" data-testid="goals-report-copy">Copiar Markdown</button>
+      <button type="button" data-a="closeGoalsReport">Fechar</button>
+    </div>
+  </div>`;
+  document.body.appendChild(el);
+}
+function closeGoalsReportSheet() {document.getElementById('goalsReportSheet')?.remove();}
 
 /* --- TIMER (widget do topo) --- */
 function renderTimer() {
