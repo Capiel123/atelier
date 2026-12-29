@@ -216,6 +216,7 @@
       projectIds: arr(det.projectIds),
       skillIds: arr(det.skillIds),
       taskIds: arr(det.taskIds),
+      linksAt: num(det.linksAt, 0),
       parentId: str(det.parentId),
       confidence: str(det.confidence, 'on_track'),
       checkIns: arr(det.checkIns),
@@ -243,9 +244,20 @@
     merged.leadLogs = unionById(local.leadLogs, remote.leadLogs, idKey);
     merged.checkIns = unionById(local.checkIns, remote.checkIns, idKey);
     merged.milestones = unionById(local.milestones, remote.milestones, idKey);
-    merged.projectIds = uniqStr(local.projectIds, remote.projectIds);
-    merged.skillIds = uniqStr(local.skillIds, remote.skillIds);
-    merged.taskIds = uniqStr(local.taskIds, remote.taskIds);
+    var lla = num(local.linksAt, 0), rla = num(remote.linksAt, 0);
+    if (lla > 0 || rla > 0) {
+      // Quando linksAt existe, respeita desvinculações por LWW em vez de ressuscitar via união cega.
+      var linkWinner = (lla >= rla) ? local : remote;
+      merged.projectIds = uniqStr(linkWinner.projectIds, []);
+      merged.skillIds = uniqStr(linkWinner.skillIds, []);
+      merged.taskIds = uniqStr(linkWinner.taskIds, []);
+      merged.linksAt = Math.max(lla, rla);
+    } else {
+      merged.projectIds = uniqStr(local.projectIds, remote.projectIds);
+      merged.skillIds = uniqStr(local.skillIds, remote.skillIds);
+      merged.taskIds = uniqStr(local.taskIds, remote.taskIds);
+      merged.linksAt = 0;
+    }
     merged.xpClaimed = !!(local.xpClaimed || remote.xpClaimed);
     return merged;
   }

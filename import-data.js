@@ -130,6 +130,7 @@
       projectIds: arr(g.projectIds),
       skillIds: arr(g.skillIds),
       taskIds: arr(g.taskIds),
+      linksAt: int(g.linksAt, 0),
       parentId: text(g.parentId),
       confidence: text(g.confidence, 'on_track'),
       checkIns: arr(g.checkIns),

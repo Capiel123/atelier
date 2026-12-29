@@ -1012,6 +1012,8 @@
       // primeira ativação: só com a outbox vazia (flush prévio ok)
       if (store.ops.length) { setStatus('pending'); return; }
       var pristine = isPristineSeed();
+      var remoteIdsByTable = {};
+      var initCursors = readCursors();
       for (var ti = 0; ti < ORDER.length; ti++) {
         var table = ORDER[ti];
         // v186: pagina por offset até esgotar (antes o teto de 500 linhas por
@@ -1022,6 +1024,10 @@
           rows = rows.concat(pg0);
           if (pg0.length < 500) break;
         }
+        if (rows.length) {
+          var lastInit = rows[rows.length - 1].updated_at;
+          if (lastInit) setCursor(initCursors, user.id, table, lastInit);
+        }
         if (table === 'user_settings') { if (rows.length) applyUserSettings(rows[0]); continue; }
         if (table === 'active_timer') { if (rows.length) applyTimerRow(rows[0]); continue; }
         var key = S_KEYS[table];
@@ -1029,11 +1035,36 @@
         // v97 (K21): o caminho pristine ignora tombstones e os descarta (antes uma
         // linha excluída virava tarefa viva e podia ser "des-excluída" ao editar).
         if (pristine) { S[key] = rows.filter(function (r) { return r.deleted_at == null; }).map(function (r) { return window.__merge.fromRow(table, r); }); }
-        else { rows.forEach(function (r) { var x = applyRemoteRow(table, r); if (x.changed) changedList.push({ table: table, id: x.id }); }); }
+        else {
+          var rSet = {};
+          rows.forEach(function (r) { rSet[r.id] = 1; var x = applyRemoteRow(table, r); if (x.changed) changedList.push({ table: table, id: x.id }); });
+          remoteIdsByTable[table] = rSet;
+        }
       }
       if (cleanupSeedLeftovers() && typeof toast === 'function') toast('Tarefa de exemplo removida');
       if (typeof save === 'function') save({ silentSync: true });
-      writeJSON(SEEN_KEY, buildBaseline(S));
+      var baseline = buildBaseline(S);
+      // v203 (K18): dados locais criados antes do primeiro login e ausentes no
+      // Supabase não podem ser marcados como já sincronizados — enfileira upsert.
+      var k18Queued = 0;
+      if (!pristine) {
+        var nowStore = readJSON(OUTBOX_KEY, { seq: 0, ops: [] });
+        Object.keys(remoteIdsByTable).forEach(function (tb) {
+          var sk = S_KEYS[tb];
+          if (!sk || !Array.isArray(S[sk])) return;
+          var rIds = remoteIdsByTable[tb];
+          S[sk].forEach(function (ent) {
+            if (!ent || !ent.id || ent.deletedAt || rIds[ent.id]) return;
+            pushOp(nowStore, tb, ent.id, 'upsert');
+            k18Queued++;
+            baseline[tb] = baseline[tb] || {};
+            baseline[tb][ent.id] = { h: versionOf(tb, S, ent), flushed: false };
+          });
+        });
+        if (k18Queued > 0) writeJSON(OUTBOX_KEY, nowStore);
+      }
+      writeJSON(SEEN_KEY, baseline);
+      writeCursors(initCursors);
       if (S._seedId) localStorage.setItem(SEEDID_KEY, S._seedId);
       state.pending = readJSON(OUTBOX_KEY, { seq: 0, ops: [] }).ops.length;
       if (typeof reconcileTimerTask === 'function') reconcileTimerTask();
@@ -1043,6 +1074,7 @@
       state.lastPullAt = Date.now();
       state.hydrated = true;
       renderSync();
+      if (k18Queued > 0) scheduleFlush(200);
       return;
     }
 

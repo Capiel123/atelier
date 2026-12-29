@@ -1961,6 +1961,7 @@ function cardTaskCompact(t, score) {
   const _as = activeSubs(t); const subsTotal = _as.length; const subsDone = _as.filter(s => s.d).length;
   const isSelected = selectedTaskId === t.id;
   const doneNow = isDone(t);
+  const linkedGoals = (typeof taskGoals === 'function') ? taskGoals(t.id) : [];
   return `<div class="card compact ${doneNow?'done':''} ${t.next?'next-card-in':''} ${isSelected?'selected':''} ${runningThis?'timer-on':''}" style="--c:${borderColor}" data-card="${t.id}" data-a="expandTask" data-id="${t.id}">
     <div class="row" style="align-items:center; width:100%;">
       <button class="chk" data-a="tog" data-id="${t.id}" data-testid="task-toggle" aria-label="${doneNow?'Reabrir tarefa':'Concluir tarefa'}" aria-pressed="${doneNow}" title="${doneNow?'Reabrir':'Concluir'}">${doneNow?'✓':''}</button>
@@ -1970,6 +1971,7 @@ function cardTaskCompact(t, score) {
           ${prMark(t.pr)}
           <span><span data-live-spent="${t.id}">${fmtMin(spent)}</span>${t.est?'/'+fmtMin(t.est):''}</span>${(typeof dueStatus==='function' && dueStatus(t)) ? `<span class="tag due-badge due-${dueStatus(t).k}" data-testid="due-badge">${esc(dueStatus(t).label)}</span>` : ''}
           ${subsTotal?`<span>· ${subsDone}/${subsTotal} sub</span>`:''}
+          ${linkedGoals.length ? `<span class="tag tag-goal" title="${esc(linkedGoals.map(g => g.t).join(', '))}">${ico('target')} ${esc(linkedGoals[0].t)}</span>` : ''}
           ${!doneNow ? taskRecurrenceBadge(t) : ''}
           ${isQuick?`<span style="color:var(--mu)">${ico('bolt')}</span>`:''}
           ${t.next?`<span style="color:var(--ac)">${ico('star', 'ico--on')}</span>`:''}
@@ -2066,6 +2068,7 @@ function cardTask(t, score) {
   const isSelected = selectedTaskId === t.id;
   const doneNow = isDone(t);
   const dueInfo = (typeof dueStatus === 'function') ? dueStatus(t) : null;
+  const linkedGoals = (typeof taskGoals === 'function') ? taskGoals(t.id) : [];
   // Estado 2 (comprimido): subs recolhidas pelo cabeçalho "Fases"; o card
   // continua expandido (barra de ações visível), mas sem a lista e sem detalhes.
   const subsCollapsedNow = subsTotal > 0 && subsCollapsed.has(t.id);
@@ -2080,7 +2083,7 @@ function cardTask(t, score) {
       <div class="ti" data-a="expandTask" data-id="${t.id}" style="cursor:pointer;">
         <div class="tt">${type ? `<span class="type-icon ${type.id}" title="${esc(taskTypeOption(type))}" aria-hidden="true">${ico(TASK_TYPE_ICON[type.id] || 'flag')}</span>` : ''}<span class="tt-title-text">${esc(t.t)}</span><button type="button" class="tt-edit" data-a="editInline" data-kind="title" data-id="${t.id}" title="Editar título" aria-label="Editar título">${ico('edit')}</button>${isQuick ? `<span class="quick-ind">${ico('bolt')}</span>` : ''}${t.time ? `<span class="tag" style="color:var(--wr)">${ico('clock')} ${esc(t.time)}</span>` : ''}</div>
         ${t.desc ? `<div class="tdesc">${esc(t.desc)}</div>` : ''}
-        <div class="meta">${prMark(t.pr)}${PR[t.pr]}<span class="tag tag-area" style="--c:${areaColor(t.area)}">${esc(areaLabel(t.area))}</span>${flagsHtml ? `<span class="task-flags task-flags--inline">${flagsHtml}</span>` : ''}${skillObjs.map(s => `<span class="tag tag-skill" style="--c:${themeColor(s.color)}">${esc(s.n)}</span>`).join('')}${proj ? `<span class="tag">${esc(proj.n)}</span>` : ''}${dueInfo ? `<span class="tag due-badge due-${dueInfo.k}" data-testid="due-badge">${esc(dueInfo.label)}</span>` : ''}${!doneNow ? taskRecurrenceBadge(t) : ''}${t.next ? `<span class="tag" style="color:var(--ac)">${ico('star', 'ico--on')}</span>` : ''}${labels.slice(0,4).map(l => `<span class="label-pill" style="--lc:${themeColor(l.color)}">${esc(l.n)}</span>`).join('')}${labels.length>4 ? `<span class="label-pill">+${labels.length-4}</span>` : ''}</div>
+        <div class="meta">${prMark(t.pr)}${PR[t.pr]}<span class="tag tag-area" style="--c:${areaColor(t.area)}">${esc(areaLabel(t.area))}</span>${flagsHtml ? `<span class="task-flags task-flags--inline">${flagsHtml}</span>` : ''}${skillObjs.map(s => `<span class="tag tag-skill" style="--c:${themeColor(s.color)}">${esc(s.n)}</span>`).join('')}${proj ? `<span class="tag">${esc(proj.n)}</span>` : ''}${linkedGoals.length ? `<span class="tag tag-goal" title="Meta vinculada: ${esc(linkedGoals.map(g => g.t).join(', '))}">${ico('target')} ${esc(linkedGoals[0].t)}${linkedGoals.length > 1 ? ' +' + (linkedGoals.length - 1) : ''}</span>` : ''}${dueInfo ? `<span class="tag due-badge due-${dueInfo.k}" data-testid="due-badge">${esc(dueInfo.label)}</span>` : ''}${!doneNow ? taskRecurrenceBadge(t) : ''}${t.next ? `<span class="tag" style="color:var(--ac)">${ico('star', 'ico--on')}</span>` : ''}${labels.slice(0,4).map(l => `<span class="label-pill" style="--lc:${themeColor(l.color)}">${esc(l.n)}</span>`).join('')}${labels.length>4 ? `<span class="label-pill">+${labels.length-4}</span>` : ''}</div>
       </div>
       <div class="tm" data-a="expandTask" data-id="${t.id}" style="cursor:pointer;">
         <div class="tm-time"><b data-live-spent="${t.id}">${fmtMin(spent)}</b><span class="tm-sep">/</span><button type="button" class="tm-est" data-a="editInline" data-kind="est" data-id="${t.id}" title="Editar tempo estimado" aria-label="Editar tempo estimado">${t.est ? fmtMin(t.est) : '—'}</button><button type="button" class="tm-chev" data-a="collapseCard" data-id="${t.id}" title="Recolher tarefa" aria-label="Recolher tarefa">${ico('chevron-up')}</button></div>
@@ -2125,9 +2128,45 @@ function cardTask(t, score) {
 
     ${renderSubs(t)}
 
-    ${subsCollapsedNow ? '' : `<details data-eid="${t.id}" ${openEdits.has(t.id)?'open':''}>
-      <summary>Editar detalhes</summary>
-      <div class="form"><label>Prioridade<select data-p="${esc(k('pr'))}">${selOptions(PR.map((x,i)=>[i,x]), t.pr)}</select></label><label class="full" title="Energia e tipo de esforço; entra no score automático">Demanda<select data-p="${esc(k('type'))}">${selOptions([['','—'],...TASK_TYPES.map(x=>[x.id,taskTypeOption(x)])], t.type)}</select></label><label>Área<select data-p="${esc(k('area'))}">${selOptions(taskAreaOptions(t), t.area)}</select></label><label>Projeto<select data-p="${esc(k('proj'))}">${selOptions(taskProjectOptions(t), t.proj)}</select></label><label>Estimativa<input type="number" data-p="${esc(k('est'))}" value="${t.est||0}"></label><label>Hora (compromisso)<input type="time" data-p="${esc(k('time'))}" value="${esc(t.time||'')}"></label><label>Seção<select data-p="${esc(k('section'))}">${selOptions([['','Auto'],['work','Trabalho'],['commitment','Compromisso'],['personal','Pessoal']], t.section||'')}</select></label><label>Data<input type="date" data-testid="task-date" data-p="${esc(k('scheduled_date'))}" value="${esc((typeof taskDate==='function' ? taskDate(t) : '') || '')}" aria-label="Data da tarefa (vazio = Fila)"><span class="form-hint">vazio = Fila</span></label><label>Prazo (dd/mm/aaaa)<input data-ptbr-date data-testid="task-due" data-p="${esc(k('due_ptbr'))}" inputmode="numeric" autocomplete="off" placeholder="dd/mm/aaaa" value="${esc((typeof fmtPtBrDate==='function') ? fmtPtBrDate(t.due||'') : fmtDate(t.due||''))}" aria-label="Prazo em dd/mm/aaaa"></label><label class="full">Habilidades${pillPicker(alive(S.skills).filter(s=>!s.archived), t.skills||[], 'skill', t.id)}</label><label class="full" title="Contexto e filtros; não define a energia da tarefa">Labels${pillPicker(S.labels, t.labels||[], 'label', t.id)}</label><div class="full form-hint">Demanda = energia/esforço. Labels = contexto e filtros.</div><label class="full">Título${inp(k('t'), t.t)}</label><label class="full">Descrição<textarea data-p="${esc(k('desc'))}" rows="2">${esc(t.desc||'')}</textarea></label><label class="full">Cor<div class="color-picker-row"><div class="color-dot ${!t.color?'selected':''}" style="background:transparent;border:1px dashed var(--bd)" data-a="setTaskColor" data-id="${t.id}" data-color="">⊘</div>${COLOR_PALETTE.map(p => `<div class="color-dot ${t.color===p.c?'selected':''}" style="background:${p.c}" title="${p.n}" data-a="setTaskColor" data-id="${t.id}" data-color="${p.c}"></div>`).join('')}</div></label></div>
+    ${subsCollapsedNow ? '' : `<details data-eid="${t.id}" class="task-details-panel" ${openEdits.has(t.id)?'open':''}>
+      <summary>Editar detalhes${linkedGoals.length ? ` <span class="det-goal-dot" title="${esc(linkedGoals.map(g => g.t).join(', '))}">${ico('target')} ${linkedGoals.length}</span>` : ''}</summary>
+      <div class="task-details-body">
+        <div class="task-det-grid task-det-grid--3">
+          <label>Prioridade<select data-p="${esc(k('pr'))}">${selOptions(PR.map((x,i)=>[i,x]), t.pr)}</select></label>
+          <label>Data<input type="date" data-testid="task-date" data-p="${esc(k('scheduled_date'))}" value="${esc((typeof taskDate==='function' ? taskDate(t) : '') || '')}" aria-label="Data da tarefa (vazio = Fila)"><span class="form-hint">vazio = Fila</span></label>
+          <label>Prazo<input data-ptbr-date data-testid="task-due" data-p="${esc(k('due_ptbr'))}" inputmode="numeric" autocomplete="off" placeholder="dd/mm/aaaa" value="${esc((typeof fmtPtBrDate==='function') ? fmtPtBrDate(t.due||'') : fmtDate(t.due||''))}" aria-label="Prazo em dd/mm/aaaa"></label>
+        </div>
+        <div class="task-det-grid task-det-grid--3">
+          <label>Estimativa (min)<input type="number" min="0" data-p="${esc(k('est'))}" value="${t.est||0}"></label>
+          <label>Hora (compromisso)<input type="time" data-p="${esc(k('time'))}" value="${esc(t.time||'')}"></label>
+          <label><span class="form-lbl" title="Energia e tipo de esforço; entra no score automático">Demanda</span><select data-p="${esc(k('type'))}">${selOptions([['','—'],...TASK_TYPES.map(x=>[x.id,taskTypeOption(x)])], t.type)}</select></label>
+        </div>
+        <div class="task-det-grid task-det-grid--3">
+          <label>Área<select data-p="${esc(k('area'))}">${selOptions(taskAreaOptions(t), t.area)}</select></label>
+          <label>Projeto<select data-p="${esc(k('proj'))}">${selOptions(taskProjectOptions(t), t.proj)}</select></label>
+          <label>Seção<select data-p="${esc(k('section'))}">${selOptions([['','Auto'],['work','Trabalho'],['commitment','Compromisso'],['personal','Pessoal']], t.section||'')}</select></label>
+        </div>
+        <div class="task-det-group">
+          <div class="form-lbl-row"><span class="form-lbl">Meta vinculada</span><span class="form-hint">concluir gera check-in com as horas</span></div>
+          ${taskGoalPickerHtml(t)}
+        </div>
+        <div class="task-det-group">
+          <div class="form-lbl">Habilidades</div>
+          ${pillPicker(alive(S.skills).filter(s=>!s.archived), t.skills||[], 'skill', t.id)}
+        </div>
+        <div class="task-det-group">
+          <div class="form-lbl-row"><span class="form-lbl" title="Contexto e filtros; não define a energia da tarefa">Labels</span><span class="form-hint">Demanda = energia · Labels = contexto</span></div>
+          ${pillPicker(S.labels, t.labels||[], 'label', t.id)}
+        </div>
+        <details class="form-sub-details" data-eid="tcv_${t.id}" ${openEdits.has('tcv_' + t.id) ? 'open' : ''}>
+          <summary>Título, descrição e cor${(t.desc || t.color) ? ' · preenchido' : ''}</summary>
+          <div class="task-det-grid task-det-grid--1">
+            <label>Título${inp(k('t'), t.t)}</label>
+            <label>Descrição<textarea data-p="${esc(k('desc'))}" rows="2">${esc(t.desc||'')}</textarea></label>
+            <label>Cor<div class="color-picker-row"><div class="color-dot ${!t.color?'selected':''}" style="background:transparent;border:1px dashed var(--bd)" data-a="setTaskColor" data-id="${t.id}" data-color="">⊘</div>${COLOR_PALETTE.map(p => `<div class="color-dot ${t.color===p.c?'selected':''}" style="background:${p.c}" title="${p.n}" data-a="setTaskColor" data-id="${t.id}" data-color="${p.c}"></div>`).join('')}</div></label>
+          </div>
+        </details>
+      </div>
     </details>
       ${aiContextDetailsHtml(t)}`}
   </div>`;
@@ -2161,6 +2200,17 @@ function taskAreaOptions(t) {
   return opts;
 }
 
+function taskGoalPickerHtml(t) {
+  const linked = (typeof taskGoals === 'function') ? taskGoals(t.id) : [];
+  const linkedIds = new Set(linked.map(g => g.id));
+  const avail = alive(S.goals || []).filter(g => g && g.status !== 'archived' && !linkedIds.has(g.id));
+  const chips = linked.map(g => `<span class="tag tag-goal">${ico('target')} ${esc(g.t || '(Sem título)')}<button type="button" class="goal-chip-x" data-a="taskUnlinkGoal" data-id="${esc(t.id)}" data-gid="${esc(g.id)}" aria-label="Desvincular meta">×</button></span>`).join('');
+  const sel = avail.length
+    ? `<select data-task-goal-add="${esc(t.id)}" data-testid="task-goal-select" aria-label="Vincular tarefa a uma meta"><option value="">+ Associar a uma meta…</option>${avail.map(g => `<option value="${esc(g.id)}">${esc(g.t || '(Sem título)')}${g.status === 'done' ? ' (concluída)' : g.status === 'paused' ? ' (pausada)' : ''}</option>`).join('')}</select>`
+    : (linked.length ? '' : '<span class="form-hint">Nenhuma meta ativa cadastrada.</span>');
+  return `<div class="task-goal-picker">${chips ? `<div class="task-goal-chips">${chips}</div>` : ''}${sel}</div>`;
+}
+
 function renderSubs(t) {
   const SUBS_VISIBLE_LIMIT = 5;
   const runningSub = S.timer && S.timer.taskId === t.id ? S.timer.subId : null;
@@ -2188,7 +2238,6 @@ function renderSubs(t) {
         <span>Fases (${subsDone}/${subsTotal} · ${subPct}%)</span>
         <span class="chev subs-chev" aria-hidden="true">${ico(collapsed ? 'chevron-down' : 'chevron-up')}</span>
       </button>
-      <button data-a="collapseCard" data-id="${t.id}" title="Recolher card" aria-label="Recolher card" class="subs-collapse">${ico('chevron-up')}</button>
     </div>` : ''}
     ${rowsHtml}
     ${!collapsed && hiddenCount > 0 ? `<button class="subs-showall" data-a="showAllSubs" data-id="${t.id}">Ver todas as ${subsTotal} subtarefas</button>` : ''}
@@ -3329,7 +3378,13 @@ function goalCardHtml(g, ctx) {
 
         ${(g.checkIns || []).length ? `<div class="goal-det-sec">
           <div class="goal-subhead">${ico('history')} Check-ins (${g.checkIns.length})</div>
-          <div class="goal-mini-list">${g.checkIns.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 5).map(c => `<div class="goal-mini-row"><span>${new Date(c.at).toLocaleDateString('pt-BR')} · ${esc(goalConfMeta(c.confidence).n)}${c.note ? ' — ' + esc(c.note) : ''}</span><b>${c.p}%</b></div>`).join('')}</div>
+          <div class="goal-mini-list">${g.checkIns.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 6).map(c => {
+            const liveMins = (c && c.taskId && ctx.taskById[c.taskId] && typeof taskMinutesForGoal === 'function')
+              ? taskMinutesForGoal(ctx.taskById[c.taskId])
+              : Math.max(0, Math.round(num(c && c.minutes) || 0));
+            const durTxt = (liveMins > 0 && typeof fmtHoursMin === 'function') ? ' · ' + fmtHoursMin(liveMins) : '';
+            return `<div class="goal-mini-row"><span>${new Date(c.at).toLocaleDateString('pt-BR')} · ${esc(goalConfMeta(c.confidence).n)}${durTxt}${c.note ? ' — ' + esc(c.note) : ''}</span><b>${c.p}%</b></div>`;
+          }).join('')}</div>
         </div>` : ''}
 
         <div class="acts goal-det-acts">

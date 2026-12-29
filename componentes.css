@@ -424,7 +424,7 @@
 .act-del:hover,.act-del:focus-visible{color:var(--er);border-color:var(--er);background:color-mix(in srgb,var(--er) 12%,transparent)}
 
 /* Subtarefas */
-.subs{margin:0;padding:10px 0 0 38px}
+.subs{margin:8px 0 0;padding:8px 0 2px 14px;border-left:2px solid color-mix(in srgb,var(--bd) 80%,transparent)}
 .subs-badge{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;margin-top:8px;background:var(--s2);border-radius:8px;font-size:12px;color:var(--mu);cursor:pointer}
 .subs-badge:hover{color:var(--tx)}
 .subs-head{display:flex;align-items:stretch;gap:6px;margin-bottom:4px}
@@ -509,6 +509,31 @@
 .form label{font-size:11px;color:var(--mu);display:flex;flex-direction:column;gap:2px}
 .form .full{grid-column:1/-1}
 .form input,.form select,.form textarea{font-size:13px}
+
+/* v203 — detalhes de tarefa organizados com progressive disclosure */
+.task-details-panel{margin-top:10px;border-top:1px solid color-mix(in srgb,var(--bd) 70%,transparent);padding-top:6px}
+.task-details-panel>summary{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--mu);cursor:pointer;padding:4px 2px;user-select:none}
+.task-details-panel>summary:hover,.task-details-panel[open]>summary{color:var(--tx)}
+.det-goal-dot{display:inline-flex;align-items:center;gap:3px;font-size:10.5px;padding:1px 6px;border-radius:999px;background:color-mix(in srgb,var(--ac) 14%,transparent);color:var(--ac);font-weight:600}
+.det-goal-dot .ico{width:11px;height:11px}
+.task-details-body{display:flex;flex-direction:column;gap:10px;margin-top:8px;padding:12px;border:1px solid color-mix(in srgb,var(--bd) 75%,transparent);border-radius:var(--radius-sm,10px);background:color-mix(in srgb,var(--s2) 38%,transparent)}
+.task-det-grid{display:grid;gap:8px}
+.task-det-grid--3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.task-det-grid--1{grid-template-columns:minmax(0,1fr)}
+.task-det-grid label{font-size:11px;color:var(--mu);display:flex;flex-direction:column;gap:3px;min-width:0}
+.task-det-grid input,.task-det-grid select,.task-det-grid textarea{font-size:13px;width:100%;box-sizing:border-box}
+.task-det-group{display:flex;flex-direction:column;gap:5px;padding-top:8px;border-top:1px solid color-mix(in srgb,var(--bd) 55%,transparent)}
+.form-lbl-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.form-lbl{font-size:11px;color:var(--mu);font-weight:600}
+.task-goal-picker{display:flex;flex-direction:column;gap:6px}
+.task-goal-chips{display:flex;flex-wrap:wrap;gap:6px}
+.tag-goal{display:inline-flex;align-items:center;gap:4px;border:1px solid color-mix(in srgb,var(--ac) 38%,var(--bd));background:color-mix(in srgb,var(--ac) 10%,var(--s2));color:var(--ac);font-weight:600;max-width:100%}
+.tag-goal .ico{width:11px;height:11px;flex:none}
+.task-goal-picker select{font-size:13px;max-width:360px}
+.form-sub-details{border-top:1px solid color-mix(in srgb,var(--bd) 55%,transparent);padding-top:8px}
+.form-sub-details>summary{font-size:11.5px;font-weight:600;color:var(--mu);cursor:pointer;padding:2px 0;user-select:none}
+.form-sub-details>summary:hover,.form-sub-details[open]>summary{color:var(--tx)}
+.form-sub-details .task-det-grid{margin-top:8px}
 
 .skills-box{background:var(--s2);border:1px solid var(--bd);border-radius:8px;padding:6px;max-height:200px;overflow-y:auto;margin-top:4px}
 .skills-box label{display:flex;align-items:center;gap:6px;padding:4px;font-size:12.5px;color:var(--tx);cursor:pointer;border-radius:6px}

@@ -6,7 +6,7 @@
 
 /* --- AÇÕES QUE MUTAM S (disparam snapshot para Ctrl+Z) --- */
 // 💡 Se criar uma nova ação que altere S, adicione o nome aqui — senão o undo não pega.
-const MUTATING_ACTIONS = new Set(['tog','stog','log','del','sdel','subUp','subDown','cp','clrDone','focusCompleteYes','focusDone','padd','paddCourse','evalAdd','evalDel','pdel','gadd','gdel','gpin','gdone','greopen','gpause','garch','gstep','gcontrib','glead','gcheckin','gmadd','gmtog','gmdel','gmup','gmdown','gmToTask','gToTask','gLinkProj','gUnlinkProj','gLinkSkill','gUnlinkSkill','gTemplate','skillAdd','skillArch','skillRestore','cAdd','cDel','cArchive','cmdAdd','cmdAddFull','cmdDel','cmdUp','cmdDown','setTaskColor','setnext','moveUp','moveDown','setEnergy','postpone','moveToDay','qa','bulk','qaJob','jobAddFull','jobAreaAdd','jobAreaDel','jobSubareaAdd','jobSubareaDel','jobPlatformAdd','jobPlatformDel','jobStage','jobApply','jobFollowUp','jobFollowUpSubmit','jobSnooze','jobSnoozeQuick','jobResponded','jobSheetStage','jobOpenApply','jobBulkAdd','jobCreateTask','jobDel','reviewJobFollowUp','reviewJobSnooze','reviewComplete','reviewArchive','reviewArchiveProj','reviewContactDone','reviewContactSnooze','reviewSavePriority','contactSend','contactReceive','contactSnooze','contactUnsnooze','contactClearWaiting','contactLog','contactOrbitFav','contactCycleInvest','snoozeApply','toggleTagFilter','clearTagFilter','setTheme','clearCustomAccent','logoRemove','focusDurAdd','focusDurRem','clientAdd','clientDel','pcomplete','puncomplete','histReopen','histCopy','histDel','workLogSave','pgadd','pgtog','pgdel','pgup','pgdown','areaAdd','areaArch','trashRestore','trashDelete','trashEmpty','contactConvert','jobConvert','contactsCompact','closeFocusStop','closeFocusConfirm','focusStopAndStartHere','toggleSection','resetXp','aiTaskSave','showClearedDone','completeActiveTask','pasteTask','pasteThisDay','setRepeat','applyRepeat','stopRepeat']);
+const MUTATING_ACTIONS = new Set(['tog','stog','log','del','sdel','subUp','subDown','cp','clrDone','focusCompleteYes','focusDone','padd','paddCourse','evalAdd','evalDel','pdel','gadd','gdel','gpin','gdone','greopen','gpause','garch','gstep','gcontrib','glead','gcheckin','gmadd','gmtog','gmdel','gmup','gmdown','gmToTask','gToTask','gLinkProj','gUnlinkProj','gLinkSkill','gUnlinkSkill','taskLinkGoal','taskUnlinkGoal','gTemplate','skillAdd','skillArch','skillRestore','cAdd','cDel','cArchive','cmdAdd','cmdAddFull','cmdDel','cmdUp','cmdDown','setTaskColor','setnext','moveUp','moveDown','setEnergy','postpone','moveToDay','qa','bulk','qaJob','jobAddFull','jobAreaAdd','jobAreaDel','jobSubareaAdd','jobSubareaDel','jobPlatformAdd','jobPlatformDel','jobStage','jobApply','jobFollowUp','jobFollowUpSubmit','jobSnooze','jobSnoozeQuick','jobResponded','jobSheetStage','jobOpenApply','jobBulkAdd','jobCreateTask','jobDel','reviewJobFollowUp','reviewJobSnooze','reviewComplete','reviewArchive','reviewArchiveProj','reviewContactDone','reviewContactSnooze','reviewSavePriority','contactSend','contactReceive','contactSnooze','contactUnsnooze','contactClearWaiting','contactLog','contactOrbitFav','contactCycleInvest','snoozeApply','toggleTagFilter','clearTagFilter','setTheme','clearCustomAccent','logoRemove','focusDurAdd','focusDurRem','clientAdd','clientDel','pcomplete','puncomplete','histReopen','histCopy','histDel','workLogSave','pgadd','pgtog','pgdel','pgup','pgdown','areaAdd','areaArch','trashRestore','trashDelete','trashEmpty','contactConvert','jobConvert','contactsCompact','closeFocusStop','closeFocusConfirm','focusStopAndStartHere','toggleSection','resetXp','aiTaskSave','showClearedDone','completeActiveTask','pasteTask','pasteThisDay','setRepeat','applyRepeat','stopRepeat']);
 
 /* Proteção contra perda de clique em botões [data-a] quando um input/edit
    em foco dispara blur/change/focusout com render() entre pointerdown e click. */
@@ -777,12 +777,14 @@ document.addEventListener('click', ev => {
         const gainedXp = (!wasClaimed && !isPersonalSection(t)) ? taskBaseXp(t) : 0;
         // Persiste imediatamente antes da animação para não perder a conclusão em sync/render/troca de aba.
         t.done = true; t.doneAt = Date.now(); t.next = false; touch(t);
-        if (!isPersonalSection(t)) {
-          toast('+' + (gainedXp || taskBaseXp(t)) + ' XP');
-        } else {
-          toast('Concluída (sem XP)');
-        }
         awardTaskXp(t);
+        let goalCis = [];
+        try { goalCis = (typeof recordGoalTaskCheckIn === 'function') ? recordGoalTaskCheckIn(t) : []; } catch (e) {}
+        if (!isPersonalSection(t)) {
+          toast('+' + (gainedXp || taskBaseXp(t)) + ' XP' + (goalCis.length ? ' · Check-in em ' + goalCis[0].t : ''));
+        } else {
+          toast('Concluída (sem XP)' + (goalCis.length ? ' · Check-in em ' + goalCis[0].t : ''));
+        }
         const newLv = levelInfo(globalXp()).lv;
         try { createNextOccurrence(t); } catch (e) {}
         if (S.timer && S.timer.taskId === t.id) stopTimer();
@@ -1631,13 +1633,14 @@ document.addEventListener('click', ev => {
       const sel = document.getElementById('gAddProj_' + id);
       const ref = sel ? sel.value : ''; if (!ref) return;
       g.projectIds = Array.isArray(g.projectIds) ? g.projectIds : [];
-      if (!g.projectIds.includes(ref)) g.projectIds.push(ref);
+      if (!g.projectIds.includes(ref)) { g.projectIds.push(ref); g.linksAt = Date.now(); }
       touch(g);
       break;
     }
     case 'gUnlinkProj': {
       const g = (S.goals || []).find(x => x.id === id); if (!g) break;
       g.projectIds = (g.projectIds || []).filter(x => x !== btn.dataset.ref);
+      g.linksAt = Date.now();
       touch(g);
       break;
     }
@@ -1646,14 +1649,22 @@ document.addEventListener('click', ev => {
       const sel = document.getElementById('gAddSkill_' + id);
       const ref = sel ? sel.value : ''; if (!ref) return;
       g.skillIds = Array.isArray(g.skillIds) ? g.skillIds : [];
-      if (!g.skillIds.includes(ref)) g.skillIds.push(ref);
+      if (!g.skillIds.includes(ref)) { g.skillIds.push(ref); g.linksAt = Date.now(); }
       touch(g);
       break;
     }
     case 'gUnlinkSkill': {
       const g = (S.goals || []).find(x => x.id === id); if (!g) break;
       g.skillIds = (g.skillIds || []).filter(x => x !== btn.dataset.ref);
+      g.linksAt = Date.now();
       touch(g);
+      break;
+    }
+    case 'taskUnlinkGoal': {
+      const gid = btn.dataset.gid;
+      if (id && gid && typeof setTaskGoalLink === 'function' && setTaskGoalLink(id, gid, false)) {
+        toast('Meta desvinculada');
+      }
       break;
     }
     case 'gTemplate': {
@@ -1941,6 +1952,16 @@ document.addEventListener('change', ev => {
     save(); render();
     return;
   }
+  if (el.dataset.taskGoalAdd) {
+    const tid = el.dataset.taskGoalAdd, gid = el.value;
+    if (tid && gid && typeof setTaskGoalLink === 'function') {
+      snapshot();
+      if (setTaskGoalLink(tid, gid, true)) { save(); toast('Tarefa associada à meta'); }
+    }
+    el.value = '';
+    render();
+    return;
+  }
   const p = el.dataset.p;
   if (!p) return;
   const [col, id, key] = p.split(':');
@@ -2017,7 +2038,15 @@ document.addEventListener('change', ev => {
   touch(obj);
   save();
   if (_pointerActionDown) _deferredBlurRender = true;
-  else render();
+  else {
+    // K49: preserva o foco ao usar Tab/change dentro de formulários data-p.
+    const refocusP = (document.activeElement === el && el.dataset && el.dataset.p) ? el.dataset.p : null;
+    render();
+    if (refocusP) {
+      const nextEl = document.querySelector('[data-p="' + refocusP.replace(/"/g, '\\"') + '"]');
+      if (nextEl && typeof nextEl.focus === 'function') { try { nextEl.focus({preventScroll: true}); } catch (e) {} }
+    }
+  }
 });
 
 /* --- INPUT (busca/filtros com debounce) --- */

@@ -1848,3 +1848,24 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .jfu-msg{min-height:112px}
   .jfu-del-btn{flex:0 0 44px !important;min-width:44px;min-height:44px}
 }
+
+/* =========================================================
+   v203 — CARDS DE TAREFA LIMPOS + VÍNCULO DE METAS NO MOBILE (≤640px)
+   ========================================================= */
+@media(max-width:640px){
+  .task-details-panel>summary{min-height:44px;display:flex;align-items:center}
+  .task-details-body{padding:10px;gap:10px}
+  .task-det-grid--3{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .task-det-grid--3>label:last-child{grid-column:1/-1}
+  .task-det-grid input,.task-det-grid select,.task-det-grid textarea,.task-goal-picker select{
+    min-height:44px;
+    font-size:16px !important;
+    max-width:none;
+  }
+  .task-det-group .pill-more>summary,
+  .task-det-group .pill-picker .pill-btn{min-height:38px}
+  .form-sub-details>summary{min-height:44px;display:flex;align-items:center}
+  .subs{margin-top:8px;padding-left:10px}
+  .sub .chk.s{min-width:24px;min-height:24px}
+  .compact-meta .tag-goal{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}

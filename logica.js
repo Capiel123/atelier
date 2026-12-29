@@ -2734,9 +2734,78 @@ function goalCreateLinkedTask(g, opts) {
   });
   S.tasks.push(task);
   g.taskIds = Array.isArray(g.taskIds) ? g.taskIds : [];
-  if (!g.taskIds.includes(task.id)) g.taskIds.push(task.id);
+  if (!g.taskIds.includes(task.id)) { g.taskIds.push(task.id); g.linksAt = Date.now(); }
   touch(g);
   return task;
+}
+/* v203 — vínculo tarefa ↔ meta e check-in automático com horas da tarefa */
+function taskGoals(taskId) {
+  if (!taskId || typeof S === 'undefined' || !S || !Array.isArray(S.goals)) return [];
+  return alive(S.goals).filter(g => Array.isArray(g.taskIds) && g.taskIds.includes(taskId));
+}
+function taskMinutesForGoal(t) {
+  if (!t) return 0;
+  const mins = (typeof liveTaskMinutes === 'function') ? liveTaskMinutes(t) : num(t.spent);
+  return Math.max(0, Math.round(Number(mins) || 0));
+}
+function fmtHoursMin(mins) {
+  const m = Math.max(0, Math.round(Number(mins) || 0));
+  if (!m) return '0min';
+  const h = Math.floor(m / 60), r = m % 60;
+  if (h && r) return h + 'h ' + r + 'min';
+  if (h) return h + 'h';
+  return r + 'min';
+}
+function setTaskGoalLink(taskId, goalId, linked) {
+  if (!taskId || !goalId || typeof S === 'undefined' || !S || !Array.isArray(S.goals)) return false;
+  const g = S.goals.find(x => x && x.id === goalId && !x.deletedAt);
+  if (!g) return false;
+  g.taskIds = Array.isArray(g.taskIds) ? g.taskIds : [];
+  const has = g.taskIds.includes(taskId);
+  if (linked && !has) {
+    g.taskIds.push(taskId);
+    g.linksAt = Date.now();
+    touch(g);
+    return true;
+  }
+  if (!linked && has) {
+    g.taskIds = g.taskIds.filter(x => x !== taskId);
+    g.linksAt = Date.now();
+    touch(g);
+    return true;
+  }
+  return false;
+}
+function recordGoalTaskCheckIn(t, opts) {
+  if (!t || !t.id) return [];
+  const goals = taskGoals(t.id);
+  if (!goals.length) return [];
+  const now = (opts && opts.at) || t.doneAt || Date.now();
+  const mins = taskMinutesForGoal(t);
+  const doneRef = Number(t.doneAt) || now;
+  const touched = [];
+  goals.forEach(g => {
+    if (g.status === 'archived') return;
+    g.checkIns = Array.isArray(g.checkIns) ? g.checkIns : [];
+    // Evita duplicar check-in da mesma conclusão (ex.: duplo clique rápido).
+    const dup = g.checkIns.some(c => c && c.source === 'task' && c.taskId === t.id && Number(c.at) >= doneRef - 5000);
+    if (dup) return;
+    if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g);
+    g.checkIns.push({
+      id: uid(),
+      at: now,
+      confidence: g.confidence || 'on_track',
+      note: 'Tarefa concluída: ' + (t.t || '(sem título)'),
+      p: g.p,
+      source: 'task',
+      taskId: t.id,
+      taskTitle: t.t || '',
+      minutes: mins
+    });
+    touch(g);
+    touched.push(g);
+  });
+  return touched;
 }
 /* =========================================================
    RELATÓRIO DE METAS EM MARKDOWN (v200)
@@ -2879,6 +2948,18 @@ function goalsReportMarkdown(scope, refNow) {
   L.push('- **Clareza científica média:** ' + avgClarity.toFixed(1).replace('.', ',') + '/5');
   if (allMs.length) L.push('- **Marcos:** ' + msDone + '/' + allMs.length + ' concluídos (' + Math.round((msDone / allMs.length) * 100) + '%)');
   if (leadTarget > 0) L.push('- **Ação semanal (semana atual):** ' + leadDone + '/' + leadTarget + ' execuções registradas');
+  let totalLinkedTaskMins = 0;
+  const countedTaskIds = new Set();
+  goals.forEach(g => {
+    (g.taskIds || []).forEach(tid => {
+      if (countedTaskIds.has(tid)) return;
+      const t = taskMap[tid];
+      if (!t) return;
+      countedTaskIds.add(tid);
+      totalLinkedTaskMins += taskMinutesForGoal(t);
+    });
+  });
+  if (totalLinkedTaskMins > 0) L.push('- **Tempo em tarefas vinculadas:** ' + fmtHoursMin(totalLinkedTaskMins));
   const curKeys = Object.keys(contribByCur);
   if (curKeys.length) L.push('- **Aportes registrados:** ' + curKeys.map(cur => goalsReportMoney(contribByCur[cur], cur) + ' (' + cur + ')').join(' · '));
   if (checkInCount) L.push('- **Check-ins registrados:** ' + checkInCount);
@@ -2961,14 +3042,20 @@ function goalsReportMarkdown(scope, refNow) {
       linkLines.forEach(x => L.push(x));
     }
     if (linkedTaskIds.length) {
+      let gTaskMins = 0;
+      linkedTaskIds.forEach(tid => { const tk = taskMap[tid]; if (tk) gTaskMins += taskMinutesForGoal(tk); });
       L.push('');
-      L.push('**Tarefas vinculadas**');
+      L.push('**Tarefas vinculadas' + (gTaskMins > 0 ? ' (total: ' + fmtHoursMin(gTaskMins) + ')' : '') + '**');
       L.push('');
       linkedTaskIds.forEach(tid => {
         const t = taskMap[tid];
         if (!t) { L.push('- [ ] `' + tid + '` — tarefa não encontrada'); return; }
+        const tm = taskMinutesForGoal(t);
         let line = '- [' + (t.done ? 'x' : ' ') + '] ' + (goalsReportClean(t.t) || '(sem título)') + ' (`' + tid + '`)';
-        if (t.done && t.doneAt) line += ' — concluída em ' + goalsReportDateTime(t.doneAt);
+        const bits = [];
+        if (t.done && t.doneAt) bits.push('concluída em ' + goalsReportDateTime(t.doneAt));
+        if (tm > 0) bits.push(fmtHoursMin(tm));
+        if (bits.length) line += ' — ' + bits.join(' · ');
         L.push(line);
       });
     }
@@ -3055,7 +3142,9 @@ function goalsReportMarkdown(scope, refNow) {
       L.push('');
       const shownC = cis.slice(0, 30);
       shownC.forEach(c => {
+        const liveMins = (c && c.taskId && taskMap[c.taskId]) ? taskMinutesForGoal(taskMap[c.taskId]) : Math.max(0, Math.round(num(c && c.minutes) || 0));
         let line = '- ' + (goalsReportDateTime(c.at) || '—') + ' · ' + goalsReportConfMeta(c.confidence).n + ' · ' + (c.p != null ? c.p + '%' : '—');
+        if (liveMins > 0) line += ' · ' + fmtHoursMin(liveMins);
         if (goalsReportClean(c.note)) line += ' · ' + goalsReportClean(c.note);
         L.push(line);
       });
