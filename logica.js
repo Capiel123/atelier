@@ -1611,6 +1611,7 @@ function completeTaskInFocus(t) {
   try { if (S.timer && S.timer.taskId === t.id) stopTimer(); } catch (e) { S.timer = null; }
   t.done = true; t.doneAt = Date.now(); t.next = false; touch(t);
   try { awardTaskXp(t); } catch (e) {}
+  try { if (typeof recordGoalTaskCheckIn === 'function') recordGoalTaskCheckIn(t); } catch (e) { console.error('goal checkin error', e); }
   try { createNextOccurrence(t); } catch (e) {}
   const newLv = levelInfo(globalXp()).lv;
   // Persistir a conclusão ANTES de fechar o overlay: se closeFocus/render falhar
@@ -2780,15 +2781,15 @@ function recordGoalTaskCheckIn(t, opts) {
   if (!t || !t.id) return [];
   const goals = taskGoals(t.id);
   if (!goals.length) return [];
-  const now = (opts && opts.at) || t.doneAt || Date.now();
+  const now = Number(opts && opts.at) || Number(t.doneAt) || Date.now();
   const mins = taskMinutesForGoal(t);
   const doneRef = Number(t.doneAt) || now;
   const touched = [];
   goals.forEach(g => {
-    if (g.status === 'archived') return;
+    if (!g || g.status === 'archived') return;
     g.checkIns = Array.isArray(g.checkIns) ? g.checkIns : [];
     // Evita duplicar check-in da mesma conclusão (ex.: duplo clique rápido).
-    const dup = g.checkIns.some(c => c && c.source === 'task' && c.taskId === t.id && Number(c.at) >= doneRef - 5000);
+    const dup = g.checkIns.some(c => c && c.source === 'task' && c.taskId === t.id && Math.abs(Number(c.at) - doneRef) < 2000);
     if (dup) return;
     if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g);
     g.checkIns.push({

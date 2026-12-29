@@ -3262,7 +3262,8 @@ function goalCardHtml(g, ctx) {
     children.length ? `<span class="tag">${children.length} submeta${children.length === 1 ? '' : 's'}</span>` : '',
     linkedProjs.length ? `<span class="tag">${ico('folder')} ${linkedProjs.length} projeto${linkedProjs.length === 1 ? '' : 's'}</span>` : '',
     linkedSkills.length ? `<span class="tag">${ico('sparkle')} ${esc(linkedSkills[0].n)}${linkedSkills.length > 1 ? ' +' + (linkedSkills.length - 1) : ''}</span>` : '',
-    linkedTasks.length ? `<span class="tag">${ico('check')} ${doneTasks}/${linkedTasks.length} tarefas</span>` : ''
+    linkedTasks.length ? `<span class="tag">${ico('check')} ${doneTasks}/${linkedTasks.length} tarefas</span>` : '',
+    (g.checkIns || []).length ? `<span class="tag">${ico('checklist')} ${(g.checkIns || []).length} check-in${(g.checkIns || []).length === 1 ? '' : 's'}</span>` : ''
   ].filter(Boolean).join('');
 
   const checkInOpen = goalCheckInId === g.id;

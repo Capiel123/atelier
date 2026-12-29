@@ -240,10 +240,11 @@
       arr(a).concat(arr(b)).forEach(function (v) { var s = String(v || ''); if (s && !seen[s]) { seen[s] = 1; out.push(s); } });
       return out;
     };
-    merged.contributions = unionById(local.contributions, remote.contributions, idKey);
-    merged.leadLogs = unionById(local.leadLogs, remote.leadLogs, idKey);
-    merged.checkIns = unionById(local.checkIns, remote.checkIns, idKey);
-    merged.milestones = unionById(local.milestones, remote.milestones, idKey);
+    // Quando o mesmo id existe dos dois lados, vence a cópia da meta com LWW mais novo (d >= 0 → local vence).
+    merged.contributions = (d >= 0) ? unionById(remote.contributions, local.contributions, idKey) : unionById(local.contributions, remote.contributions, idKey);
+    merged.leadLogs = (d >= 0) ? unionById(remote.leadLogs, local.leadLogs, idKey) : unionById(local.leadLogs, remote.leadLogs, idKey);
+    merged.checkIns = (d >= 0) ? unionById(remote.checkIns, local.checkIns, idKey) : unionById(local.checkIns, remote.checkIns, idKey);
+    merged.milestones = (d >= 0) ? unionById(remote.milestones, local.milestones, idKey) : unionById(local.milestones, remote.milestones, idKey);
     var lla = num(local.linksAt, 0), rla = num(remote.linksAt, 0);
     if (lla > 0 || rla > 0) {
       // Quando linksAt existe, respeita desvinculações por LWW em vez de ressuscitar via união cega.

@@ -779,7 +779,7 @@ document.addEventListener('click', ev => {
         t.done = true; t.doneAt = Date.now(); t.next = false; touch(t);
         awardTaskXp(t);
         let goalCis = [];
-        try { goalCis = (typeof recordGoalTaskCheckIn === 'function') ? recordGoalTaskCheckIn(t) : []; } catch (e) {}
+        try { goalCis = (typeof recordGoalTaskCheckIn === 'function') ? recordGoalTaskCheckIn(t) : []; } catch (e) { console.error('goal checkin error', e); }
         if (!isPersonalSection(t)) {
           toast('+' + (gainedXp || taskBaseXp(t)) + ' XP' + (goalCis.length ? ' · Check-in em ' + goalCis[0].t : ''));
         } else {
@@ -1697,7 +1697,7 @@ document.addEventListener('click', ev => {
     case 'cmdDel': S.commands = S.commands.filter(x => x.id !== id); break;
     case 'cmdUp': case 'cmdDown': {const sorted = [...S.commands].sort((a,b) => (a.order||0)-(b.order||0)); const idx = sorted.findIndex(x => x.id === id); const nidx = idx + (a === 'cmdUp' ? -1 : 1); if (idx < 0 || nidx < 0 || nidx >= sorted.length) break; [sorted[idx], sorted[nidx]] = [sorted[nidx], sorted[idx]]; sorted.forEach((x, ix) => x.order = ix); S.commands = sorted; break;}
     case 'reviewToggle': {const check = btn.dataset.check; S.cfg.reviewChecks = S.cfg.reviewChecks || {}; const wIso = iso(weekStart()); if (!S.cfg.reviewChecks[wIso]) S.cfg.reviewChecks[wIso] = {}; S.cfg.reviewChecks[wIso][check] = !S.cfg.reviewChecks[wIso][check]; break;}
-    case 'reviewComplete': {const tt = T(id); if (tt) {tt.done = true; tt.doneAt = Date.now(); tt.next = false; touch(tt); awardTaskXp(tt); try { createNextOccurrence(tt); } catch (e) {} if (S.timer && S.timer.taskId === tt.id) stopTimer();} break;}
+    case 'reviewComplete': {const tt = T(id); if (tt) {tt.done = true; tt.doneAt = Date.now(); tt.next = false; touch(tt); awardTaskXp(tt); try { if (typeof recordGoalTaskCheckIn === 'function') recordGoalTaskCheckIn(tt); } catch (e) { console.error('goal checkin error', e); } try { createNextOccurrence(tt); } catch (e) {} if (S.timer && S.timer.taskId === tt.id) stopTimer();} break;}
     case 'reviewArchive': if (window.__sync && window.__sync.markDeleted) window.__sync.markDeleted('tasks', id); S.tasks = S.tasks.filter(x => x.id !== id); break;
     case 'reviewArchiveProj': {const p = S.projects.find(x => x.id === id); if (p) {p.archived = true; touch(p);} break;}
     case 'reviewContactDone': {if (c) logInteraction(c, 'out'); break;}
@@ -2579,8 +2579,16 @@ document.addEventListener('blur', ev => {
     const [gid, mid] = el.dataset.gmedit.split(':');
     const g = (S.goals || []).find(x => x.id === gid); if (!g) return;
     const m = (g.milestones || []).find(x => x.id === mid); if (!m) return;
-    const newText = el.textContent.trim();
-    if (newText && newText !== m.t) {snapshot(); m.t = newText; touch(g); save();}
+    const newText = el.textContent.replace(/\s+/g, ' ').trim();
+    if (!newText) { el.textContent = m.t; return; }
+    if (newText !== m.t) {
+      snapshot();
+      m.t = newText;
+      touch(g);
+      save();
+      if (!_pointerActionDown && typeof render === 'function') render();
+      else _deferredBlurRender = true;
+    }
     return;
   }
   if (!el.dataset.subedit) return;
@@ -2607,10 +2615,10 @@ document.addEventListener('keydown', ev => {
   else if (ev.key === 'Escape') {ev.preventDefault(); el._inlineCancel = true; el.blur();}
 }, true);
 
-/* --- RENOMEAR SUBTAREFA (cards e Modo Foco): Enter confirma, Esc cancela --- */
+/* --- RENOMEAR SUBTAREFA E MARCO DE META: Enter confirma, Esc cancela --- */
 document.addEventListener('focusin', ev => {
   const el = ev.target;
-  if (!el || !el.dataset || !el.dataset.subedit) return;
+  if (!el || !el.dataset || (!el.dataset.subedit && !el.dataset.gmedit && !el.dataset.pgedit)) return;
   el._origText = el.textContent;
   // Mantém a etapa editada visível acima do teclado virtual no foco sem mexer no timer.
   if (el.closest && el.closest('#focusOverlay') && el.scrollIntoView) {
@@ -2619,7 +2627,7 @@ document.addEventListener('focusin', ev => {
 });
 document.addEventListener('keydown', ev => {
   const el = ev.target;
-  if (!el || !el.dataset || !el.dataset.subedit) return;
+  if (!el || !el.dataset || (!el.dataset.subedit && !el.dataset.gmedit && !el.dataset.pgedit)) return;
   if (ev.isComposing || ev.keyCode === 229) return;
   if (ev.key === 'Enter') {ev.preventDefault(); el.blur();}
   else if (ev.key === 'Escape') {ev.preventDefault(); if (el._origText != null) el.textContent = el._origText; el.blur();}

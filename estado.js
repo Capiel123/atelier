@@ -8,10 +8,11 @@
 const VERSION = 15.11;
 /* Versão de entrega exibida em Config (independente do schema VERSION). */
 const APP_RELEASE = {
-  version: 'v203',
-  build: '2026-12-29.203',
+  version: 'v204',
+  build: '2026-12-29.204',
   date: '2026-12-29',
   changelog: [
+    'v204: corrige check-in automático ao concluir tarefas em todos os caminhos (Hoje, Modo Foco, timer ativo e Revisão) com badge de check-ins visível no card da meta; corrige edição de marcos (Enter/Esc e re-render imediato) e merge LWW de marcos/check-ins/aportes/logs em merge.js (antes o sync revertia texto editado para o original).',
     'v203: cards de tarefa mais limpos com progressive disclosure organizado (grupos Planejamento, Tempo e esforço, Organização, Meta, Classificação e sub-seção Título/descrição/cor, sem remover opções e sem chevron duplicado em Fases), associação tarefa ↔ meta com check-in automático puxando o tempo gasto real no card e no relatório Markdown, refinamento mobile (inputs 16px, alvos ≥44px, grade 2 colunas), fix K49 (foco ao usar Tab nos detalhes) e fix K18 (dados locais pré-login não se perdem no primeiro sync) + desvinculação LWW em metas.',
     'v202: CRM de follow-ups na aba Vagas — filtros rápidos com contadores (Follow-up agora, Ativas, 0 FU, 1 FU, 2 FU · Sem resposta com sub-recorte Nunca respondeu vs Pós-conversa), 2º follow-up move direto para Sem resposta sem alterar a taxa de resposta, ciclo renovável após resposta do cliente, folha desktop/bottom sheet mobile com modelos prontos e contato 1-toque, adiar rápido e sync monotônico de datas de resposta.',
     'v201: Metas completas no modo agente/API/MCP — leitura e filtros, lacunas para preencher, modelos, criação, edição de todos os campos, status/foco, marcos, aportes, hábito, check-in, vínculos, tarefa de hoje, relatório Markdown/JSON, dry-run + confirmação, auditoria e desfazer, com 11 novas ferramentas MCP.',
