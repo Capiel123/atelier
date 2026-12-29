@@ -127,9 +127,87 @@ kbd{background:var(--s2);border:1px solid var(--bd);border-bottom-width:2px;bord
 .stage-badge{font-size:10.5px;padding:1px 7px;border-radius:6px;background:color-mix(in srgb,var(--c) 15%,var(--s2));color:var(--c);border:1px solid color-mix(in srgb,var(--c) 40%,transparent);font-weight:600;white-space:nowrap}
 .job-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:14px}
 .job-kpis-mobile{display:none}
-.job-followup-row{display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap;font-size:11px;color:var(--mu)}
+.job-followup-row{display:flex;align-items:center;gap:6px;margin-top:5px;flex-wrap:wrap;font-size:11px;color:var(--mu)}
 .prospect-cta{background:linear-gradient(135deg,color-mix(in srgb,var(--ac) 15%,var(--s1)),var(--s1));border:1px solid var(--ac);border-radius:8px;padding:8px 10px;margin-top:8px;display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .prospect-cta button{background:var(--ac);color:var(--on-ac,#000);border-color:var(--ac);font-weight:600;padding:6px 14px}
+
+/* v202 — CRM de follow-ups na aba Vagas (desktop + base da folha/bottom sheet) */
+.job-card.is-overdue{border-left-color:var(--er)}
+.job-card.is-today{border-left-color:var(--wr)}
+.job-view-bar{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.job-vchip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;background:var(--s1);border:1px solid var(--bd);color:var(--mu);font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:border-color .15s,color .15s,background .15s}
+.job-vchip:hover{border-color:var(--ac);color:var(--tx)}
+.job-vchip.on{background:color-mix(in srgb,var(--ac) 16%,var(--s2));border-color:var(--ac);color:var(--tx);font-weight:600}
+.job-vchip.is-alert{border-color:color-mix(in srgb,var(--er) 55%,var(--bd));color:var(--er)}
+.job-vchip.is-alert.on{background:color-mix(in srgb,var(--er) 14%,var(--s2));border-color:var(--er);color:var(--tx)}
+.job-vchip .count{font-size:11px;opacity:.8;font-variant-numeric:tabular-nums}
+.job-ghost-sub{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 10px}
+.job-gchip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:8px;background:var(--s2);border:1px solid var(--bd);color:var(--mu);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap}
+.job-gchip:hover{border-color:var(--ac);color:var(--tx)}
+.job-gchip.on{background:color-mix(in srgb,var(--ac) 12%,var(--s2));border-color:var(--ac);color:var(--tx);font-weight:600}
+.job-gchip .count{font-size:10.5px;opacity:.78;font-variant-numeric:tabular-nums}
+.job-due-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;margin:0 0 10px;border-radius:10px;background:color-mix(in srgb,var(--er) 10%,var(--s1));border:1px solid color-mix(in srgb,var(--er) 38%,var(--bd));font-size:12.5px;color:var(--tx)}
+.job-due-banner button{flex:none;background:var(--er);color:var(--bg);border:0;border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer}
+.job-cadence{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;background:var(--s2);border:1px solid var(--bd);color:var(--tx);font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums}
+.job-cadence.is-max{color:var(--mu);opacity:.9}
+.job-dot{width:6px;height:6px;border-radius:50%;background:transparent;border:1px solid var(--mu);display:inline-block}
+.job-dot.filled{background:var(--ac);border-color:var(--ac)}
+.job-dot.max{background:var(--mu);border-color:var(--mu)}
+.job-provenance{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:600;border:1px solid var(--bd);white-space:nowrap}
+.job-provenance--replied{background:color-mix(in srgb,var(--ok) 15%,var(--s2));border-color:color-mix(in srgb,var(--ok) 45%,var(--bd));color:var(--ok)}
+.job-provenance--cold{background:var(--s2);color:var(--mu)}
+.job-silent{font-size:10.5px;color:var(--mu)}
+.job-silent.is-today{color:var(--ok)}
+.job-contact-copy{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:6px;background:color-mix(in srgb,var(--ac) 8%,var(--s2));border:1px solid color-mix(in srgb,var(--ac) 28%,var(--bd));color:var(--ac);font:inherit;font-size:11px;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.job-contact-copy:hover{border-color:var(--ac);background:color-mix(in srgb,var(--ac) 14%,var(--s2))}
+.job-clear-filters{flex:none}
+.job-acts-mobile{display:none}
+.job-acts-desktop button.primary{background:var(--ac);color:var(--on-ac,var(--bg));border-color:var(--ac);font-weight:600}
+.job-stats .js i.soon{color:var(--wr)}
+
+/* Folha de follow-up (central no desktop; bottom sheet no mobile) */
+.job-fu-modal{padding:16px}
+.job-fu-sheet{max-width:520px;width:100%;max-height:92vh;overflow-y:auto;padding:14px 16px}
+.jfu-grab{display:none}
+.jfu-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}
+.jfu-head-info{min-width:0}
+.jfu-title{font-size:15.5px;font-weight:600;color:var(--tx);line-height:1.3;overflow-wrap:anywhere}
+.jfu-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.jfu-close{flex:none;min-width:34px;min-height:34px;display:inline-flex;align-items:center;justify-content:center;padding:0}
+.jfu-contact-bar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.jfu-contact-bar button,.jfu-link-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:8px;background:var(--s2);border:1px solid var(--bd);color:var(--tx);font:inherit;font-size:12px;text-decoration:none;cursor:pointer}
+.jfu-contact-bar button:hover,.jfu-link-btn:hover{border-color:var(--ac);color:var(--ac)}
+.jfu-section{padding:8px 0;border-top:1px solid var(--bd)}
+.jfu-section:first-of-type{border-top:0;padding-top:2px}
+.jfu-label{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--mu);margin-bottom:6px;display:flex;align-items:center;gap:5px}
+.jfu-primary-box{background:color-mix(in srgb,var(--ac) 6%,var(--s1));border:1px solid color-mix(in srgb,var(--ac) 30%,var(--bd));border-radius:10px;padding:9px 10px;margin-bottom:8px}
+.jfu-respond-box{background:color-mix(in srgb,var(--ok) 6%,var(--s1));border:1px solid color-mix(in srgb,var(--ok) 32%,var(--bd));border-radius:10px;padding:9px 10px;margin:6px 0}
+.jfu-respond-box.is-focus{border-color:var(--ok)}
+.jfu-note{width:100%;margin-bottom:8px}
+.jfu-next-row,.jfu-tpl-tabs,.jfu-respond-chips,.jfu-snooze-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
+.jfu-mini-lbl{font-size:11.5px;color:var(--mu)}
+.jfu-chip{display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border-radius:999px;background:var(--s2);border:1px solid var(--bd);color:var(--mu);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.jfu-chip:hover{border-color:var(--ac);color:var(--tx)}
+.jfu-chip.on{background:color-mix(in srgb,var(--ac) 16%,var(--s2));border-color:var(--ac);color:var(--tx);font-weight:600}
+.jfu-warn{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;margin-bottom:8px;border-radius:8px;background:color-mix(in srgb,var(--wr) 12%,var(--s2));border:1px solid color-mix(in srgb,var(--wr) 40%,var(--bd));font-size:12px;color:var(--tx);line-height:1.35}
+.jfu-warn svg{flex:none;color:var(--wr);margin-top:2px}
+.jfu-cta{width:100%;min-height:40px;background:var(--ac);color:var(--on-ac,var(--bg));border:1px solid var(--ac);border-radius:9px;font-weight:700;cursor:pointer}
+.jfu-resp-cta{width:100%;min-height:38px;background:var(--ok);color:var(--bg);border:1px solid var(--ok);border-radius:9px;font-weight:700;cursor:pointer}
+.jfu-msg{width:100%;font-size:12.5px;line-height:1.45;resize:vertical}
+.jfu-msg-acts{display:flex;justify-content:flex-end;margin-top:6px}
+.jfu-snooze-row input[type="date"]{flex:1 1 130px;min-width:0}
+.jfu-quick-foot{display:flex;flex-direction:column;gap:8px}
+.jfu-quick-foot select{width:100%}
+.jfu-foot-btns{display:flex;flex-wrap:wrap;gap:6px}
+.jfu-foot-btns button{flex:1 1 auto;min-height:36px}
+.jfu-del-btn{flex:0 0 40px !important;color:var(--er)}
+.jfu-card-hist{margin-top:10px;padding-top:8px;border-top:1px dashed var(--bd)}
+.jfu-hist-title{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--mu);margin-bottom:4px}
+.jfu-hist-row{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;font-size:11.5px;color:var(--tx);padding:3px 0;border-bottom:1px solid color-mix(in srgb,var(--bd) 50%,transparent)}
+.jfu-hist-row:last-child{border-bottom:0}
+.jfu-hist-row b{font-variant-numeric:tabular-nums;color:var(--mu);font-size:11px;flex:none}
+.jfu-hist-kind{font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;background:var(--s2);border:1px solid var(--bd);color:var(--mu);flex:none}
+.jfu-hist-kind.is-reply{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,var(--bd));background:color-mix(in srgb,var(--ok) 12%,var(--s2))}
 
 /* =========================================================
    CONTATOS

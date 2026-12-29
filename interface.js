@@ -2355,33 +2355,94 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 try { window.__atelierDraftSet = draftSet; window.__atelierDraftClear = draftClear; } catch (e) {}
 
 function viewJobs() {
-  let filtered = alive(S.applications);
-  if (jobFilter.stage === 'active') filtered = filtered.filter(a => !isJobTerminal(a));
-  else if (jobFilter.stage !== 'all') filtered = filtered.filter(a => a.stage === jobFilter.stage);
+  const all = alive(S.applications);
+  const today = iso(new Date());
+  if (!jobFilter.view) jobFilter.view = (jobFilter.stage === 'ghosted') ? 'ghosted' : (jobFilter.stage === 'all' ? 'all' : 'active');
+  if (!jobFilter.ghostSub) jobFilter.ghostSub = 'all';
+  let filtered = all;
+  if (jobFilter.view === 'due') filtered = filtered.filter(a => isJobFollowUpDue(a, false, today));
+  else if (jobFilter.view === 'active') filtered = filtered.filter(a => !isJobTerminal(a));
+  else if (jobFilter.view === 'fu0') filtered = filtered.filter(a => !isJobTerminal(a) && a.stage !== 'prospect' && jobCycleFollowUps(a) === 0);
+  else if (jobFilter.view === 'fu1') filtered = filtered.filter(a => !isJobTerminal(a) && a.stage !== 'prospect' && jobCycleFollowUps(a) === 1);
+  else if (jobFilter.view === 'ghosted') {
+    filtered = filtered.filter(a => a.stage === 'ghosted');
+    if (jobFilter.ghostSub === 'cold') filtered = filtered.filter(a => !hasJobResponded(a));
+    else if (jobFilter.ghostSub === 'after_reply') filtered = filtered.filter(a => hasJobResponded(a));
+  }
+  if (jobFilter.stage && jobFilter.stage !== 'active' && jobFilter.stage !== 'all' && !(jobFilter.view === 'ghosted' && jobFilter.stage === 'ghosted')) {
+    filtered = filtered.filter(a => a.stage === jobFilter.stage);
+  }
   if (jobFilter.area) filtered = filtered.filter(a => a.area === jobFilter.area);
   if (jobFilter.priority === 'high') filtered = filtered.filter(a => +a.priority === 0);
   if (jobFilter.platform) filtered = filtered.filter(a => a.platform === jobFilter.platform);
-  if (jobFilter.text) {const q = jobFilter.text.toLowerCase(); filtered = filtered.filter(a => (a.client||'').toLowerCase().includes(q) || (a.role||'').toLowerCase().includes(q));}
-  const items = filtered.map(a => ({a, score: jobScore(a)})).sort((x,y) => {const xa = isJobTerminal(x.a), ya = isJobTerminal(y.a); if (xa !== ya) return xa ? 1 : -1; return y.score - x.score;});
+  if (jobFilter.text) {
+    const q = jobFilter.text.toLowerCase();
+    filtered = filtered.filter(a => (a.client||'').toLowerCase().includes(q) || (a.role||'').toLowerCase().includes(q) || (a.contactName||'').toLowerCase().includes(q) || (a.contactInfo||'').toLowerCase().includes(q));
+  }
+  const items = filtered.map(a => ({a, score: jobScore(a)})).sort((x, y) => {
+    if (jobFilter.view === 'due') {
+      const da = x.a.nextFollowUp || '9999', db = y.a.nextFollowUp || '9999';
+      if (da !== db) return da.localeCompare(db);
+      return y.score - x.score;
+    }
+    if (jobFilter.view === 'ghosted') {
+      const ta = +(x.a.lastInteractionAt || x.a.updatedAt || 0);
+      const tb = +(y.a.lastInteractionAt || y.a.updatedAt || 0);
+      if (ta !== tb) return tb - ta;
+      return y.score - x.score;
+    }
+    const xa = isJobTerminal(x.a), ya = isJobTerminal(y.a);
+    if (xa !== ya) return xa ? 1 : -1;
+    return y.score - x.score;
+  });
   const stats = jobStats();
-  const overdue = alive(S.applications).filter(a => !isJobTerminal(a) && a.nextFollowUp && a.nextFollowUp < iso(new Date())).length;
+  const dueCount = stats.followUpDue;
+  const overdue = stats.followUpOverdue;
   const jobDraft = k => draftGet('job:' + k);
   const jobDraftEsc = k => esc(jobDraft(k));
   const jAreas = jobAreaOptions(jobDraft('jArea'));
   const jSubs = jobSubareaOptions(jobDraft('jSubarea'));
   const jPlatforms = jobPlatformFilterOptions();
   // v135 — filtros retráteis no mobile; no desktop a barra fica sempre visível.
-  const jobFilterCount = (jobFilter.stage !== 'active' ? 1 : 0) + (jobFilter.priority !== 'all' ? 1 : 0) + (jobFilter.platform ? 1 : 0) + (jobFilter.area ? 1 : 0) + (jobFilter.text ? 1 : 0);
+  const hasSecondaryFilter = (jobFilter.stage !== 'active' && !(jobFilter.view === 'ghosted' && jobFilter.stage === 'ghosted') && !(jobFilter.view === 'all' && jobFilter.stage === 'all')) || jobFilter.priority !== 'all' || !!jobFilter.platform || !!jobFilter.area || !!jobFilter.text;
+  const jobFilterCount = ((jobFilter.stage !== 'active' && !(jobFilter.view === 'ghosted' && jobFilter.stage === 'ghosted') && !(jobFilter.view === 'all' && jobFilter.stage === 'all')) ? 1 : 0) + (jobFilter.priority !== 'all' ? 1 : 0) + (jobFilter.platform ? 1 : 0) + (jobFilter.area ? 1 : 0) + (jobFilter.text ? 1 : 0);
   const jobFiltersToggle = `<button class="filter-toggle${showJobFilters ? ' on' : ''}" data-a="toggleJobFilters" aria-expanded="${showJobFilters}" aria-controls="jobFilters">${ico('search')} Filtros${jobFilterCount ? ` <span class="filter-count">${jobFilterCount}</span>` : ''}</button>`;
+  // v202 — barra de recortes rápidos de follow-up com contadores ao vivo.
+  const viewTabs = [
+    ['due', 'Follow-up agora', dueCount, dueCount > 0 ? ' is-alert' : ''],
+    ['active', 'Ativas', stats.active.length, ''],
+    ['fu0', '0 follow-ups', stats.followUp0, ''],
+    ['fu1', '1 follow-up', stats.followUp1, ''],
+    ['ghosted', '2 FU · Sem resposta', stats.ghostedAll, ''],
+    ['all', 'Todas', all.length, '']
+  ];
+  const viewBarHtml = `<div class="job-view-bar" role="tablist" aria-label="Recorte de follow-up">${viewTabs.map(([v, label, cnt, cls]) => `<button type="button" role="tab" aria-selected="${jobFilter.view === v}" class="job-vchip${jobFilter.view === v ? ' on' : ''}${cls}" data-a="jobView" data-v="${v}">${label} <span class="count">${cnt}</span></button>`).join('')}</div>`;
+  const ghostSubHtml = (jobFilter.view === 'ghosted' || jobFilter.stage === 'ghosted')
+    ? `<div class="job-ghost-sub" role="group" aria-label="Origem em Sem resposta">${[['all','Todas',stats.ghostedAll],['cold','Nunca respondeu',stats.ghostedCold],['after_reply','Pós-conversa',stats.ghostedAfterReply]].map(([v, l, cnt]) => `<button type="button" class="job-gchip${jobFilter.ghostSub === v ? ' on' : ''}" data-a="jobGhostSub" data-v="${v}" aria-pressed="${jobFilter.ghostSub === v}">${l} <span class="count">${cnt}</span></button>`).join('')}</div>`
+    : '';
+  const dueBannerHtml = (dueCount > 0 && jobFilter.view !== 'due')
+    ? `<div class="job-due-banner" role="status"><span><b>${dueCount}</b> follow-up${dueCount > 1 ? 's' : ''} pendente${dueCount > 1 ? 's' : ''}${overdue ? ` (${overdue} vencido${overdue > 1 ? 's' : ''})` : ''}</span><button type="button" data-a="jobView" data-v="due">Abrir fila →</button></div>`
+    : '';
+  const rrSub = stats.applied.length
+    ? `${stats.responded.length}/${stats.applied.length}${stats.ghostedAfterReply ? ` · ${stats.ghostedAfterReply} pós-conv.` : ''}`
+    : 'sem envios';
+  const rrTitle = 'Clientes que responderam e sumiram depois continuam contados como respondidos. Rejeições também contam como resposta.';
   // v136 — prévia do lote (some ao adicionar). Só exibe; quem adiciona re-analisa.
   const bulkRows = jobBulkPreview || [];
   const bulkAddable = bulkRows.filter(r => r.job && !r.dupe && !r.error).length;
   const bulkPreviewHtml = jobBulkPreview ? `<div class="job-bulk-preview">${bulkRows.map(r => `<div class="jb-row${r.error ? ' err' : r.dupe ? ' dupe' : ''}"><span class="jb-ico" aria-hidden="true">${r.error ? '✕' : r.dupe ? '=' : '✓'}</span><span class="jb-txt"><b>${esc(r.job ? r.job.client : '—')}</b>${r.job && r.job.role ? ' · ' + esc(r.job.role) : ''}</span><span class="jb-meta">${[r.job && r.job.platform ? esc(r.job.platform) : '', r.job && r.job.url ? 'link' : '', r.job && r.job.ticket ? fmtBRL(r.job.ticket) : '', r.error ? esc(r.error) : (r.dupe ? 'já existe' : '')].filter(Boolean).join(' · ')}</span></div>`).join('')}</div>` : '';
+  const listHeading = ({due:'Fila de follow-up', active:'Vagas ativas', fu0:'Aguardando 1º follow-up', fu1:'Aguardando 2º follow-up', ghosted:'Sem resposta', all:'Todas as vagas'})[jobFilter.view] || 'Vagas';
+  const emptyMsg = jobFilter.view === 'due'
+    ? 'Nenhum follow-up pendente agora.'
+    : (jobFilter.view === 'fu1' ? 'Nenhuma vaga com 1 follow-up feito.' : (jobFilter.view === 'ghosted' ? 'Nenhuma vaga em Sem resposta neste recorte.' : 'Nenhuma vaga.'));
   return `<datalist id="jobPlatforms">${jPlatforms.map(p => `<option value="${esc(p)}">`).join('')}</datalist><datalist id="jobSubareas">${jSubs.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
-    <div class="job-kpis"><div class="kpi"><div class="kpi-label">Ativas</div><div class="kpi-value">${stats.active.length}</div><div class="kpi-sub">${overdue?`<span class="late">${overdue} atrasada${overdue>1?'s':''}</span>`:'em dia'}</div></div><div class="kpi"><div class="kpi-label">Taxa resp.</div><div class="kpi-value">${stats.applied.length?Math.round(stats.responseRate*100)+'%':'—'}</div><div class="kpi-sub">${stats.responded.length}/${stats.applied.length}</div></div><div class="kpi"><div class="kpi-label">Pipeline</div><div class="kpi-value" style="font-size:16px">${fmtBRL(stats.pipelineValue)}</div><div class="kpi-sub">ponderado</div></div><div class="kpi"><div class="kpi-label">1ª resp.</div><div class="kpi-value">${stats.medianTime?stats.medianTime.toFixed(0)+'d':'—'}</div><div class="kpi-sub">mediana</div></div></div>
-    <div class="job-kpis-mobile"><div class="kpi job-kpi-mobile job-stats"><div class="js"><span class="js-k">Ativas</span><b>${stats.active.length}</b>${overdue?`<i class="late">${overdue} atrasada${overdue>1?'s':''}</i>`:'<i>em dia</i>'}</div><div class="js"><span class="js-k">Resposta</span><b>${stats.applied.length?Math.round(stats.responseRate*100)+'%':'—'}</b></div><div class="js"><span class="js-k">Pipeline</span><b>${fmtBRL(stats.pipelineValue)}</b></div><div class="js"><span class="js-k">1ª resp.</span><b>${stats.medianTime?stats.medianTime.toFixed(0)+'d':'—'}</b></div></div></div>
+    <div class="job-kpis"><div class="kpi"><div class="kpi-label">Ativas</div><div class="kpi-value">${stats.active.length}</div><div class="kpi-sub">${dueCount?`<span class="late">${dueCount} follow-up${dueCount>1?'s':''} agora</span>`:'em dia'}</div></div><div class="kpi" title="${rrTitle}"><div class="kpi-label">Taxa resp.</div><div class="kpi-value">${stats.applied.length?Math.round(stats.responseRate*100)+'%':'—'}</div><div class="kpi-sub">${rrSub}</div></div><div class="kpi"><div class="kpi-label">Pipeline</div><div class="kpi-value" style="font-size:16px">${fmtBRL(stats.pipelineValue)}</div><div class="kpi-sub">ponderado</div></div><div class="kpi"><div class="kpi-label">1ª resp.</div><div class="kpi-value">${stats.medianTime?stats.medianTime.toFixed(0)+'d':'—'}</div><div class="kpi-sub">mediana</div></div></div>
+    <div class="job-kpis-mobile"><div class="kpi job-kpi-mobile job-stats"><div class="js"><span class="js-k">Ativas</span><b>${stats.active.length}</b>${overdue?`<i class="late">${overdue} venc.</i>`:(dueCount?`<i class="soon">${dueCount} hoje</i>`:'<i>em dia</i>')}</div><div class="js" title="${rrTitle}"><span class="js-k">Resposta</span><b>${stats.applied.length?Math.round(stats.responseRate*100)+'%':'—'}</b><i>${stats.responded.length}/${stats.applied.length}</i></div><div class="js"><span class="js-k">Pipeline</span><b>${fmtBRL(stats.pipelineValue)}</b></div><div class="js"><span class="js-k">1ª resp.</span><b>${stats.medianTime?stats.medianTime.toFixed(0)+'d':'—'}</b></div></div></div>
+    ${dueBannerHtml}
     <div class="add job-add"><input id="qaJob" placeholder="Cliente - Vaga | cole o link" aria-label="Nova vaga em uma linha"><button data-a="qaJob" aria-label="Adicionar vaga" title="Adicionar vaga">${ico('plus')}</button></div>
     <div class="job-hint">${ico('sparkle')} <span>Cole o link junto: <code>Estúdio X - Editor | https://…</code></span></div>
+    ${viewBarHtml}
+    ${ghostSubHtml}
     <div class="job-controls">
     <details class="job-bulk" data-eid="jobBulk" ${openEdits.has('jobBulk') ? 'open' : ''}><summary>${ico('plus')} Colar várias</summary>
       <div class="job-bulk-body">
@@ -2412,24 +2473,70 @@ function viewJobs() {
     <input type="file" id="jobImportFile" accept=".json,application/json" hidden>
     </div>
     <div class="job-filters${showJobFilters ? ' open' : ''}" id="jobFilters">
-    <div class="filter-bar job-filter-bar"><span class="filter-ico" aria-hidden="true">${ico('search')}</span><input id="jobSearch" placeholder="Buscar…" value="${esc(jobFilter.text)}"><select id="jobFilterStage"><option value="active" ${jobFilter.stage==='active'?'selected':''}>Ativas</option><option value="all" ${jobFilter.stage==='all'?'selected':''}>Todas</option>${JOB_STAGES.map(s => `<option value="${s.id}" ${jobFilter.stage===s.id?'selected':''}>${s.n}</option>`).join('')}</select><select id="jobFilterPriority"><option value="all" ${jobFilter.priority!=='high'?'selected':''}>Prioridade</option><option value="high" ${jobFilter.priority==='high'?'selected':''}>Alta</option></select><select id="jobFilterPlatform"><option value="">Plataforma</option>${jobPlatformFilterOptions().map(p => `<option value="${esc(p)}" ${jobFilter.platform===p?'selected':''}>${esc(p)}</option>`).join('')}</select><select id="jobFilterArea"><option value="">Área</option>${jobAreaFilterOptions().map(a => `<option value="${esc(a)}" ${jobFilter.area===a?'selected':''}>${esc(a)}</option>`).join('')}</select></div>
+    <div class="filter-bar job-filter-bar"><span class="filter-ico" aria-hidden="true">${ico('search')}</span><input id="jobSearch" placeholder="Buscar cliente, vaga ou contato…" value="${esc(jobFilter.text)}"><select id="jobFilterStage"><option value="active" ${jobFilter.stage==='active'?'selected':''}>Ativas</option><option value="all" ${jobFilter.stage==='all'?'selected':''}>Todas</option>${JOB_STAGES.map(s => `<option value="${s.id}" ${jobFilter.stage===s.id?'selected':''}>${s.n}</option>`).join('')}</select><select id="jobFilterPriority"><option value="all" ${jobFilter.priority!=='high'?'selected':''}>Prioridade</option><option value="high" ${jobFilter.priority==='high'?'selected':''}>Alta</option></select><select id="jobFilterPlatform"><option value="">Plataforma</option>${jobPlatformFilterOptions().map(p => `<option value="${esc(p)}" ${jobFilter.platform===p?'selected':''}>${esc(p)}</option>`).join('')}</select><select id="jobFilterArea"><option value="">Área</option>${jobAreaFilterOptions().map(a => `<option value="${esc(a)}" ${jobFilter.area===a?'selected':''}>${esc(a)}</option>`).join('')}</select>${hasSecondaryFilter ? `<button type="button" class="btn-sm job-clear-filters" data-a="jobClearFilters">Limpar</button>` : ''}</div>
     </div>
-    <h3>Vagas <span class="count">(${filtered.length})</span></h3>
-    <div id="jobList">${items.length ? items.map(({a}) => cardJob(a)).join('') : '<div class="msg">Nenhuma vaga.</div>'}</div>`;
+    <h3>${listHeading} <span class="count">(${filtered.length})</span></h3>
+    <div id="jobList">${items.length ? items.map(({a}) => cardJob(a)).join('') : `<div class="msg">${emptyMsg}</div>`}</div>`;
 }
 function cardJob(app) {
   const stage = jobStage(app); const terminal = isJobTerminal(app); const days = daysInJobStage(app); const score = jobScore(app);
   const linkedTask = app.linkedTaskId ? T(app.linkedTaskId) : null; const timeInvested = linkedTask ? taskMinutes(linkedTask) : 0;
   const proj = app.projectId ? S.projects.find(p => p.id === app.projectId) : null;
   const k = f => `applications:${app.id}:${f}`;
+  const today = iso(new Date());
+  const cycleDone = jobCycleFollowUps(app);
+  const fuState = jobFollowUpState(app, today);
+  const silentDays = jobDaysSinceLastTouch(app);
+  const respondedBefore = isJobGhostedAfterReply(app);
+  const lastResp = respondedBefore ? jobLastResponseStage(app) : null;
+  const dotsHtml = [0, 1].map(i => `<span class="job-dot${i < cycleDone ? ' filled' : ''}${cycleDone >= JOB_FOLLOWUP_MAX ? ' max' : ''}" aria-hidden="true"></span>`).join('');
+  const cadenceBadge = (app.stage !== 'prospect' && (cycleDone > 0 || !terminal))
+    ? `<span class="job-cadence${cycleDone >= JOB_FOLLOWUP_MAX ? ' is-max' : ''}" title="${cycleDone} de ${JOB_FOLLOWUP_MAX} follow-ups neste ciclo">${dotsHtml}<span>${cycleDone}/${JOB_FOLLOWUP_MAX} FU</span></span>`
+    : '';
   let fuBadge = '';
-  if (app.nextFollowUp && !terminal) {const today = iso(new Date()); if (app.nextFollowUp < today) fuBadge = `<span class="badge late">Follow-up ${daysBetween(app.nextFollowUp, today)}d atrás</span>`; else if (app.nextFollowUp === today) fuBadge = '<span class="badge soon">Follow-up hoje</span>'; else fuBadge = `<span class="badge">Follow-up em ${daysBetween(today, app.nextFollowUp)}d</span>`;}
+  if (!terminal && app.stage !== 'prospect' && app.nextFollowUp && cycleDone < JOB_FOLLOWUP_MAX) {
+    if (app.nextFollowUp < today) fuBadge = `<span class="badge late">Venceu há ${daysBetween(app.nextFollowUp, today)}d</span>`;
+    else if (app.nextFollowUp === today) fuBadge = '<span class="badge soon">Follow-up hoje</span>';
+    else fuBadge = `<span class="badge">Em ${daysBetween(today, app.nextFollowUp)}d</span>`;
+  }
+  const provenanceBadge = app.stage === 'ghosted'
+    ? (respondedBefore
+      ? `<span class="job-provenance job-provenance--replied" title="Esta vaga continua contada como respondida na Taxa de resposta">Respondeu antes${lastResp ? ' · ' + esc(lastResp.n) : ''}</span>`
+      : `<span class="job-provenance job-provenance--cold">Nunca respondeu</span>`)
+    : '';
+  const silentBadge = (app.lastContact && silentDays > 0 && !terminal)
+    ? `<span class="job-silent">silêncio há ${silentDays}d</span>`
+    : (app.lastContact === today && !terminal ? '<span class="job-silent is-today">contato hoje</span>' : '');
   // v170 — vale também para vaga com link: “Abrir e aplicar” abre o link,
   // “Apliquei” marca a fase sem abrir nada (as duas opções ficam disponíveis).
   const prospectCta = (app.stage === 'prospect') ? `<div class="prospect-cta"><span style="font-size:12px;color:var(--mu)">Ainda não apliquei.</span><button data-a="jobApply" data-id="${app.id}" title="Marcar como aplicada sem abrir o link">${ico('check')} Apliquei</button></div>` : '';
   const projectBadge = proj ? `<span class="tag" style="color:var(--ok);cursor:pointer" data-a="gotoProject" data-id="${proj.id}">${ico('chevron-down','ico--next')} ${esc(proj.n)}</span>` : '';
   const canConvert = !terminal && (app.stage === 'offer' || app.stage === 'accepted') && !app.projectId;
-  return `<div class="job-card ${terminal?'terminal':''}" style="--c:${themeColor(stage.color)}"><div class="big" style="margin:0 0 2px"><div class="job-title"><span class="job-client">${esc(app.client)}</span>${app.role && app.role!==app.client ? ' — ' + esc(app.role) : ''}</div><span class="stage-badge" style="--c:${themeColor(stage.color)}">${stage.n}</span></div><div class="meta">${prMark(app.priority)}<span class="pr-lbl">${PR[app.priority]}</span>${app.platform?`<span class="tag">${esc(app.platform)}</span>`:''}${app.area?`<span class="tag tag-skill" style="--c:${alive(S.skills).find(s=>s.n===app.area)?.color||'var(--mu)'}">${esc(app.area)}</span>`:''}${app.subarea?`<span class="tag tag-sub">${esc(app.subarea)}</span>`:''}${app.ticket?`<span class="tag">${fmtBRL(app.ticket)}</span>`:''}${!terminal && days>0?`<span class="tag">${days}d na fase</span>`:''}${timeInvested?`<span class="tag tag-time">${ico('timer')} ${fmtMin(timeInvested)}</span>`:''}${app.url?`<a class="tag" href="${esc(app.url)}" target="_blank" rel="noopener noreferrer">vaga ↗</a>`:''}${!terminal?`<span class="score-badge ${scoreClass(score)}">${score}</span>`:''}${projectBadge}</div>${app.contactName||app.contactInfo ? `<div class="meta">${app.contactName?`<span class="tag">${ico('user')} ${esc(app.contactName)}</span>`:''}${app.contactInfo?`<span class="tag">${esc(app.contactInfo)}</span>`:''}</div>` : ''}${(app.lastContact || app.followUpsDone) ? `<div class="meta"><span class="tag">último contato ${esc(app.lastContact || '—')}</span><span class="tag">${esc(app.followUpsDone || 0)} follow-up(s)</span></div>` : ''}${fuBadge ? `<div class="job-followup-row">${fuBadge}</div>` : ''}${app.notes ? `<div class="tdesc">${esc(app.notes)}</div>` : ''}${prospectCta}<div class="acts">${!app.url?`<button data-a="jobAddLink" data-id="${app.id}" title="Colar o link desta vaga" aria-label="Adicionar link">+ link</button>`:''}${app.stage==='prospect' && app.url?`<button class="primary" data-a="jobOpenApply" data-id="${app.id}">Abrir e aplicar ↗</button>`:''}<select class="postpone-sel" data-a="jobStage" data-id="${app.id}"><option value="">${terminal?'Reabrir em…':'→ estágio'}</option>${JOB_STAGES.filter(s => s.id !== app.stage).map(s => `<option value="${s.id}">${s.n}</option>`).join('')}</select>${!terminal && app.nextFollowUp?`<button data-a="jobFollowUp" data-id="${app.id}">Falei hoje</button>`:''}${!terminal && !app.linkedTaskId?`<button data-a="jobCreateTask" data-id="${app.id}">+ Tarefa</button>`:''}${canConvert?`<button data-a="jobConvert" data-id="${app.id}" style="background:var(--ok);color:#000">→ Virou projeto</button>`:''}<button data-a="jobDel" data-id="${app.id}" aria-label="Excluir vaga" title="Excluir vaga">${ico('x')}</button></div><details data-eid="${app.id}" ${openEdits.has(app.id)?'open':''}><summary>Editar</summary><div class="form"><label>Cliente<input data-p="${esc(k('client'))}" value="${esc(app.client)}"></label><label>Vaga<input data-p="${esc(k('role'))}" value="${esc(app.role)}"></label><label class="full">Link<input data-p="${esc(k('url'))}" value="${esc(app.url||'')}"></label><label>Contato<input data-p="${esc(k('contactName'))}" value="${esc(app.contactName||'')}"></label><label>Email<input data-p="${esc(k('contactInfo'))}" value="${esc(app.contactInfo||'')}"></label><label>Plataforma<input data-p="${esc(k('platform'))}" list="jobPlatforms" value="${esc(app.platform||'')}"></label><label>Área<select data-p="${esc(k('area'))}"><option value="">—</option>${jobAreaOptions(app.area).map(a => `<option value="${esc(a)}" ${app.area===a?'selected':''}>${esc(a)}</option>`).join('')}</select></label><label>Subárea<input data-p="${esc(k('subarea'))}" list="jobSubareas" value="${esc(app.subarea||'')}"></label><label>Ticket<input type="number" data-p="${esc(k('ticket'))}" value="${app.ticket||0}"></label><label>Prioridade<select data-p="${esc(k('priority'))}">${selOptions(PR.map((x,i)=>[i,x]), app.priority)}</select></label><label>Follow-up<input type="date" data-p="${esc(k('nextFollowUp'))}" value="${esc(app.nextFollowUp||'')}"></label><label>Último contato<input type="date" data-p="${esc(k('lastContact'))}" value="${esc(app.lastContact||'')}"></label><label>Follow-ups feitos<input type="number" min="0" step="1" data-p="${esc(k('followUpsDone'))}" value="${esc(app.followUpsDone ?? '')}" placeholder="auto"></label><label class="full">Notas<textarea data-p="${esc(k('notes'))}" rows="2">${esc(app.notes||'')}</textarea></label></div></details></div>`;
+  const canDoFu = !terminal && app.stage !== 'prospect' && cycleDone < JOB_FOLLOWUP_MAX;
+  const nextFuLabel = cycleDone === 0 ? '1º follow-up' : '2º follow-up';
+  const mobilePrimary = app.stage === 'prospect'
+    ? (app.url
+      ? `<button type="button" class="primary" data-a="jobOpenApply" data-id="${app.id}">Abrir e aplicar ↗</button>`
+      : `<button type="button" class="primary" data-a="jobApply" data-id="${app.id}">${ico('check')} Apliquei</button>`)
+    : (app.stage === 'ghosted'
+      ? `<button type="button" class="primary" data-a="jobOpenFu" data-id="${app.id}" data-mode="responded">Respondeu / Reabrir</button>`
+      : (terminal
+        ? `<button type="button" data-a="jobOpenFu" data-id="${app.id}">Reabrir / Ações</button>`
+        : (canDoFu
+          ? `<button type="button" class="primary" data-a="jobOpenFu" data-id="${app.id}">${cycleDone === 0 ? 'Fazer 1º FU' : 'Fazer 2º FU → Sem resp.'}</button>`
+          : `<button type="button" data-a="jobOpenFu" data-id="${app.id}">Ações / Estágio</button>`)));
+  const recentInts = Array.isArray(app.interactions) ? app.interactions.slice(0, 5) : [];
+  const historyHtml = recentInts.length
+    ? `<div class="jfu-card-hist"><div class="jfu-hist-title">Histórico recente</div>${recentInts.map(h => {
+      const kindLbl = h && h.kind === 'reply' ? 'Resposta' : (h && h.step ? `${h.step}º FU` : 'Follow-up');
+      const dStr = h && h.at ? fmtDate(iso(new Date(+h.at))) : '—';
+      return `<div class="jfu-hist-row"><b>${esc(dStr)}</b><span class="jfu-hist-kind${h && h.kind === 'reply' ? ' is-reply' : ''}">${esc(kindLbl)}</span><span>${esc((h && h.note) || 'Interação')}</span></div>`;
+    }).join('')}</div>`
+    : '';
+  const contactRow = (app.contactName || app.contactInfo)
+    ? `<div class="meta job-contact-row">${app.contactName?`<span class="tag">${ico('user')} ${esc(app.contactName)}</span>`:''}${app.contactInfo?`<button type="button" class="job-contact-copy" data-a="jobCopyContact" data-id="${app.id}" title="Copiar contato">${ico('copy')} ${esc(app.contactInfo)}</button>`:''}</div>`
+    : '';
+  return `<div class="job-card ${terminal?'terminal':''}${fuState==='overdue'?' is-overdue':''}${fuState==='today'?' is-today':''}" style="--c:${themeColor(stage.color)}"><div class="big" style="margin:0 0 2px"><div class="job-title"><span class="job-client">${esc(app.client)}</span>${app.role && app.role!==app.client ? ' — ' + esc(app.role) : ''}</div><span class="stage-badge" style="--c:${themeColor(stage.color)}">${stage.n}</span></div>${(cadenceBadge || fuBadge || provenanceBadge || silentBadge) ? `<div class="job-followup-row">${cadenceBadge}${fuBadge}${provenanceBadge}${silentBadge}</div>` : ''}<div class="meta">${prMark(app.priority)}<span class="pr-lbl">${PR[app.priority]}</span>${app.platform?`<span class="tag">${esc(app.platform)}</span>`:''}${app.area?`<span class="tag tag-skill" style="--c:${alive(S.skills).find(s=>s.n===app.area)?.color||'var(--mu)'}">${esc(app.area)}</span>`:''}${app.subarea?`<span class="tag tag-sub">${esc(app.subarea)}</span>`:''}${app.ticket?`<span class="tag">${fmtBRL(app.ticket)}</span>`:''}${!terminal && days>0?`<span class="tag">${days}d na fase</span>`:''}${timeInvested?`<span class="tag tag-time">${ico('timer')} ${fmtMin(timeInvested)}</span>`:''}${app.url?`<a class="tag" href="${esc(app.url)}" target="_blank" rel="noopener noreferrer">vaga ↗</a>`:''}${!terminal?`<span class="score-badge ${scoreClass(score)}">${score}</span>`:''}${projectBadge}</div>${contactRow}${app.notes ? `<div class="tdesc">${esc(app.notes)}</div>` : ''}${prospectCta}<div class="acts job-acts-desktop">${!app.url?`<button data-a="jobAddLink" data-id="${app.id}" title="Colar o link desta vaga" aria-label="Adicionar link">+ link</button>`:''}${app.stage==='prospect' && app.url?`<button class="primary" data-a="jobOpenApply" data-id="${app.id}">Abrir e aplicar ↗</button>`:''}${canDoFu?`<button class="primary" data-a="jobOpenFu" data-id="${app.id}">${nextFuLabel}</button>`:''}${!terminal && app.stage==='applied'?`<button data-a="jobQuickResponded" data-id="${app.id}">Respondeu</button>`:''}${canDoFu?`<button data-a="jobSnoozeQuick" data-id="${app.id}" data-days="3" title="Adiar follow-up em 3 dias">Adiar +3d</button>`:''}${app.stage==='ghosted'?`<button class="primary" data-a="jobOpenFu" data-id="${app.id}" data-mode="responded">Respondeu / Reabrir</button>`:''}<select class="postpone-sel" data-a="jobStage" data-id="${app.id}"><option value="">${terminal?'Reabrir em…':'→ estágio'}</option>${JOB_STAGES.filter(s => s.id !== app.stage).map(s => `<option value="${s.id}">${s.n}</option>`).join('')}</select>${canDoFu && !app.linkedTaskId?`<button data-a="jobCreateTask" data-id="${app.id}">+ Tarefa</button>`:''}${canConvert?`<button data-a="jobConvert" data-id="${app.id}" style="background:var(--ok);color:#000">→ Virou projeto</button>`:''}<button data-a="jobDel" data-id="${app.id}" aria-label="Excluir vaga" title="Excluir vaga">${ico('x')}</button></div><div class="job-acts-mobile">${mobilePrimary}<button type="button" class="job-more-btn" data-a="jobOpenFu" data-id="${app.id}" aria-label="Mais ações para ${esc(app.client)}">Ações</button></div><details data-eid="${app.id}" ${openEdits.has(app.id)?'open':''}><summary>Editar</summary><div class="form"><label>Cliente<input data-p="${esc(k('client'))}" value="${esc(app.client)}"></label><label>Vaga<input data-p="${esc(k('role'))}" value="${esc(app.role)}"></label><label class="full">Link<input data-p="${esc(k('url'))}" value="${esc(app.url||'')}"></label><label>Contato<input data-p="${esc(k('contactName'))}" value="${esc(app.contactName||'')}"></label><label>Email/handle<input data-p="${esc(k('contactInfo'))}" value="${esc(app.contactInfo||'')}"></label><label>Plataforma<input data-p="${esc(k('platform'))}" list="jobPlatforms" value="${esc(app.platform||'')}"></label><label>Área<select data-p="${esc(k('area'))}"><option value="">—</option>${jobAreaOptions(app.area).map(a => `<option value="${esc(a)}" ${app.area===a?'selected':''}>${esc(a)}</option>`).join('')}</select></label><label>Subárea<input data-p="${esc(k('subarea'))}" list="jobSubareas" value="${esc(app.subarea||'')}"></label><label>Ticket<input type="number" data-p="${esc(k('ticket'))}" value="${app.ticket||0}"></label><label>Prioridade<select data-p="${esc(k('priority'))}">${selOptions(PR.map((x,i)=>[i,x]), app.priority)}</select></label><label>Follow-up<input type="date" data-p="${esc(k('nextFollowUp'))}" value="${esc(app.nextFollowUp||'')}"></label><label>Último contato<input type="date" data-p="${esc(k('lastContact'))}" value="${esc(app.lastContact||'')}"></label><label>Follow-ups feitos<input type="number" min="0" step="1" data-p="${esc(k('followUpsDone'))}" value="${esc(app.followUpsDone ?? '')}" placeholder="auto"></label><label class="full">Notas<textarea data-p="${esc(k('notes'))}" rows="2">${esc(app.notes||'')}</textarea></label></div>${historyHtml}</details></div>`;
 }
 
 let projAddOpen = false;
@@ -3432,7 +3539,8 @@ function viewStats() {
 
   const netBlock = (label, ns, isPro) => `<h3>${label}</h3><div class="network-card"><div class="network-kpis"><div class="network-kpi"><div class="nk-label">Contatos</div><div class="nk-value">${ns.total}</div><div class="nk-sub">${ns.active30} ativos (30d)</div></div><div class="network-kpi"><div class="nk-label">Atrasados</div><div class="nk-value ${ns.overdue?'late':''}">${ns.overdue}</div><div class="nk-sub">follow-up</div></div><div class="network-kpi"><div class="nk-label">Aguardando</div><div class="nk-value">${ns.waiting}</div><div class="nk-sub">resposta deles</div></div><div class="network-kpi"><div class="nk-label">${isPro ? 'Taxa resp.' : 'Adiados'}</div><div class="nk-value">${isPro ? (ns.avgRate > 0 ? Math.round(ns.avgRate*100)+'%' : '—') : ns.snoozed}</div><div class="nk-sub">${isPro ? 'média' : 'snoozed'}</div></div></div><h4>Profundidade</h4>${[1,2,3].map(d => {const n = ns.depths[d]; const tot = Math.max(1, ns.total); const lbl = ['', 'Interno', 'Regular', 'Distante'][d]; const clr = ['', 'var(--ac)', 'var(--mu)', '#7a7580'][d]; return `<div class="depth-row"><span class="depth-label">${lbl}</span><div class="depth-bar"><div style="width:${(n/tot*100)}%;background:${clr}"></div></div><span class="depth-val">${n}</span></div>`;}).join('')}<h4>Interações por semana (8 semanas)</h4><div class="week-inter">${ns.weeks.map(w => `<div class="wi-col"><div style="font-size:9px;color:var(--mu)">${w.count||''}</div><div class="wi-bar" style="height:${(w.count/ns.maxWeek*100)}%;min-height:${w.count?3:1}px"></div><div class="wi-label">${w.label}</div></div>`).join('')}</div>${ns.closest.length ? `<h4>Mais próximos</h4>${ns.closest.map(c => {const sc = contactScore(c); return `<div class="contact-mini"><div class="cm-avatar" style="background:color-mix(in srgb,var(--ac) 15%,var(--s2));color:var(--ac)">${initials(c.n)}</div><div class="cm-info"><div class="cm-name">${esc(c.n)}</div><div class="cm-meta">${esc(c.cat)} · ${(c.interactions||[]).length} interações</div></div><span class="cm-score ${scoreClass(sc)}">${sc}</span></div>`;}).join('')}` : ''}${ns.cooling.length ? `<h4 style="color:var(--wr)">Esfriando</h4>${ns.cooling.map(c => {const days = c.lastContact ? daysBetween(c.lastContact, td) : null; return `<div class="contact-mini"><div class="cm-avatar" style="background:#7a758020;color:var(--mu)">${initials(c.n)}</div><div class="cm-info"><div class="cm-name">${esc(c.n)}</div><div class="cm-meta">${days != null ? days + 'd desde o último contato' : 'nunca contatado'}</div></div></div>`;}).join('')}` : ''}${Object.keys(ns.byPlatform).length ? `<h4>Plataformas</h4><div class="chart">${Object.entries(ns.byPlatform).sort((a,b) => b[1]-a[1]).slice(0,5).map(([p, n]) => `<div class="chart-row"><div class="ch-label">${esc(p)}</div><div class="ch-bar"><div style="width:${(n/Math.max(1,...Object.values(ns.byPlatform))*100)}%;background:var(--ac)"></div></div><div class="ch-val">${n}</div></div>`).join('')}</div>` : ''}${!isPro && birthdays.length ? `<h4>Aniversários próximos (14d)</h4>${birthdays.map(b => `<div class="birthday-row"><span class="bd-icon">${ico('star')}</span><span class="bd-name">${esc(b.contact.n)}</span><span class="bd-days">${b.days===0?'hoje':'em '+b.days+'d'} · ${fmtDate(b.date)}</span></div>`).join('')}` : ''}</div>`;
 
-  const jobsBlock = alive(S.applications).length ? `<h3>Vagas</h3><h4>Funil</h4><div class="chart">${JOB_STAGES.filter(s => jStats.byStage[s.id] > 0).map(s => `<div class="chart-row"><div class="ch-label" style="color:${themeColor(s.color)}">${s.n}</div><div class="ch-bar"><div style="width:${(jStats.byStage[s.id]/Math.max(1,...Object.values(jStats.byStage))*100)}%;background:${themeColor(s.color)}"></div></div><div class="ch-val">${jStats.byStage[s.id]}</div></div>`).join('')}</div><div class="msg">Pipeline esperado: <b>${fmtBRL(jStats.pipelineValue)}</b> · ${jStats.applied.length} aplicadas · ${jStats.responded.length} responderam${jStats.medianTime ? ' · mediana '+jStats.medianTime.toFixed(0)+'d' : ''}</div>` : `<h3>Vagas</h3><div class="card"><div class="msg">Nenhuma vaga registrada ainda.</div></div>`;
+  const ghostNote = jStats.ghostedAll ? ` · ${jStats.ghostedAll} sem resposta (${jStats.ghostedCold} frio · ${jStats.ghostedAfterReply} pós-conv.)` : '';
+  const jobsBlock = alive(S.applications).length ? `<h3>Vagas</h3><h4>Funil</h4><div class="chart">${JOB_STAGES.filter(s => jStats.byStage[s.id] > 0).map(s => `<div class="chart-row"><div class="ch-label" style="color:${themeColor(s.color)}">${s.n}</div><div class="ch-bar"><div style="width:${(jStats.byStage[s.id]/Math.max(1,...Object.values(jStats.byStage))*100)}%;background:${themeColor(s.color)}"></div></div><div class="ch-val">${jStats.byStage[s.id]}</div></div>`).join('')}</div><div class="msg">Pipeline esperado: <b>${fmtBRL(jStats.pipelineValue)}</b> · ${jStats.applied.length} aplicadas · ${jStats.responded.length} responderam${jStats.applied.length ? ' (' + Math.round(jStats.responseRate * 100) + '%)' : ''}${jStats.medianTime ? ' · mediana '+jStats.medianTime.toFixed(0)+'d' : ''}${ghostNote}</div>` : `<h3>Vagas</h3><div class="card"><div class="msg">Nenhuma vaga registrada ainda.</div></div>`;
 
   return xpBlock + overviewBlock + todayBlock + calibBlock + timeInvestBlock + projBlock + netBlock('Rede profissional', proNet, true) + netBlock('Amizades e vínculos', personalNet, false) + jobsBlock + (!totalTasks ? '<div class="msg center">Sem dados ainda.</div>' : '');
 }
@@ -3444,7 +3552,7 @@ function viewReview() {
   const today = iso(new Date());
   const oldTasks = S.tasks.filter(t => !t.done && (t.postponedCount >= 2 || (t.createdAt && (Date.now() - t.createdAt) > 7 * 86400000)));
   const overdueContacts = alive(S.contacts).filter(c => !c.archived && !c.snoozedUntil && contactStatus(c).k === 'atrasado');
-  const overdueJobs = alive(S.applications).filter(a => !isJobTerminal(a) && a.nextFollowUp && a.nextFollowUp < today);
+  const overdueJobs = alive(S.applications).filter(a => isJobFollowUpDue(a, true, today));
   const birthdays = upcomingBirthdays(7);
   const priority = S.cfg.weekPriority?.[wIso]?.text || '';
   const totalSteps = 5;
@@ -4019,6 +4127,127 @@ function openGoalsReportSheet(scope) {
   document.body.appendChild(el);
 }
 function closeGoalsReportSheet() {document.getElementById('goalsReportSheet')?.remove();}
+
+/* --- FOLHA / BOTTOM SHEET DE FOLLOW-UP DE VAGAS (v202) --- */
+function openJobFollowUpSheet(jobId, initialMode) {
+  const app = (S.applications || []).find(x => x.id === jobId && !x.deletedAt);
+  if (!app) return;
+  closeJobFollowUpSheet();
+  const stage = jobStage(app);
+  const terminal = isJobTerminal(app);
+  const cycleDone = jobCycleFollowUps(app);
+  const canDoFu = !terminal && app.stage !== 'prospect' && cycleDone < JOB_FOLLOWUP_MAX;
+  const respondedBefore = hasJobResponded(app);
+  const lastResp = respondedBefore ? jobLastResponseStage(app) : null;
+  const contactRaw = String(app.contactInfo || '').trim();
+  const emailOk = isValidEmail(contactRaw);
+  const defaultTpl = jobDefaultTemplateId(app);
+  const defaultMsg = jobFollowUpTemplateText(app, defaultTpl);
+  const mailSubject = encodeURIComponent('Follow-up: ' + (app.role || app.client || 'Oportunidade'));
+  const defaultCadence = stage.cadence || 3;
+  const dotsHtml = [0, 1].map(i => `<span class="job-dot${i < cycleDone ? ' filled' : ''}${cycleDone >= JOB_FOLLOWUP_MAX ? ' max' : ''}" aria-hidden="true"></span>`).join('');
+  const contactBar = (contactRaw || app.url)
+    ? `<div class="jfu-contact-bar">
+        ${contactRaw ? `<button type="button" data-a="jobCopyContact" data-id="${app.id}">${ico('copy')} ${emailOk ? 'Copiar e-mail' : 'Copiar contato'}</button>` : ''}
+        ${emailOk ? `<a class="jfu-link-btn" href="mailto:${encodeURIComponent(contactRaw)}?subject=${mailSubject}">${ico('mail')} Abrir e-mail ↗</a>` : ''}
+        ${app.url ? `<a class="jfu-link-btn" href="${esc(app.url)}" target="_blank" rel="noopener noreferrer">Abrir vaga ↗</a>` : ''}
+      </div>`
+    : `<div class="jfu-contact-bar"><button type="button" data-a="jobAddContactFocus" data-id="${app.id}">${ico('user')} + Adicionar contato</button></div>`;
+  const tplList = (typeof JOB_FOLLOWUP_TEMPLATES !== 'undefined' && Array.isArray(JOB_FOLLOWUP_TEMPLATES)) ? JOB_FOLLOWUP_TEMPLATES : [];
+  const tplSection = (canDoFu || app.stage === 'ghosted')
+    ? `<div class="jfu-section">
+        <div class="jfu-label">Modelos prontos</div>
+        <div class="jfu-tpl-tabs" role="tablist" aria-label="Modelos de mensagem">
+          ${tplList.map(t => `<button type="button" role="tab" aria-selected="${t.id === defaultTpl}" class="jfu-chip${t.id === defaultTpl ? ' on' : ''}" data-a="jobFuTpl" data-id="${app.id}" data-tpl="${t.id}">${esc(t.label)}</button>`).join('')}
+        </div>
+        <textarea id="jfuMsg" class="jfu-msg" rows="3" aria-label="Texto da mensagem de follow-up">${esc(defaultMsg)}</textarea>
+        <div class="jfu-msg-acts"><button type="button" data-a="jobFuCopyMsg" data-id="${app.id}">${ico('copy')} Copiar mensagem</button></div>
+      </div>`
+    : '';
+  const primaryFuSection = canDoFu
+    ? `<div class="jfu-section jfu-primary-box">
+        <div class="jfu-label">${cycleDone === 0 ? 'Registrar 1º follow-up (1/2)' : 'Registrar 2º follow-up (2/2)'}</div>
+        <input id="jfuNote" class="jfu-note" placeholder="Nota curta (opcional, ex.: mandei por e-mail)" aria-label="Nota do follow-up">
+        ${cycleDone === 0
+          ? `<div class="jfu-next-row"><span class="jfu-mini-lbl">Próximo:</span><input type="hidden" id="jfuNextDays" value="0">${[[0, `Padrão (+${defaultCadence}d)`],[3,'+3d'],[5,'+5d'],[7,'+7d']].map(([d, l]) => `<button type="button" class="jfu-chip${d === 0 ? ' on' : ''}" data-a="jobFuNextDays" data-days="${d}">${l}</button>`).join('')}</div>`
+          : `<div class="jfu-warn" role="note">${ico('alert')} <span>Ao registrar o 2º follow-up, esta vaga vai para <b>Sem resposta</b>${respondedBefore ? ' <b>sem alterar sua taxa de resposta</b>.' : '.'}</span></div>`}
+        <button type="button" class="jfu-cta" data-a="jobFollowUpSubmit" data-id="${app.id}">${cycleDone === 0 ? 'Registrar 1º follow-up (1/2)' : 'Registrar 2º follow-up → Sem resposta'}</button>
+      </div>`
+    : '';
+  const respDefaultStage = (app.stage === 'applied' || app.stage === 'prospect' || terminal) ? 'screening' : (app.stage === 'screening' ? 'interview' : app.stage);
+  const showRespondBlock = app.stage === 'applied' || app.stage === 'prospect' || app.stage === 'ghosted' || initialMode === 'responded';
+  const respondSection = showRespondBlock
+    ? `<div class="jfu-section jfu-respond-box${initialMode === 'responded' ? ' is-focus' : ''}">
+        <div class="jfu-label">${ico('check')} Cliente respondeu!</div>
+        <input type="hidden" id="jfuRespStage" value="${esc(respDefaultStage)}">
+        <div class="jfu-respond-chips" role="group" aria-label="Estágio da resposta">
+          ${[['screening','Triagem'],['interview','Entrevista'],['challenge','Teste'],['offer','Oferta'],['negotiation','Negociação']].map(([stId, stLbl]) => `<button type="button" class="jfu-chip${stId === respDefaultStage ? ' on' : ''}" data-a="jobRespStage" data-stage="${stId}">${stLbl}</button>`).join('')}
+        </div>
+        ${!canDoFu ? `<input id="jfuNote" class="jfu-note" placeholder="Nota opcional sobre a resposta" aria-label="Nota sobre a resposta">` : ''}
+        <button type="button" class="jfu-resp-cta" data-a="jobResponded" data-id="${app.id}">Confirmar resposta (reinicia 0/2)</button>
+      </div>`
+    : '';
+  const snoozeSection = canDoFu
+    ? `<div class="jfu-section">
+        <div class="jfu-label">Adiar follow-up</div>
+        <div class="jfu-snooze-row">
+          ${[2, 4, 7].map(d => `<button type="button" class="jfu-chip" data-a="jobSnooze" data-id="${app.id}" data-days="${d}">+${d}d</button>`).join('')}
+          <input type="date" id="jfuSnoozeDate" value="${esc(app.nextFollowUp || '')}" aria-label="Escolher data de follow-up">
+          <button type="button" data-a="jobSnooze" data-id="${app.id}">Definir</button>
+        </div>
+      </div>`
+    : '';
+  const recentInts = Array.isArray(app.interactions) ? app.interactions.slice(0, 5) : [];
+  const histSection = recentInts.length
+    ? `<div class="jfu-section jfu-history">
+        <div class="jfu-label">Histórico recente</div>
+        ${recentInts.map(h => {
+          const kindLbl = h && h.kind === 'reply' ? 'Resposta' : (h && h.step ? `${h.step}º FU` : 'Follow-up');
+          const dStr = h && h.at ? fmtDate(iso(new Date(+h.at))) : '—';
+          return `<div class="jfu-hist-row"><b>${esc(dStr)}</b><span class="jfu-hist-kind${h && h.kind === 'reply' ? ' is-reply' : ''}">${esc(kindLbl)}</span><span>${esc((h && h.note) || 'Interação')}</span></div>`;
+        }).join('')}
+      </div>`
+    : '';
+  const el = document.createElement('div');
+  el.id = 'jobFollowUpSheet';
+  el.className = 'shortcuts-modal job-fu-modal';
+  el.innerHTML = `<div class="shortcuts-content job-fu-sheet" role="dialog" aria-modal="true" aria-label="Follow-up da vaga ${esc(app.client)}">
+    <div class="jfu-grab" aria-hidden="true"></div>
+    <div class="jfu-head">
+      <div class="jfu-head-info">
+        <div class="jfu-title">${esc(app.client)}${app.role && app.role !== app.client ? ' — ' + esc(app.role) : ''}</div>
+        <div class="jfu-meta">
+          <span class="stage-badge" style="--c:${themeColor(stage.color)}">${stage.n}</span>
+          ${app.stage !== 'prospect' ? `<span class="job-cadence${cycleDone >= JOB_FOLLOWUP_MAX ? ' is-max' : ''}">${dotsHtml}<span>${cycleDone}/${JOB_FOLLOWUP_MAX} FU</span></span>` : ''}
+          ${isJobGhostedAfterReply(app) ? `<span class="job-provenance job-provenance--replied">Respondeu antes${lastResp ? ' · ' + esc(lastResp.n) : ''}</span>` : ''}
+        </div>
+      </div>
+      <button type="button" class="jfu-close" data-a="closeJobFu" aria-label="Fechar" title="Fechar">${ico('x')}</button>
+    </div>
+    ${contactBar}
+    ${initialMode === 'responded' ? respondSection + primaryFuSection + tplSection : primaryFuSection + tplSection + respondSection}
+    ${snoozeSection}
+    <div class="jfu-section jfu-quick-foot">
+      ${app.stage === 'prospect' ? `<button type="button" class="jfu-cta" data-a="jobApply" data-id="${app.id}" title="Marcar como aplicada sem abrir o link">${ico('check')} Marcar como aplicada (sem abrir link)</button>` : ''}
+      <select id="jfuStage" aria-label="Mudar estágio da vaga">
+        <option value="">${terminal ? 'Reabrir em…' : 'Mudar estágio…'}</option>
+        ${JOB_STAGES.filter(s => s.id !== app.stage).map(s => `<option value="${s.id}">${s.n}</option>`).join('')}
+      </select>
+      <div class="jfu-foot-btns">
+        <button type="button" data-a="jobSheetStage" data-id="${app.id}">Aplicar estágio</button>
+        ${canDoFu && !app.linkedTaskId ? `<button type="button" data-a="jobCreateTask" data-id="${app.id}">+ Tarefa</button>` : ''}
+        <button type="button" data-a="jobFuEditDetails" data-id="${app.id}">${ico('edit')} Editar</button>
+        <button type="button" class="jfu-del-btn" data-a="jobDel" data-id="${app.id}" aria-label="Excluir vaga" title="Excluir vaga">${ico('trash')}</button>
+      </div>
+    </div>
+    ${histSection}
+  </div>`;
+  document.body.appendChild(el);
+  if (initialMode === 'responded') {
+    setTimeout(() => { el.querySelector('.jfu-resp-cta')?.focus(); }, 20);
+  }
+}
+function closeJobFollowUpSheet() {document.getElementById('jobFollowUpSheet')?.remove();}
 
 /* --- TIMER (widget do topo) --- */
 function renderTimer() {

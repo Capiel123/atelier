@@ -236,8 +236,17 @@
     return '';
   }
   function jobFollowUpsDone(j) {
+    try { if (typeof jobCycleFollowUps === 'function') return jobCycleFollowUps(j); } catch (e) {}
     if (typeof j.followUpsDone === 'number' && isFinite(j.followUpsDone)) return j.followUpsDone;
-    return (j.interactions || []).length;
+    return (j.interactions || []).filter(function (i) { return !i || !i.kind || i.kind === 'followup'; }).length;
+  }
+  function jobEverResponded(j) {
+    try { if (typeof hasJobResponded === 'function') return hasJobResponded(j); } catch (e) {}
+    return !!(j && (j.firstResponseAt || ['screening', 'interview', 'challenge', 'offer', 'negotiation', 'accepted', 'rejected'].indexOf(j.stage) >= 0));
+  }
+  function jobGhostedAfterReply(j) {
+    try { if (typeof isJobGhostedAfterReply === 'function') return isJobGhostedAfterReply(j); } catch (e) {}
+    return !!(j && j.stage === 'ghosted' && jobEverResponded(j));
   }
   function jobDaysInStage(j) {
     try { if (typeof daysInJobStage === 'function') return daysInJobStage(j); } catch (e) {}
@@ -333,6 +342,13 @@
     if (j.notes) o.notes = j.notes;
     var lc = jobLastContact(j); if (lc) o.lastContact = lc;
     o.followUpsDone = jobFollowUpsDone(j);
+    o.cycleFollowUps = jobFollowUpsDone(j);
+    o.everResponded = jobEverResponded(j);
+    o.ghostedAfterResponse = jobGhostedAfterReply(j);
+    try {
+      var lrs = (typeof jobLastResponseStage === 'function') ? jobLastResponseStage(j) : null;
+      if (lrs && lrs.id) o.lastResponseStage = lrs.id;
+    } catch (e) {}
     o.daysInStage = jobDaysInStage(j);
     o.followUpStatus = jobFollowUpStatus(j);
     var block = jobFollowUpBlock(j);
@@ -387,11 +403,31 @@
       if (!(prRaw in pm)) return { error: err('invalid_args', 'priority inválida. Use alta/media/baixa (ou 0/1/2).', { priority: prRaw }) };
       pr = pm[prRaw];
     }
+    var fuCount = null;
+    var fcRaw = opts.followupCount != null ? String(opts.followupCount).toLowerCase().trim() : '';
+    if (fcRaw && fcRaw !== 'all' && fcRaw !== 'todas') {
+      if (fcRaw === '0') fuCount = 0;
+      else if (fcRaw === '1') fuCount = 1;
+      else if (fcRaw === '2' || fcRaw === 'sem_resposta' || fcRaw === 'semresposta' || fcRaw === 'ghosted') fuCount = 2;
+      else return { error: err('invalid_args', 'followupCount inválido. Use 0, 1, 2 ou sem_resposta.', { followupCount: fcRaw }) };
+    }
+    var ghostSub = null;
+    var gsRaw = opts.ghostSub != null ? String(opts.ghostSub).toLowerCase().trim() : '';
+    if (gsRaw && gsRaw !== 'all' && gsRaw !== 'todas') {
+      if (gsRaw === 'cold' || gsRaw === 'frio' || gsRaw === 'nunca') ghostSub = 'cold';
+      else if (gsRaw === 'after_reply' || gsRaw === 'pos_conversa' || gsRaw === 'posconversa' || gsRaw === 'respondeu') ghostSub = 'after_reply';
+      else return { error: err('invalid_args', 'ghostSub inválido. Use cold/frio ou after_reply/pos_conversa.', { ghostSub: gsRaw }) };
+    }
     return { fn: function (j) {
       if (stageId && j.stage !== stageId) return false;
       if (fu && jobFollowUpStatus(j) !== fu) return false;
       // v195: followup=vencido só lista vagas elegíveis (aplicada, aberta, com contato direto, abaixo de 2/2 e sem resposta).
       if (fu === 'overdue' && !jobFollowUpEligible(j)) return false;
+      if (fuCount === 0 && (['accepted', 'rejected', 'ghosted', 'withdrawn'].indexOf(j.stage) >= 0 || j.stage === 'prospect' || jobFollowUpsDone(j) !== 0)) return false;
+      if (fuCount === 1 && (['accepted', 'rejected', 'ghosted', 'withdrawn'].indexOf(j.stage) >= 0 || j.stage === 'prospect' || jobFollowUpsDone(j) !== 1)) return false;
+      if (fuCount === 2 && j.stage !== 'ghosted') return false;
+      if (ghostSub === 'cold' && (j.stage !== 'ghosted' || jobEverResponded(j))) return false;
+      if (ghostSub === 'after_reply' && !jobGhostedAfterReply(j)) return false;
       if (pr != null && (+j.priority) !== pr) return false;
       return true;
     } };
@@ -1051,21 +1087,31 @@
     var j = findJob(ref);
     if (!j) return err('not_found', 'Vaga não encontrada: ' + (ref || '(sem id/cliente)'));
     var before = clone(j), xpB = captureXp(s);
-    var prevCount = (typeof before.followUpsDone === 'number' && isFinite(before.followUpsDone)) ? before.followUpsDone : (before.interactions || []).length;
+    var prevCount = jobFollowUpsDone(before);
     var maxFu = (typeof JOB_FOLLOWUP_MAX !== 'undefined') ? JOB_FOLLOWUP_MAX : 2;
     if (prevCount >= maxFu) return err('limit_reached', 'Limite de 2 follow-ups atingido para esta vaga. Mova o estágio manualmente se quiser reabrir.');
     var used = false;
-    try { if (typeof recordJobInteraction === 'function') { recordJobInteraction(j); used = true; } } catch (e) {}
+    var note = args.nota || args.note || '';
+    var channel = args.canal || args.channel || '';
+    try { if (typeof recordJobInteraction === 'function') { used = recordJobInteraction(j, { note: note, channel: channel, silent: true }); } } catch (e) {}
     if (!used) {
-      j.lastInteractionAt = Date.now(); j.interactions = j.interactions || [];
-      j.interactions.unshift({ at: Date.now(), note: args.nota || args.note || 'Interação' });
-      try { if (typeof updateJobNextFollowUp === 'function') updateJobNextFollowUp(j); } catch (e) {}
+      var rawDone = (typeof j.followUpsDone === 'number' && isFinite(j.followUpsDone)) ? j.followUpsDone : 0;
+      j.lastInteractionAt = Date.now();
+      j.lastContact = todayStr();
+      j.followUpsDone = Math.max(rawDone, prevCount) + 1;
+      j.interactions = j.interactions || [];
+      j.interactions.unshift({ at: Date.now(), note: String(note || '').trim() || ('Follow-up ' + (prevCount + 1) + '/' + maxFu), kind: 'followup', step: prevCount + 1, channel: String(channel || '').trim(), stage: j.stage });
+      if (prevCount + 1 >= maxFu) {
+        j.stageHistory = Array.isArray(j.stageHistory) ? j.stageHistory : [];
+        j.stageHistory.push({ stage: 'ghosted', at: Date.now() });
+        j.stage = 'ghosted';
+        j.nextFollowUp = '';
+      } else {
+        try { if (typeof updateJobNextFollowUp === 'function') updateJobNextFollowUp(j); } catch (e) {}
+      }
     }
-    j.lastContact = todayStr();
-    if (!used || j.followUpsDone !== prevCount + 1) j.followUpsDone = prevCount + 1;
-    enforceFollowUpCap(j, true);
     touchJob(j);
-    return finishWrite('registrarFollowUp', b.operationId, 'applications', j.id, before, xpB, { job: jobOut(j), followUpsDone: j.followUpsDone });
+    return finishWrite('registrarFollowUp', b.operationId, 'applications', j.id, before, xpB, { job: jobOut(j), followUpsDone: jobFollowUpsDone(j) });
   }
   /* =========================================================
      METAS (v201) — leitura, acompanhamento e escrita completas

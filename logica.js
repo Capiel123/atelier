@@ -417,30 +417,210 @@ function isUrgentStuck(t) {if (!isStuck(t) || !t.due) return false; const d = Ma
 function isOverEstimate(t) {return t.est > 0 && taskMinutes(t) > t.est * 2 && !t.done;}
 
 /* --- VAGAS --- */
+function isFollowUpInteraction(i) {
+  return !i || !i.kind || i.kind === 'followup';
+}
+function jobFollowUpCycleResetAt(app) {
+  const hist = Array.isArray(app && app.stageHistory) ? app.stageHistory : [];
+  let maxAt = 0;
+  for (let i = 0; i < hist.length; i++) {
+    const h = hist[i];
+    if (h && h.resetFollowUp === true && (+h.at || 0) > maxAt) maxAt = +h.at;
+  }
+  return maxAt;
+}
+function jobCycleFollowUps(app) {
+  if (!app) return 0;
+  const ints = Array.isArray(app.interactions) ? app.interactions : [];
+  const resetAt = jobFollowUpCycleResetAt(app);
+  if (resetAt > 0) {
+    return ints.filter(i => isFollowUpInteraction(i) && (+i.at || 0) > resetAt).length;
+  }
+  if (typeof app.followUpsDone === 'number' && isFinite(app.followUpsDone)) return Math.max(0, app.followUpsDone);
+  return ints.filter(isFollowUpInteraction).length;
+}
+function hasJobResponded(app) {
+  if (!app) return false;
+  if (app.firstResponseAt) return true;
+  if (JOB_RESPONSE_STAGES.includes(app.stage)) return true;
+  if (Array.isArray(app.stageHistory) && app.stageHistory.some(h => h && JOB_RESPONSE_STAGES.includes(h.stage))) return true;
+  if (Array.isArray(app.interactions) && app.interactions.some(i => i && i.kind === 'reply')) return true;
+  return false;
+}
+function hasJobApplied(app) {
+  if (!app) return false;
+  if (app.appliedAt) return true;
+  if (hasJobResponded(app)) return true;
+  if (app.stage && app.stage !== 'prospect' && app.stage !== 'withdrawn') return true;
+  if (Array.isArray(app.stageHistory) && app.stageHistory.some(h => h && h.stage && h.stage !== 'prospect' && h.stage !== 'withdrawn')) return true;
+  return false;
+}
+function jobLastResponseStage(app) {
+  const hist = Array.isArray(app && app.stageHistory) ? app.stageHistory.slice().sort((a, b) => (+a.at || 0) - (+b.at || 0)) : [];
+  for (let i = hist.length - 1; i >= 0; i--) {
+    const st = hist[i] && hist[i].stage;
+    if (JOB_CONVERSATION_STAGES.includes(st)) return JOB_STAGES.find(s => s.id === st) || null;
+  }
+  if (JOB_CONVERSATION_STAGES.includes(app && app.stage)) return JOB_STAGES.find(s => s.id === app.stage) || null;
+  for (let i = hist.length - 1; i >= 0; i--) {
+    const st = hist[i] && hist[i].stage;
+    if (JOB_RESPONSE_STAGES.includes(st)) return JOB_STAGES.find(s => s.id === st) || null;
+  }
+  return null;
+}
+function isJobGhostedAfterReply(app) {
+  return !!(app && app.stage === 'ghosted' && hasJobResponded(app));
+}
+function jobDaysSinceLastTouch(app) {
+  if (!app) return 0;
+  let ref = 0;
+  if (app.lastContact && isIsoDate(app.lastContact)) {
+    const d = parseIsoLocal(app.lastContact);
+    if (d) ref = d.getTime();
+  }
+  if (!ref && app.lastInteractionAt) ref = +app.lastInteractionAt || 0;
+  if (!ref && Array.isArray(app.stageHistory) && app.stageHistory.length) ref = +app.stageHistory[app.stageHistory.length - 1].at || 0;
+  if (!ref) ref = +app.foundAt || +app.createdAt || Date.now();
+  return Math.max(0, Math.floor((Date.now() - ref) / 86400000));
+}
+function jobFollowUpState(app, todayIso) {
+  if (!app) return 'none';
+  if (isJobTerminal(app)) return 'terminal';
+  if (app.stage === 'prospect') return 'prospect';
+  if (jobCycleFollowUps(app) >= JOB_FOLLOWUP_MAX) return 'exhausted';
+  if (!app.nextFollowUp || !isIsoDate(app.nextFollowUp)) return 'none';
+  const td = todayIso || iso(new Date());
+  if (app.nextFollowUp < td) return 'overdue';
+  if (app.nextFollowUp === td) return 'today';
+  return 'scheduled';
+}
+function isJobFollowUpDue(app, onlyOverdue, todayIso) {
+  if (!app || isJobTerminal(app) || app.stage === 'prospect') return false;
+  if (jobCycleFollowUps(app) >= JOB_FOLLOWUP_MAX) return false;
+  if (!app.nextFollowUp || !isIsoDate(app.nextFollowUp)) return false;
+  const td = todayIso || iso(new Date());
+  return onlyOverdue ? app.nextFollowUp < td : app.nextFollowUp <= td;
+}
+function jobDefaultTemplateId(app) {
+  if (hasJobResponded(app) && JOB_CONVERSATION_STAGES.includes(app && app.stage)) return 'nego';
+  if (jobCycleFollowUps(app) >= 1) return 'fu2';
+  return 'fu1';
+}
+function jobFollowUpTemplateText(app, tplId) {
+  const list = (typeof JOB_FOLLOWUP_TEMPLATES !== 'undefined' && Array.isArray(JOB_FOLLOWUP_TEMPLATES)) ? JOB_FOLLOWUP_TEMPLATES : [];
+  const tpl = list.find(t => t.id === tplId) || list[0];
+  if (!tpl) return '';
+  const contactRaw = String((app && app.contactName) || '').trim();
+  const firstName = contactRaw ? contactRaw.split(/\s+/)[0] : '';
+  const nome = firstName || 'pessoal';
+  const cliente = String((app && app.client) || '').trim() || 'sua equipe';
+  const vaga = String((app && app.role) || '').trim() || 'esta oportunidade';
+  return tpl.body
+    .replace(/\{\{nome\}\}/g, nome)
+    .replace(/\{\{cliente\}\}/g, cliente)
+    .replace(/\{\{vaga\}\}/g, vaga);
+}
 function daysInJobStage(app) {const last = app.stageHistory?.slice(-1)[0]; if (!last) return 0; return Math.floor((Date.now() - last.at) / 86400000);}
 function jobStage(app) {return JOB_STAGES.find(s => s.id === app.stage) || JOB_STAGES[0];}
 function isJobTerminal(app) {return JOB_TERMINAL.includes(app.stage);}
 function jobScore(app) {const base = {prospect:20,applied:35,screening:55,interview:70,challenge:65,offer:90,negotiation:95}[app.stage]; if (base == null) return -1000; let score = base; if (app.nextFollowUp) {const today = iso(new Date()); if (app.nextFollowUp < today) score += 30; else if (app.nextFollowUp === today) score += 20; else {const d = Math.ceil((new Date(app.nextFollowUp) - new Date(today)) / 86400000); if (d <= 3) score += 10;}} const tk = app.ticket || 0; if (tk >= 5000) score += 15; else if (tk >= 2000) score += 10; else if (tk >= 500) score += 5; score += [15, 5, 0][app.priority] ?? 0; const days = daysInJobStage(app); if (days >= 21) score -= 10; else if (days >= 14) score -= 5; return Math.round(score);}
-function updateJobNextFollowUp(app) {const st = jobStage(app); const done = (typeof app.followUpsDone === 'number' && isFinite(app.followUpsDone)) ? app.followUpsDone : (app.interactions || []).length; if (!st.cadence || done >= JOB_FOLLOWUP_MAX) {app.nextFollowUp = ''; return;} const base = app.lastInteractionAt || app.stageHistory?.slice(-1)[0]?.at || Date.now(); const d = new Date(base); d.setDate(d.getDate() + st.cadence); app.nextFollowUp = iso(d);}
-function changeJobStage(app, newStage) {if (app.stage === newStage) return; app.stageHistory = app.stageHistory || []; app.stageHistory.push({stage: newStage, at: Date.now()}); app.stage = newStage; app.lastInteractionAt = Date.now(); if (newStage === 'applied' && !app.appliedAt) app.appliedAt = Date.now(); if (!app.firstResponseAt && ['screening','interview','challenge','offer','negotiation','accepted','rejected'].includes(newStage)) app.firstResponseAt = Date.now(); updateJobNextFollowUp(app); touch(app); toast('Estágio: ' + jobStage(app).n);}
-function recordJobInteraction(app) {
-  const prevCount = (typeof app.followUpsDone === 'number' && isFinite(app.followUpsDone)) ? app.followUpsDone : (app.interactions || []).length;
-  if (prevCount >= JOB_FOLLOWUP_MAX) {toast('Limite de 2 follow-ups atingido', true); return false;}
-  app.lastInteractionAt = Date.now(); app.lastContact = iso(new Date());
-  app.followUpsDone = prevCount + 1;
-  app.interactions = app.interactions || [];
-  app.interactions.unshift({at: Date.now(), note: 'Interação'});
+function updateJobNextFollowUp(app) {const st = jobStage(app); const done = jobCycleFollowUps(app); if (app.stage === 'prospect' || !st.cadence || done >= JOB_FOLLOWUP_MAX) {app.nextFollowUp = ''; return;} const base = app.lastInteractionAt || app.stageHistory?.slice(-1)[0]?.at || Date.now(); const d = new Date(base); d.setDate(d.getDate() + st.cadence); app.nextFollowUp = iso(d);}
+function changeJobStage(app, newStage, opts) {
+  if (!app || app.stage === newStage) return;
+  const o = opts || {};
+  const prevStage = app.stage;
+  const now = Date.now();
+  const shouldReset = !!o.resetFollowUp
+    || (prevStage === 'ghosted' && !JOB_TERMINAL.includes(newStage))
+    || ((prevStage === 'prospect' || prevStage === 'applied') && JOB_CONVERSATION_STAGES.includes(newStage));
+  app.stageHistory = Array.isArray(app.stageHistory) ? app.stageHistory : [];
+  const entry = {stage: newStage, at: now};
+  if (shouldReset) entry.resetFollowUp = true;
+  app.stageHistory.push(entry);
+  app.stage = newStage;
+  app.lastInteractionAt = now;
+  if (newStage !== 'prospect' && newStage !== 'withdrawn' && !app.appliedAt) app.appliedAt = now;
+  if (!app.firstResponseAt && JOB_RESPONSE_STAGES.includes(newStage)) app.firstResponseAt = now;
   updateJobNextFollowUp(app);
-  if (app.followUpsDone >= JOB_FOLLOWUP_MAX && (app.stage === 'prospect' || app.stage === 'applied')) {
-    // Sem resposta depois de 2 tentativas: encerra o follow-up frio e move para "Sem resposta".
-    changeJobStage(app, 'ghosted');
+  touch(app);
+  if (!o.silent) toast('Estágio: ' + jobStage(app).n);
+}
+function recordJobInteraction(app, opts) {
+  if (!app) return false;
+  const o = opts || {};
+  const cycleDone = jobCycleFollowUps(app);
+  if (isJobTerminal(app) || cycleDone >= JOB_FOLLOWUP_MAX) {toast('Limite de 2 follow-ups atingido', true); return false;}
+  const now = Date.now();
+  const nextStep = cycleDone + 1;
+  const respondedBefore = hasJobResponded(app);
+  app.lastInteractionAt = now;
+  app.lastContact = iso(new Date(now));
+  const rawDone = (typeof app.followUpsDone === 'number' && isFinite(app.followUpsDone)) ? app.followUpsDone : 0;
+  app.followUpsDone = Math.max(rawDone, cycleDone) + 1;
+  app.interactions = Array.isArray(app.interactions) ? app.interactions : [];
+  app.interactions.unshift({
+    at: now,
+    note: String(o.note || '').trim() || ('Follow-up ' + nextStep + '/' + JOB_FOLLOWUP_MAX),
+    kind: 'followup',
+    step: nextStep,
+    channel: String(o.channel || '').trim(),
+    stage: app.stage
+  });
+  if (nextStep >= JOB_FOLLOWUP_MAX) {
+    // 2/2 em qualquer etapa ativa move para Sem resposta preservando appliedAt/firstResponseAt.
+    changeJobStage(app, 'ghosted', {silent: true});
     app.nextFollowUp = '';
     touch(app);
-    toast('Follow-up 2/2 · Sem resposta (encerrado)');
+    if (!o.silent) toast(respondedBefore ? 'Follow-up 2/2 · Sem resposta (taxa de resposta mantida)' : 'Follow-up 2/2 · Sem resposta (encerrado)');
     return true;
   }
+  if (o.nextDate && isIsoDate(o.nextDate)) app.nextFollowUp = o.nextDate;
+  else updateJobNextFollowUp(app);
   touch(app);
-  toast(app.followUpsDone >= JOB_FOLLOWUP_MAX ? 'Follow-up 2/2 · limite atingido' : 'Follow-up atualizado');
+  if (!o.silent) toast('Follow-up ' + nextStep + '/' + JOB_FOLLOWUP_MAX + (app.nextFollowUp ? ' · próximo ' + fmtDate(app.nextFollowUp) : ''));
+  return true;
+}
+function markJobResponded(app, targetStage, note) {
+  if (!app) return false;
+  const validTarget = targetStage && JOB_STAGES.some(s => s.id === targetStage) && !JOB_TERMINAL.includes(targetStage) && targetStage !== 'prospect';
+  const st = validTarget ? targetStage : ((app.stage === 'applied' || app.stage === 'prospect' || isJobTerminal(app)) ? 'screening' : app.stage);
+  const now = Date.now();
+  if (!app.appliedAt) app.appliedAt = app.foundAt || now;
+  if (!app.firstResponseAt) app.firstResponseAt = now;
+  const stObj = JOB_STAGES.find(s => s.id === st);
+  app.interactions = Array.isArray(app.interactions) ? app.interactions : [];
+  app.interactions.unshift({
+    at: now,
+    note: String(note || '').trim() || ('Cliente respondeu → ' + (stObj ? stObj.n : st)),
+    kind: 'reply',
+    stage: st
+  });
+  app.lastContact = iso(new Date(now));
+  app.lastInteractionAt = now;
+  if (app.stage !== st) {
+    changeJobStage(app, st, {silent: true, resetFollowUp: true});
+  } else {
+    app.stageHistory = Array.isArray(app.stageHistory) ? app.stageHistory : [];
+    app.stageHistory.push({stage: st, at: now, resetFollowUp: true});
+    updateJobNextFollowUp(app);
+  }
+  touch(app);
+  toast('Resposta registrada · ' + jobStage(app).n);
+  return true;
+}
+function snoozeJobFollowUp(app, daysOrIso) {
+  if (!app) return false;
+  if (isJobTerminal(app) || jobCycleFollowUps(app) >= JOB_FOLLOWUP_MAX) {toast('Limite de 2 follow-ups atingido', true); return false;}
+  const raw = String(daysOrIso == null ? '' : daysOrIso).trim();
+  if (isIsoDate(raw)) {
+    app.nextFollowUp = raw.slice(0, 10);
+  } else {
+    const days = Math.max(1, parseInt(raw, 10) || 3);
+    const d = new Date(); d.setDate(d.getDate() + days);
+    app.nextFollowUp = iso(d);
+  }
+  touch(app);
+  toast('Follow-up adiado para ' + fmtDate(app.nextFollowUp));
   return true;
 }
 /* v136 — captura de vaga tolerante. Aceita, em qualquer ordem:
@@ -636,7 +816,9 @@ function exportJobsPayload(apps) {
       const hist = (a.interactions || []).map((h, i) => ({
         em: h && h.at ? iso(new Date(h.at)) : '',
         numero: i + 1,
-        canal: '',
+        canal: String((h && h.channel) || ''),
+        tipo: String((h && h.kind) || ''),
+        step: (h && h.step != null) ? h.step : null,
         mensagem: String((h && (h.note || h.mensagem)) || 'Interação')
       }));
       return {
@@ -668,6 +850,9 @@ function exportJobsPayload(apps) {
         followup: a.nextFollowUp || '',
         nextFollowUp: a.nextFollowUp || '',
         followUpsDone: done,
+        cycleFollowUps: jobCycleFollowUps(a),
+        everResponded: hasJobResponded(a),
+        ghostedAfterResponse: isJobGhostedAfterReply(a),
         lastContact: a.lastContact || '',
         followUpStatus: statusOf(a),
         followup_historico: hist,
@@ -729,7 +914,13 @@ function importJobsPayload(payload) {
     const lastContactRaw = String(raw.lastContact ?? raw.ultimoContato ?? '').trim();
     const lastContact = isIsoDate(lastContactRaw) ? lastContactRaw.slice(0, 10) : '';
     const rawHist = Array.isArray(raw.followup_historico) ? raw.followup_historico : (Array.isArray(raw.interactions) ? raw.interactions : []);
-    const interactions = rawHist.map(h => ({at: Number(h && h.at) || (isIsoDate(String(h && (h.em || h.date) || '')) ? new Date(String(h.em || h.date) + 'T12:00:00').getTime() : Date.now()), note: String((h && (h.mensagem || h.note)) || 'Interação')})).slice(0, 30);
+    const interactions = rawHist.map(h => {
+      const it = {at: Number(h && h.at) || (isIsoDate(String(h && (h.em || h.date) || '')) ? new Date(String(h.em || h.date) + 'T12:00:00').getTime() : Date.now()), note: String((h && (h.mensagem || h.note)) || 'Interação')};
+      if (h && (h.tipo || h.kind)) it.kind = String(h.tipo || h.kind);
+      if (h && h.step != null && isFinite(Number(h.step))) it.step = Number(h.step);
+      if (h && (h.canal || h.channel)) it.channel = String(h.canal || h.channel);
+      return it;
+    }).slice(0, 30);
     const appliedAt = Number(raw.aplicada_em ?? raw.appliedAt) || null;
     const firstResponseAt = Number(raw.primeira_resposta_em ?? raw.firstResponseAt) || null;
     const foundAt = Number(raw.encontrada_em ?? raw.foundAt) || Date.now();
@@ -739,8 +930,8 @@ function importJobsPayload(payload) {
       contactName, contactInfo, notes, stage, nextFollowUp,
       followUpsDone, lastContact, lastInteractionAt: interactions[0]?.at || null, interactions,
       foundAt,
-      appliedAt: appliedAt || (stage === 'applied' ? Date.now() : null),
-      firstResponseAt: firstResponseAt || (['screening','interview','challenge','offer','negotiation','accepted','rejected'].includes(stage) ? Date.now() : null),
+      appliedAt: appliedAt || ((stage !== 'prospect' && stage !== 'withdrawn') ? (foundAt || Date.now()) : null),
+      firstResponseAt: firstResponseAt || (JOB_RESPONSE_STAGES.includes(stage) ? Date.now() : null),
       stageHistory: [{stage, at: Date.now()}]
     });
     if (followUpsDone >= JOB_FOLLOWUP_MAX) {
@@ -856,10 +1047,36 @@ function jobPlatformFilterOptions() {
   return [...new Set([...jobPlatformOptions(), ...alive(S.applications).map(a => a.platform).filter(Boolean)])];
 }
 function createFollowUpTask(app) {
-  const done = (typeof app.followUpsDone === 'number' && isFinite(app.followUpsDone)) ? app.followUpsDone : (app.interactions || []).length;
+  const done = jobCycleFollowUps(app);
   if (isJobTerminal(app) || done >= JOB_FOLLOWUP_MAX) {toast('Limite de 2 follow-ups atingido', true); return null;}
   const sched = isIsoDate(app.nextFollowUp) ? app.nextFollowUp : iso(new Date()); const d = isoWeekdayOf(parseIsoLocal(sched)); const skillId = app.area ? (S.skills.find(s => s.n === app.area)?.id || '') : ''; const t = mkTask(`Follow-up: ${app.role || app.client} @ ${app.client}`, {pr: app.priority, est: 15, area: 'Carreira', skills: skillId ? [skillId] : [], type: 'comunicacao', day: d, scheduled_date: sched, due: app.nextFollowUp || '', order: S.tasks.filter(x => taskDate(x) === sched).length, section:'work'}); S.tasks.push(t); app.linkedTaskId = t.id; touch(app); toast('Tarefa criada'); return t;}
-function jobStats() {const active = alive(S.applications).filter(a => !isJobTerminal(a)); const applied = alive(S.applications).filter(a => a.appliedAt); const responded = applied.filter(a => a.firstResponseAt); const responseRate = applied.length ? responded.length / applied.length : 0; const timeToResponse = responded.map(a => (a.firstResponseAt - a.appliedAt) / 86400000).filter(x => x >= 0).sort((a,b) => a-b); const medianTime = timeToResponse.length ? timeToResponse[Math.floor(timeToResponse.length/2)] : 0; const pipelineValue = active.reduce((sum, a) => sum + (a.ticket || 0) * (JOB_STAGE_PROB[a.stage] || 0), 0); const byStage = {}; JOB_STAGES.forEach(s => byStage[s.id] = 0); alive(S.applications).forEach(a => byStage[a.stage] = (byStage[a.stage] || 0) + 1); const byPlatform = {}; alive(S.applications).forEach(a => {if (!a.platform) return; if (!byPlatform[a.platform]) byPlatform[a.platform] = {applied:0, responded:0}; if (a.appliedAt) byPlatform[a.platform].applied++; if (a.firstResponseAt) byPlatform[a.platform].responded++;}); const byArea = {}; alive(S.applications).forEach(a => {if (!a.area) return; if (!byArea[a.area]) byArea[a.area] = {count:0, ticket:0}; byArea[a.area].count++; byArea[a.area].ticket += a.ticket || 0;}); return {active, applied, responded, responseRate, medianTime, pipelineValue, byStage, byPlatform, byArea};}
+function jobStats() {
+  const all = alive(S.applications);
+  const today = iso(new Date());
+  const active = all.filter(a => !isJobTerminal(a));
+  const applied = all.filter(a => hasJobApplied(a));
+  const responded = applied.filter(a => hasJobResponded(a));
+  const responseRate = applied.length ? responded.length / applied.length : 0;
+  const timeToResponse = responded
+    .filter(a => a.appliedAt && a.firstResponseAt && (a.firstResponseAt - a.appliedAt) > 60000)
+    .map(a => (a.firstResponseAt - a.appliedAt) / 86400000)
+    .sort((a, b) => a - b);
+  const medianTime = timeToResponse.length ? timeToResponse[Math.floor(timeToResponse.length / 2)] : 0;
+  const pipelineValue = active.reduce((sum, a) => sum + (a.ticket || 0) * (JOB_STAGE_PROB[a.stage] || 0), 0);
+  const byStage = {}; JOB_STAGES.forEach(s => byStage[s.id] = 0); all.forEach(a => byStage[a.stage] = (byStage[a.stage] || 0) + 1);
+  const byPlatform = {}; all.forEach(a => {if (!a.platform) return; if (!byPlatform[a.platform]) byPlatform[a.platform] = {applied:0, responded:0}; if (hasJobApplied(a)) byPlatform[a.platform].applied++; if (hasJobResponded(a)) byPlatform[a.platform].responded++;});
+  const byArea = {}; all.forEach(a => {if (!a.area) return; if (!byArea[a.area]) byArea[a.area] = {count:0, ticket:0}; byArea[a.area].count++; byArea[a.area].ticket += a.ticket || 0;});
+  const followUpOverdue = active.filter(a => isJobFollowUpDue(a, true, today)).length;
+  const followUpToday = active.filter(a => a.stage !== 'prospect' && jobCycleFollowUps(a) < JOB_FOLLOWUP_MAX && a.nextFollowUp === today).length;
+  const followUpDue = followUpOverdue + followUpToday;
+  const followUp0 = active.filter(a => a.stage !== 'prospect' && jobCycleFollowUps(a) === 0).length;
+  const followUp1 = active.filter(a => a.stage !== 'prospect' && jobCycleFollowUps(a) === 1).length;
+  const ghostedAll = all.filter(a => a.stage === 'ghosted').length;
+  const ghostedCold = all.filter(a => a.stage === 'ghosted' && !hasJobResponded(a)).length;
+  const ghostedAfterReply = all.filter(a => a.stage === 'ghosted' && hasJobResponded(a)).length;
+  const prospectCount = active.filter(a => a.stage === 'prospect').length;
+  return {active, applied, responded, responseRate, medianTime, pipelineValue, byStage, byPlatform, byArea, followUpOverdue, followUpToday, followUpDue, followUp0, followUp1, ghostedAll, ghostedCold, ghostedAfterReply, prospectCount};
+}
 
 /* --- CONTATOS --- */
 // v180 — prioridade de investimento relacional com vocabulário próprio por aba (Rede vs. Pessoal).

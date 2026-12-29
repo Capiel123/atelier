@@ -385,6 +385,29 @@
     return merged;
   }
 
+  function minPositive(a, b) {
+    var an = num(a, 0) || 0, bn = num(b, 0) || 0;
+    if (an > 0 && bn > 0) return Math.min(an, bn);
+    return an > 0 ? an : (bn > 0 ? bn : null);
+  }
+  function unionStageHistory(a, b) {
+    var map = {};
+    var add = function (x) {
+      if (!x) return;
+      var k = stageKey(x);
+      if (!k) return;
+      if (map[k]) {
+        var prev = map[k];
+        map[k] = Object.assign({}, prev, x);
+        if (prev.resetFollowUp || x.resetFollowUp) map[k].resetFollowUp = true;
+      } else {
+        map[k] = Object.assign({}, x);
+      }
+    };
+    arr(a).forEach(add);
+    arr(b).forEach(add);
+    return Object.keys(map).map(function (k) { return map[k]; });
+  }
   function mergeApplication(local, remoteRow) {
     var remote = fromApplication(remoteRow);
     if (!local) return remote;
@@ -392,10 +415,15 @@
     var base = (d >= 0) ? local : remote;
     var merged = Object.assign({}, base);
     merged.interactions = unionById(local.interactions, remote.interactions, interactionKey);
-    merged.stageHistory = unionById(local.stageHistory, remote.stageHistory, stageKey);
-    /* follow-up: contador monotônico (nunca cai no merge, como o XP) e último
-       contato = a data mais recente conhecida entre as duas cópias. */
-    merged.followUpsDone = Math.max(num(local.followUpsDone, 0) || 0, num(remote.followUpsDone, 0) || 0, merged.interactions.length);
+    merged.stageHistory = unionStageHistory(local.stageHistory, remote.stageHistory);
+    /* v202: datas de envio/1ª resposta são monotônicas (nunca apagam no sync). */
+    merged.appliedAt = minPositive(local.appliedAt, remote.appliedAt);
+    merged.firstResponseAt = minPositive(local.firstResponseAt, remote.firstResponseAt);
+    /* follow-up: contador monotônico (nunca cai no merge, como o XP) e apenas
+       interações de follow-up (não reply/note) entram no piso; último contato
+       = a data mais recente conhecida entre as duas cópias. */
+    var fuCount = merged.interactions.filter(function (i) { return !i || !i.kind || i.kind === 'followup'; }).length;
+    merged.followUpsDone = Math.max(num(local.followUpsDone, 0) || 0, num(remote.followUpsDone, 0) || 0, fuCount);
     var lc = [local.lastContact || '', remote.lastContact || ''].sort().pop();
     if (lc) merged.lastContact = lc;
     return merged;

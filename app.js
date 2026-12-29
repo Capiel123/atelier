@@ -6,7 +6,7 @@
 
 /* --- AÇÕES QUE MUTAM S (disparam snapshot para Ctrl+Z) --- */
 // 💡 Se criar uma nova ação que altere S, adicione o nome aqui — senão o undo não pega.
-const MUTATING_ACTIONS = new Set(['tog','stog','log','del','sdel','subUp','subDown','cp','clrDone','focusCompleteYes','focusDone','padd','paddCourse','evalAdd','evalDel','pdel','gadd','gdel','gpin','gdone','greopen','gpause','garch','gstep','gcontrib','glead','gcheckin','gmadd','gmtog','gmdel','gmup','gmdown','gmToTask','gToTask','gLinkProj','gUnlinkProj','gLinkSkill','gUnlinkSkill','gTemplate','skillAdd','skillArch','skillRestore','cAdd','cDel','cArchive','cmdAdd','cmdAddFull','cmdDel','cmdUp','cmdDown','setTaskColor','setnext','moveUp','moveDown','setEnergy','postpone','moveToDay','qa','bulk','qaJob','jobAddFull','jobAreaAdd','jobAreaDel','jobSubareaAdd','jobSubareaDel','jobPlatformAdd','jobPlatformDel','jobStage','jobApply','jobFollowUp','jobOpenApply','jobBulkAdd','jobCreateTask','jobDel','reviewJobFollowUp','reviewJobSnooze','reviewComplete','reviewArchive','reviewArchiveProj','reviewContactDone','reviewContactSnooze','reviewSavePriority','contactSend','contactReceive','contactSnooze','contactUnsnooze','contactClearWaiting','contactLog','contactOrbitFav','contactCycleInvest','snoozeApply','toggleTagFilter','clearTagFilter','setTheme','clearCustomAccent','logoRemove','focusDurAdd','focusDurRem','clientAdd','clientDel','pcomplete','puncomplete','histReopen','histCopy','histDel','workLogSave','pgadd','pgtog','pgdel','pgup','pgdown','areaAdd','areaArch','trashRestore','trashDelete','trashEmpty','contactConvert','jobConvert','contactsCompact','closeFocusStop','closeFocusConfirm','focusStopAndStartHere','toggleSection','resetXp','aiTaskSave','showClearedDone','completeActiveTask','pasteTask','pasteThisDay','setRepeat','applyRepeat','stopRepeat']);
+const MUTATING_ACTIONS = new Set(['tog','stog','log','del','sdel','subUp','subDown','cp','clrDone','focusCompleteYes','focusDone','padd','paddCourse','evalAdd','evalDel','pdel','gadd','gdel','gpin','gdone','greopen','gpause','garch','gstep','gcontrib','glead','gcheckin','gmadd','gmtog','gmdel','gmup','gmdown','gmToTask','gToTask','gLinkProj','gUnlinkProj','gLinkSkill','gUnlinkSkill','gTemplate','skillAdd','skillArch','skillRestore','cAdd','cDel','cArchive','cmdAdd','cmdAddFull','cmdDel','cmdUp','cmdDown','setTaskColor','setnext','moveUp','moveDown','setEnergy','postpone','moveToDay','qa','bulk','qaJob','jobAddFull','jobAreaAdd','jobAreaDel','jobSubareaAdd','jobSubareaDel','jobPlatformAdd','jobPlatformDel','jobStage','jobApply','jobFollowUp','jobFollowUpSubmit','jobSnooze','jobSnoozeQuick','jobResponded','jobSheetStage','jobOpenApply','jobBulkAdd','jobCreateTask','jobDel','reviewJobFollowUp','reviewJobSnooze','reviewComplete','reviewArchive','reviewArchiveProj','reviewContactDone','reviewContactSnooze','reviewSavePriority','contactSend','contactReceive','contactSnooze','contactUnsnooze','contactClearWaiting','contactLog','contactOrbitFav','contactCycleInvest','snoozeApply','toggleTagFilter','clearTagFilter','setTheme','clearCustomAccent','logoRemove','focusDurAdd','focusDurRem','clientAdd','clientDel','pcomplete','puncomplete','histReopen','histCopy','histDel','workLogSave','pgadd','pgtog','pgdel','pgup','pgdown','areaAdd','areaArch','trashRestore','trashDelete','trashEmpty','contactConvert','jobConvert','contactsCompact','closeFocusStop','closeFocusConfirm','focusStopAndStartHere','toggleSection','resetXp','aiTaskSave','showClearedDone','completeActiveTask','pasteTask','pasteThisDay','setRepeat','applyRepeat','stopRepeat']);
 
 /* Proteção contra perda de clique em botões [data-a] quando um input/edit
    em foco dispara blur/change/focusout com render() entre pointerdown e click. */
@@ -224,7 +224,7 @@ document.addEventListener('click', ev => {
   if (MUTATING_ACTIONS.has(a)) snapshot();
 
   switch (a) {
-    case 'tab': if (btn.closest && btn.closest('#subnav.side-flyout') && typeof lockSideFlyoutFocus === 'function') lockSideFlyoutFocus(400); if (btn.dataset.t === 'people' && btn.dataset.seg) peopleMode = btn.dataset.seg === 'personal' ? 'personal' : 'pro'; goToTab(btn.dataset.t); hideMoreSheet(); hideAreaMenu(); break;
+    case 'tab': if (btn.closest && btn.closest('#subnav.side-flyout') && typeof lockSideFlyoutFocus === 'function') lockSideFlyoutFocus(400); if (btn.dataset.t === 'people' && btn.dataset.seg) peopleMode = btn.dataset.seg === 'personal' ? 'personal' : 'pro'; closeJobFollowUpSheet(); goToTab(btn.dataset.t); hideMoreSheet(); hideAreaMenu(); break;
     case 'navArea': {
       hideAreaMenu();
       // v171 — no rail o clique abre o flyout de destinos (área → destino em 2 cliques).
@@ -1108,9 +1108,114 @@ document.addEventListener('click', ev => {
     case 'jobPlatformAdd': {const v = V('jobPlatformNew').trim(); if (!v) break; const list = jobPlatforms().slice(); if (!list.includes(v)) list.push(v); S.cfg.jobPlatforms = list; save(); render(); return;}
     case 'jobPlatformDel': {const v = btn.dataset.v || ''; S.cfg.jobPlatforms = jobPlatforms().filter(a => a !== v); save(); render(); return;}
     case 'jobAddFull': {const client = V('jClient'); if (!client) {toast('Cliente obrigatório', true); return;} S.applications.push(mkJob({client, role: V('jRole'), url: V('jUrl'), platform: V('jPlatform'), area: V('jArea'), subarea: V('jSubarea'), ticket: +V('jTicket') || 0, priority: +V('jPriority') || 1, contactName: V('jContact'), contactInfo: V('jContactInfo'), notes: V('jNotes')})); if (window.__atelierDraftClear) window.__atelierDraftClear('job:'); break;}
-    case 'jobApply': {const app = S.applications.find(x => x.id === id); if (app && app.stage === 'prospect') {changeJobStage(app, 'applied'); toast('✓ Aplicada');} break;}
+    case 'jobApply': {const app = S.applications.find(x => x.id === id); if (app && app.stage === 'prospect') {changeJobStage(app, 'applied'); closeJobFollowUpSheet(); toast('✓ Aplicada');} break;}
     case 'jobFollowUp': {const app = S.applications.find(x => x.id === id); if (app) recordJobInteraction(app); break;}
-    case 'jobCreateTask': {const app = S.applications.find(x => x.id === id); if (app) createFollowUpTask(app); break;}
+    case 'jobView': {
+      const v = btn.dataset.v || 'active';
+      jobFilter.view = v;
+      if (v === 'ghosted') { jobFilter.stage = 'ghosted'; }
+      else if (v === 'all') { jobFilter.stage = 'all'; jobFilter.ghostSub = 'all'; }
+      else { jobFilter.stage = 'active'; jobFilter.ghostSub = 'all'; }
+      render(); return;
+    }
+    case 'jobGhostSub': { jobFilter.ghostSub = btn.dataset.v || 'all'; render(); return; }
+    case 'jobClearFilters': { jobFilter = {view:'active', stage:'active', ghostSub:'all', area:'', priority:'all', platform:'', text:''}; render(); return; }
+    case 'jobOpenFu': { if (id) openJobFollowUpSheet(id, btn.dataset.mode || ''); return; }
+    case 'jobQuickResponded': { if (id) openJobFollowUpSheet(id, 'responded'); return; }
+    case 'closeJobFu': { closeJobFollowUpSheet(); return; }
+    case 'jobFuTpl': {
+      const app = S.applications.find(x => x.id === id);
+      const ta = document.getElementById('jfuMsg');
+      if (app && ta) {
+        ta.value = jobFollowUpTemplateText(app, btn.dataset.tpl);
+        document.querySelectorAll('#jobFollowUpSheet [data-a="jobFuTpl"]').forEach(b => {
+          const on = b === btn; b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+      }
+      return;
+    }
+    case 'jobFuCopyMsg': {
+      const ta = document.getElementById('jfuMsg');
+      if (ta && ta.value) copyTxt(ta.value);
+      return;
+    }
+    case 'jobCopyContact': {
+      const app = S.applications.find(x => x.id === id);
+      if (app && app.contactInfo) copyTxt(app.contactInfo);
+      return;
+    }
+    case 'jobAddContactFocus': {
+      closeJobFollowUpSheet();
+      if (!id) return;
+      openEdits.add(id); render();
+      const el = document.querySelector('[data-p="applications:' + id + ':contactInfo"]');
+      if (el) { try { el.focus({preventScroll:true}); } catch (e) { el.focus(); } if (el.scrollIntoView) el.scrollIntoView({block:'center', behavior:'smooth'}); }
+      return;
+    }
+    case 'jobFuEditDetails': {
+      closeJobFollowUpSheet();
+      if (!id) return;
+      openEdits.add(id); render();
+      const el = document.querySelector('[data-eid="' + id + '"]');
+      if (el && el.scrollIntoView) el.scrollIntoView({block:'center', behavior:'smooth'});
+      return;
+    }
+    case 'jobFuNextDays': {
+      const inp = document.getElementById('jfuNextDays');
+      if (inp) inp.value = String(btn.dataset.days || '0');
+      document.querySelectorAll('#jobFollowUpSheet [data-a="jobFuNextDays"]').forEach(b => b.classList.toggle('on', b === btn));
+      return;
+    }
+    case 'jobRespStage': {
+      const inp = document.getElementById('jfuRespStage');
+      if (inp) inp.value = String(btn.dataset.stage || 'screening');
+      document.querySelectorAll('#jobFollowUpSheet [data-a="jobRespStage"]').forEach(b => b.classList.toggle('on', b === btn));
+      return;
+    }
+    case 'jobFollowUpSubmit': {
+      const app = S.applications.find(x => x.id === id);
+      if (!app) break;
+      const note = ((document.getElementById('jfuNote') || {}).value || '').trim();
+      const daysVal = parseInt(((document.getElementById('jfuNextDays') || {}).value || '0'), 10) || 0;
+      let nextDate = '';
+      if (daysVal > 0) { const d = new Date(); d.setDate(d.getDate() + daysVal); nextDate = iso(d); }
+      const channel = app.contactInfo ? (isValidEmail(app.contactInfo) ? 'email' : (isDiscordHandle(app.contactInfo) ? 'discord' : 'outro')) : '';
+      recordJobInteraction(app, { note, channel, nextDate });
+      closeJobFollowUpSheet();
+      break;
+    }
+    case 'jobResponded': {
+      const app = S.applications.find(x => x.id === id);
+      if (!app) break;
+      const stage = btn.dataset.stage || ((document.getElementById('jfuRespStage') || {}).value || 'screening');
+      const note = ((document.getElementById('jfuNote') || {}).value || '').trim();
+      markJobResponded(app, stage, note);
+      closeJobFollowUpSheet();
+      break;
+    }
+    case 'jobSnooze': {
+      const app = S.applications.find(x => x.id === id);
+      if (!app) break;
+      const target = btn.dataset.days || ((document.getElementById('jfuSnoozeDate') || {}).value || '');
+      if (!target) { toast('Escolha uma data para adiar', true); return; }
+      snoozeJobFollowUp(app, target);
+      closeJobFollowUpSheet();
+      break;
+    }
+    case 'jobSnoozeQuick': {
+      const app = S.applications.find(x => x.id === id);
+      if (app) snoozeJobFollowUp(app, btn.dataset.days || 3);
+      break;
+    }
+    case 'jobSheetStage': {
+      const app = S.applications.find(x => x.id === id);
+      const sel = document.getElementById('jfuStage');
+      if (!app || !sel || !sel.value) { toast('Escolha um estágio', true); return; }
+      changeJobStage(app, sel.value);
+      closeJobFollowUpSheet();
+      break;
+    }
+    case 'jobCreateTask': {const app = S.applications.find(x => x.id === id); if (app) { createFollowUpTask(app); closeJobFollowUpSheet(); } break;}
     case 'jobConvert': {
       const app = S.applications.find(x => x.id === id); if (!app || app.projectId) break;
       const proj = mkProject({n: `${app.client} — ${app.role || 'Projeto'}`, area: 'Carreira', due: '', reward:'', billingType: app.ticket ? 'fixed' : 'none', billingValue: app.ticket || 0, currency: 'BRL', completedAt: null});
@@ -1132,9 +1237,9 @@ document.addEventListener('click', ev => {
       if (inp) inp.click();
       return;
     }
-    case 'jobDel': if (!confirm('Excluir vaga? Ela vai para o lixo.')) return; softDelete('applications', id); break;
+    case 'jobDel': if (!confirm('Excluir vaga? Ela vai para o lixo.')) return; closeJobFollowUpSheet(); softDelete('applications', id); break;
     case 'reviewJobFollowUp': {const app = S.applications.find(x => x.id === id); if (app) recordJobInteraction(app); break;}
-    case 'reviewJobSnooze': {const app = S.applications.find(x => x.id === id); if (app) {const done = (typeof app.followUpsDone === 'number' && isFinite(app.followUpsDone)) ? app.followUpsDone : (app.interactions || []).length; if (done >= JOB_FOLLOWUP_MAX) {toast('Limite de 2 follow-ups atingido', true); break;} const d = new Date(); d.setDate(d.getDate()+7); app.nextFollowUp = iso(d); touch(app);} break;}
+    case 'reviewJobSnooze': {const app = S.applications.find(x => x.id === id); if (app) snoozeJobFollowUp(app, 7); break;}
     case 'contactView': contactView[btn.dataset.type] = btn.dataset.mode; orbitSelectedId = null; saveContactView(); render(); return;
     case 'toggleTagFilter': {const tp = btn.dataset.type, tag = btn.dataset.tag; const arr = contactFilterState[tp].tags; if (arr.includes(tag)) contactFilterState[tp].tags = arr.filter(x => x !== tag); else contactFilterState[tp].tags.push(tag); render(); return;}
     case 'clearTagFilter': contactFilterState[btn.dataset.type].tags = []; render(); return;
@@ -1751,7 +1856,15 @@ document.addEventListener('change', ev => {
   if (el.id === 'filterArea') {filterState.area = el.value; refreshTaskList(); return;}
   if (el.id === 'filterProj') {filterState.proj = el.value; refreshTaskList(); return;}
   if (el.id === 'goalFilterArea') {goalFilter.area = el.value; render(); return;}
-  if (el.id === 'jobFilterStage') {jobFilter.stage = el.value; render(); return;}
+  if (el.id === 'jobFilterStage') {
+    jobFilter.stage = el.value;
+    if (el.value === 'ghosted') jobFilter.view = 'ghosted';
+    else if (el.value === 'all') { jobFilter.view = 'all'; jobFilter.ghostSub = 'all'; }
+    else if (el.value === 'active') { jobFilter.view = 'active'; jobFilter.ghostSub = 'all'; }
+    else if (JOB_TERMINAL.includes(el.value)) { jobFilter.view = 'all'; jobFilter.ghostSub = 'all'; }
+    else if (jobFilter.view === 'ghosted' || jobFilter.view === 'all') { jobFilter.view = 'active'; jobFilter.ghostSub = 'all'; }
+    render(); return;
+  }
   if (el.id === 'jobFilterPriority') {jobFilter.priority = el.value; render(); return;}
   if (el.id === 'jobFilterPlatform') {jobFilter.platform = el.value; render(); return;}
   if (el.id === 'jobFilterArea') {jobFilter.area = el.value; render(); return;}
@@ -1889,6 +2002,16 @@ document.addEventListener('change', ev => {
     else if (key === 'leadPerWeek') obj.leadPerWeek = Math.max(0, Math.round(+v || 0));
     else obj[key] = v;
     if (key !== 'p' && typeof goalSyncProgressField === 'function') goalSyncProgressField(obj);
+  }
+  else if (col === 'applications' && key === 'followUpsDone') {
+    const fd = Math.max(0, Math.round(Number(v) || 0));
+    obj.followUpsDone = fd;
+    if (fd >= JOB_FOLLOWUP_MAX) {
+      obj.nextFollowUp = '';
+      if (!isJobTerminal(obj)) changeJobStage(obj, 'ghosted', {silent: true});
+    } else if (!isJobTerminal(obj) && obj.stage !== 'prospect' && !obj.nextFollowUp) {
+      updateJobNextFollowUp(obj);
+    }
   }
   else {obj[key] = v;}
   touch(obj);
@@ -2239,6 +2362,7 @@ document.addEventListener('keydown', ev => {
     if (document.getElementById('closeFocusModal')) {document.getElementById('closeFocusModal').remove(); return;}
     if (focusTaskId) {closeFocus(); return;}
     const sc = document.getElementById('shortcutsModal'); if (sc) {sc.remove(); return;}
+    closeJobFollowUpSheet();
     closeGoalsReportSheet();
     closeSnoozeMenu(); closeInteractionSheet(); closeWorkLogSheet(); closeReportSheet(); hideMoreSheet();
     return;

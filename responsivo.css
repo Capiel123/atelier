@@ -1785,3 +1785,66 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .goals-report-content .acts{gap:6px}
   .goals-report-content .acts button{min-height:44px;padding:8px 10px;font-size:12.5px;flex:1 1 auto}
 }
+
+/* =========================================================
+   v202 — CRM DE FOLLOW-UPS EM VAGAS NO MOBILE (≤640px)
+   Polegar primeiro: chips roláveis ≥44px, 2 botões por card
+   e Bottom Sheet ancorado embaixo com inputs ≥16px.
+   ========================================================= */
+@media(max-width:640px){
+  .job-view-bar,
+  .job-ghost-sub{
+    flex-wrap:nowrap;
+    overflow-x:auto;
+    scrollbar-width:none;
+    -webkit-overflow-scrolling:touch;
+    padding-bottom:2px;
+    max-width:100%;
+  }
+  .job-view-bar::-webkit-scrollbar,
+  .job-ghost-sub::-webkit-scrollbar{display:none}
+  .job-vchip,
+  .job-gchip{flex:0 0 auto;min-height:44px;padding:8px 12px}
+  .job-due-banner{padding:8px 10px;font-size:12px}
+  .job-due-banner button{min-height:44px;padding:0 12px}
+  .job-acts-desktop{display:none}
+  .job-acts-mobile{display:flex;gap:8px;margin-top:8px}
+  .job-acts-mobile button{min-height:44px;font-size:13px;font-weight:600}
+  .job-acts-mobile button:first-child{flex:1 1 auto}
+  .job-acts-mobile button.primary{background:var(--ac);color:var(--on-ac,var(--bg));border-color:var(--ac)}
+  .job-acts-mobile .job-more-btn{flex:0 0 auto;padding:0 14px}
+  .job-card .prospect-cta,
+  .job-card .job-contact-row,
+  .job-card .tdesc{display:none}
+  .job-card > details > summary{min-height:44px}
+  #jobList{padding-bottom:76px}
+
+  /* Bottom Sheet nativo no celular */
+  .job-fu-modal{align-items:flex-end !important;justify-content:center !important;padding:0 !important}
+  .job-fu-sheet{
+    width:100% !important;
+    max-width:100% !important;
+    margin:0 !important;
+    border-radius:18px 18px 0 0 !important;
+    max-height:90dvh;
+    overflow-y:auto;
+    padding:10px 14px calc(18px + env(safe-area-inset-bottom, 0px)) !important;
+    border-bottom:0 !important;
+  }
+  .jfu-grab{display:block;width:40px;height:4px;border-radius:999px;background:var(--bd);margin:0 auto 10px}
+  .jfu-close{min-width:44px;min-height:44px}
+  .jfu-contact-bar button,
+  .jfu-link-btn,
+  .jfu-chip,
+  .jfu-msg-acts button,
+  .jfu-snooze-row button,
+  .jfu-foot-btns button{min-height:44px}
+  .jfu-cta,
+  .jfu-resp-cta{min-height:48px;font-size:14px}
+  .jfu-note,
+  .jfu-msg,
+  .jfu-snooze-row input[type="date"],
+  .jfu-quick-foot select{min-height:44px;font-size:16px !important}
+  .jfu-msg{min-height:112px}
+  .jfu-del-btn{flex:0 0 44px !important;min-width:44px;min-height:44px}
+}

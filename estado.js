@@ -8,10 +8,11 @@
 const VERSION = 15.11;
 /* Versão de entrega exibida em Config (independente do schema VERSION). */
 const APP_RELEASE = {
-  version: 'v201',
-  build: '2026-12-24.201',
-  date: '2026-12-24',
+  version: 'v202',
+  build: '2026-12-29.202',
+  date: '2026-12-29',
   changelog: [
+    'v202: CRM de follow-ups na aba Vagas — filtros rápidos com contadores (Follow-up agora, Ativas, 0 FU, 1 FU, 2 FU · Sem resposta com sub-recorte Nunca respondeu vs Pós-conversa), 2º follow-up move direto para Sem resposta sem alterar a taxa de resposta, ciclo renovável após resposta do cliente, folha desktop/bottom sheet mobile com modelos prontos e contato 1-toque, adiar rápido e sync monotônico de datas de resposta.',
     'v201: Metas completas no modo agente/API/MCP — leitura e filtros, lacunas para preencher, modelos, criação, edição de todos os campos, status/foco, marcos, aportes, hábito, check-in, vínculos, tarefa de hoje, relatório Markdown/JSON, dry-run + confirmação, auditoria e desfazer, com 11 novas ferramentas MCP.',
     'v200: exportação de relatório das metas em Markdown (.md) na aba Metas — ativas, concluídas ou todas, com submetas aninhadas, marcos, WOOP, indicador semanal, aportes, check-ins, vínculos e resumo para acompanhamento por IA.',
     'v199: Projetos refinado (título primeiro com status inline), alternador visível em Pessoas (Rede profissional / Pessoal · Amizades), Metas mobile-first com filtros recolhíveis e chevron de selects corrigido, 4 animações comemorativas não bloqueantes estilo Duolingo (tarefa, projeto, meta e level-up) com XP para projetos/metas/marcos e micro-animações temáticas nas barras de progresso de Hoje.',
@@ -295,6 +296,13 @@ const JOB_SUBAREAS = ['long form','shorts','documentary','motion','commercial','
 const JOB_PLATFORMS = ['LinkedIn','Gupy','Indeed','Catho','Trabalha Brasil','Discord','Twitter/X','Instagram','Website','E-mail','Indicação','Outro'];
 const JOB_TERMINAL = ['accepted','rejected','ghosted','withdrawn'];
 const JOB_FOLLOWUP_MAX = 2; // v194 — teto de follow-ups por vaga (igual à regra do funil: 2 e para)
+const JOB_RESPONSE_STAGES = ['screening','interview','challenge','offer','negotiation','accepted','rejected'];
+const JOB_CONVERSATION_STAGES = ['screening','interview','challenge','offer','negotiation','accepted'];
+const JOB_FOLLOWUP_TEMPLATES = [
+  {id:'fu1', label:'1º toque', body:'Oi, {{nome}}! Passando rapidinho para saber se você chegou a ver minha mensagem sobre a vaga de {{vaga}} na {{cliente}}. Continuo bem interessado e à disposição se precisar de mais alguma referência.'},
+  {id:'fu2', label:'2º toque', body:'Oi, {{nome}}! Como não tive retorno, imagino que a vaga de {{vaga}} na {{cliente}} possa estar em pausa ou já preenchida, tudo bem por aqui. Caso reabram mais pra frente, fico à disposição. Abraço!'},
+  {id:'nego', label:'Pós-conversa', body:'Oi, {{nome}}! Retomando nossa conversa sobre {{vaga}} na {{cliente}}. Ficou alguma dúvida ou ponto em aberto da minha parte para avançarmos?'}
+];
 const INTERACTION_TYPES = [{id:'msg',n:'Mensagem',icon:'💬'},{id:'call',n:'Ligação',icon:'☎'},{id:'email',n:'E-mail',icon:'✉'},{id:'meet',n:'Encontro',icon:'☕'},{id:'other',n:'Outro',icon:'·'}];
 const SNOOZE_REASONS = [{id:'not-a-good-moment',n:'Não é um bom momento',days:7},{id:'waiting-on-them',n:'Aguardando eles',days:10},{id:'personal',n:'Questão pessoal',days:14},{id:'other',n:'Outro',days:30}];
 const SECTION_META = {
@@ -509,7 +517,7 @@ let goalCheckInId = null;
 let goalContribId = null;
 let goalsReportScope = 'active';
 let filterState = {text:'', type:'', area:'', proj:'', labels:[], showLabels:false};
-let jobFilter = {stage:'active', area:'', priority:'all', platform:'', text:''};
+let jobFilter = {view:'active', stage:'active', ghostSub:'all', area:'', priority:'all', platform:'', text:''};
 let contactFilterState = {
   pro: {text:'', cat:'', status:'all', tags:[], sort:'score', priority:'all', fav:false},
   personal: {text:'', cat:'', status:'all', tags:[], sort:'score', priority:'all', fav:false}
@@ -1221,6 +1229,25 @@ function migrate(raw) {
         changed = true;
       }
       if (changed) a.updatedAt = Date.now();
+    }
+  });
+  // v202 — backfill aditivo e conservador de appliedAt/firstResponseAt a partir
+  // do histórico real. NÃO move negociações ativas legadas com 2/2 para ghosted.
+  s.applications.forEach(a => {
+    if (!a || a.deletedAt) return;
+    a.stageHistory = Array.isArray(a.stageHistory) ? a.stageHistory : [{stage: a.stage || 'prospect', at: a.foundAt || a.createdAt || Date.now()}];
+    const hist = a.stageHistory.slice().sort((x, y) => (+x.at || 0) - (+y.at || 0));
+    const hasReplyInt = Array.isArray(a.interactions) && a.interactions.some(i => i && i.kind === 'reply');
+    const respEntries = hist.filter(h => h && JOB_RESPONSE_STAGES.includes(h.stage));
+    if (!a.firstResponseAt && (JOB_RESPONSE_STAGES.includes(a.stage) || respEntries.length || hasReplyInt)) {
+      const replyTs = hasReplyInt ? Math.min(...a.interactions.filter(i => i && i.kind === 'reply' && +i.at > 0).map(i => +i.at)) : 0;
+      const firstRespEntry = respEntries[0];
+      a.firstResponseAt = (firstRespEntry && +firstRespEntry.at > 0) ? +firstRespEntry.at : (replyTs > 0 && isFinite(replyTs) ? replyTs : (a.lastInteractionAt || a.updatedAt || Date.now()));
+    }
+    const postProspectEntries = hist.filter(h => h && h.stage && h.stage !== 'prospect' && h.stage !== 'withdrawn');
+    if (!a.appliedAt && (a.firstResponseAt || (a.stage !== 'prospect' && a.stage !== 'withdrawn') || postProspectEntries.length)) {
+      const firstPost = postProspectEntries[0];
+      a.appliedAt = (firstPost && +firstPost.at > 0) ? +firstPost.at : (a.firstResponseAt || a.foundAt || a.createdAt || Date.now());
     }
   });
   s.v = VERSION;
