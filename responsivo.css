@@ -2019,3 +2019,64 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .entity-sheet-panel .goal-icon-btn{min-width:44px;min-height:44px}
   .entity-sheet-panel .form-sub-details>summary{min-height:44px;display:flex;align-items:center}
 }
+
+/* =========================================================
+   v207 — ONDA 3: ABAS SECUNDÁRIAS E CONFIG MOBILE (≤640px)
+   Alvos ≥44px, grades 2×2 legíveis, barras lineares e
+   progressive disclosure com 100% tokens do tema.
+   ========================================================= */
+@media(max-width:640px){
+  /* --- Disclosure headers (Histórico, Estatísticas, Config) --- */
+  .history-disclosure>summary,
+  .stats-section>summary,
+  .cfg-disclosure>summary{min-height:48px;padding:12px 14px;font-size:13.5px}
+
+  /* --- Clientes --- */
+  .client-card .client-projs>summary,
+  .client-card .client-edit>summary{min-height:40px;display:flex;align-items:center}
+  .client-card .client-edit input,
+  .client-card .client-edit textarea{font-size:16px !important;min-height:44px}
+
+  /* --- Rendimento & Estatísticas KPIs 2×2 --- */
+  .kpi-grid,
+  .network-kpis{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px}
+  .kpi-grid .kpi .kpi-label,
+  .network-kpis .network-kpi .nk-label{white-space:normal;overflow:visible;text-overflow:clip}
+  .kpi-grid .kpi .kpi-value{font-size:16px}
+
+  /* --- Histórico --- */
+  .history-report-bar{flex-wrap:wrap;gap:6px}
+  .history-report-bar button{min-height:42px}
+  .history-report-bar .hr-range{flex:1 1 100%;order:3;text-align:center}
+  .history-report-bar .hr-generate{order:4;width:100%;min-height:44px}
+  .history-actions button{min-width:40px;min-height:40px}
+
+  /* --- Prazos / Calendário --- */
+  .grid-cal .cd{min-height:42px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+
+  /* --- Habilidades --- */
+  .skill-period-btn{min-height:40px;padding:8px 14px}
+  .skill-card>details>summary,
+  .skill-add-details>summary{min-height:40px;display:flex;align-items:center}
+  .skill-card input[type="text"],
+  .skill-card input:not([type="color"]),
+  .skill-add-details input:not([type="color"]){font-size:16px !important;min-height:44px}
+
+  /* --- Revisão semanal --- */
+  .review-bar-wrap .bar{height:6px !important;margin-bottom:4px !important}
+  .review-head button,
+  .review-actions button{min-height:44px;min-width:44px;padding:0 12px}
+  #reviewPriority{font-size:16px !important}
+
+  /* --- Comandos --- */
+  .cmd-acts button{min-width:40px;min-height:40px}
+  .cmd-add-details>summary{min-height:40px;display:flex;align-items:center}
+  .cmd-add-details input,
+  .cmd-add-details textarea{font-size:16px !important}
+
+  /* --- Configurações --- */
+  .cfg-disclosure-body input:not([type="checkbox"]):not([type="color"]):not([type="file"]),
+  .cfg-disclosure-body select,
+  .cfg-disclosure-body textarea{font-size:16px !important;min-height:44px}
+}
+

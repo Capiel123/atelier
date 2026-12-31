@@ -785,3 +785,139 @@ kbd{background:var(--s2);border:1px solid var(--bd);border-bottom-width:2px;bord
 .jfu-edit-details>summary::-webkit-details-marker{display:none}
 .jfu-edit-details[open]>summary{color:var(--tx);margin-bottom:8px}
 .goal-card-foot .goal-mobile-det-btn{display:none}
+
+/* =========================================================
+   v207 — ONDA 3: ABAS SECUNDÁRIAS E CONFIGURAÇÕES CALMAS
+   100% tokens do tema, progressive disclosure e zero ruído.
+   ========================================================= */
+.client-name{font-weight:650;font-size:15px;color:var(--tx);flex:1;min-width:0;word-break:break-word}
+.client-projs,.client-edit{margin-top:6px;padding-top:6px;border-top:1px solid color-mix(in srgb,var(--bd) 55%,transparent)}
+.client-projs>summary,.client-edit>summary{font-size:12px;font-weight:600;color:var(--mu);cursor:pointer;padding:2px 0}
+.client-projs>summary:hover,.client-edit>summary:hover{color:var(--tx)}
+
+.history-disclosure,.stats-section,.cfg-disclosure{
+  background:var(--surface-card,var(--s1));
+  border:1px solid var(--bd);
+  border-radius:var(--radius,12px);
+  margin-bottom:10px;
+  box-shadow:var(--card-shadow,none);
+  overflow:hidden;
+}
+.history-disclosure>summary,.stats-section>summary,.cfg-disclosure>summary{
+  cursor:pointer;
+  padding:11px 14px;
+  font-size:13px;
+  font-weight:650;
+  color:var(--tx);
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  user-select:none;
+}
+.history-disclosure>summary::-webkit-details-marker,
+.stats-section>summary::-webkit-details-marker,
+.cfg-disclosure>summary::-webkit-details-marker{display:none}
+.history-disclosure>summary::after,
+.stats-section>summary::after,
+.cfg-disclosure>summary::after{
+  content:'';
+  width:7px;
+  height:7px;
+  border-right:1.6px solid var(--mu);
+  border-bottom:1.6px solid var(--mu);
+  transform:rotate(45deg);
+  transition:transform .16s var(--ease);
+  flex:none;
+  margin-right:2px;
+}
+.history-disclosure[open]>summary::after,
+.stats-section[open]>summary::after,
+.cfg-disclosure[open]>summary::after{transform:rotate(-135deg)}
+.history-disclosure>summary:hover,
+.stats-section>summary:hover,
+.cfg-disclosure>summary:hover{background:color-mix(in srgb,var(--s2) 60%,transparent)}
+.history-disclosure .history-summary,
+.history-disclosure .history-week{
+  border:0;
+  border-top:1px solid var(--bd);
+  border-radius:0;
+  margin:0;
+  box-shadow:none;
+  background:transparent;
+}
+.stats-section-body,.cfg-disclosure-body{
+  padding:10px 14px 14px;
+  border-top:1px solid var(--bd);
+}
+.stats-section-body>h4:first-child{margin-top:2px}
+.cfg-disclosure-body>.section-group{
+  background:transparent;
+  border:0;
+  border-radius:0;
+  box-shadow:none;
+  padding:10px 0;
+  margin:0;
+}
+.cfg-disclosure-body>.section-group+.section-group{border-top:1px solid var(--bd)}
+.cfg-disclosure-body>.section-group:first-child{padding-top:2px}
+.cfg-disclosure-body>.section-group:last-child{padding-bottom:2px}
+
+.skill-periods{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.skill-period-btn{
+  padding:5px 12px;
+  font-size:12px;
+  font-weight:600;
+  background:var(--s1);
+  color:var(--mu);
+  border:1px solid var(--bd);
+  border-radius:999px;
+  cursor:pointer;
+}
+.skill-period-btn.on{background:var(--ac);color:var(--on-ac,var(--bg));border-color:var(--ac)}
+.skill-card{
+  background:var(--surface-card,var(--s1));
+  border:1px solid var(--bd);
+  border-left:3px solid var(--sc,var(--ac));
+  border-radius:var(--radius,12px);
+  padding:12px;
+  margin-bottom:8px;
+}
+.skill-card-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:flex-start}
+.skill-card-name{font-weight:650;color:var(--tx)}
+.skill-card-sub{font-size:12px;color:var(--mu);margin-top:2px}
+.skill-card-xp{text-align:right;font-size:12px;color:var(--mu);font-variant-numeric:tabular-nums}
+.skill-card-xp b{color:var(--tx);font-size:15px}
+.skill-card-next{font-size:10.5px;color:var(--mu)}
+.skill-bar{height:6px;background:var(--s2);border-radius:999px;overflow:hidden;margin:8px 0 6px}
+.skill-bar>div{height:100%;background:var(--sc,var(--ac));border-radius:999px;transition:width .4s var(--ease)}
+.skill-card-time{font-size:11.5px;color:var(--mu)}
+.skill-card-time b{color:var(--tx)}
+.skill-card>details{margin-top:8px;padding-top:6px;border-top:1px solid color-mix(in srgb,var(--bd) 55%,transparent)}
+.skill-card>details>summary{font-size:12px;color:var(--mu);cursor:pointer}
+.skill-add-details{margin-top:12px;padding:10px 12px;border:1px dashed var(--bd);border-radius:var(--radius,12px)}
+.skill-add-details>summary{font-size:12.5px;font-weight:600;color:var(--mu);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+
+.review-prog-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--mu);margin-bottom:5px}
+.review-prog-head b{color:var(--tx)}
+.review-prog-pct{font-variant-numeric:tabular-nums;font-weight:600}
+.review-bar-wrap .bar{height:6px;border-radius:999px;margin-bottom:4px}
+.review-bar-wrap .bar i{display:none}
+
+.cmd-hint{margin-top:0}
+.cmd-add-details{margin-bottom:12px}
+.cmd-add-details>summary{font-size:12.5px;font-weight:600;color:var(--mu);cursor:pointer;padding:4px 0}
+.cmd-card{
+  background:var(--surface-card,var(--s1));
+  border:1px solid var(--bd);
+  border-radius:var(--radius,10px);
+  padding:11px 12px;
+  margin-bottom:8px;
+}
+.cmd-name{font-weight:650;color:var(--tx)}
+.cmd-cat{font-size:10.5px;color:var(--mu);text-transform:uppercase;letter-spacing:.06em;margin-top:2px}
+.cmd-acts{display:flex;gap:4px;flex:none}
+.cmd-body{font-size:13px;white-space:pre-wrap;margin-top:6px;color:var(--tx)}
+.cmd-ex{margin-top:6px}
+.cmd-ex code{background:var(--s2);padding:3px 7px;border-radius:6px;font-family:ui-monospace,monospace;font-size:12px;display:inline-block;max-width:100%;overflow-wrap:anywhere}
+
