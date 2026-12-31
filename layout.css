@@ -18,6 +18,7 @@
 header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:10px}
 .header-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .logo{font-weight:700;font-size:20px;letter-spacing:.04em;color:var(--ac);display:flex;align-items:center;gap:8px;cursor:pointer}
+.header-screen-title{display:none}
 .logo img{max-height:32px;max-width:100px;object-fit:contain;flex:none}
 .logo-text{font-family:'DM Sans',system-ui,sans-serif;font-family:var(--font-wordmark,'DM Sans',system-ui,sans-serif);font-size:24px;letter-spacing:.06em;color:var(--ac);font-weight:700;line-height:1;white-space:nowrap}
 [data-look="brutal"] .logo-text{font-family:var(--font-wordmark,'Grenze Gotisch Wordmark','Grenze Gotisch','UnifrakturCook','DM Sans',serif)}
@@ -35,12 +36,12 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:sp
 #lvl .lb div{height:100%;background:linear-gradient(90deg,var(--bu),var(--ac));transition:width .4s}
 
 /* Widget do cronômetro no topo */
-.timer{display:flex;gap:8px;align-items:center;background:var(--s1);border:1px solid var(--bd);border-radius:var(--radius-sm,8px);padding:4px 8px;font-size:12px; height: 34px;}
+.timer{display:flex;gap:8px;align-items:center;background:var(--s1);border:1px solid var(--bd);border-radius:var(--radius-sm,8px);padding:4px 8px;font-size:12px;height:34px;transition:opacity .15s,border-color .15s}
+.timer:not(.run){opacity:.78}
+.timer:not(.run):hover{opacity:1}
 .timer.run{border-color:var(--bu);box-shadow:0 0 12px color-mix(in srgb,var(--bu) 40%,transparent)}
-.timer b{font-size:14px;font-variant-numeric:tabular-nums;min-width:48px;text-align:center;color:var(--tx)}
-.timer #tlabel{max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu); font-size: 11px;}
-.timer b,
-.timer #tlabel{font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--mu)}
+.timer b{font-family:var(--font-mono);font-size:14px;font-variant-numeric:tabular-nums;min-width:48px;text-align:center;color:var(--tx)}
+.timer #tlabel{max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--mu);font-size:11px}
 .timer button{padding:2px 6px; font-size: 11px;}
 .timer #tpause,.timer #tcomplete,.timer #tstop{display:inline-flex;align-items:center;justify-content:center;min-width:24px;padding:3px 5px}
 .timer #tcomplete{color:var(--ok)}
@@ -63,35 +64,16 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:sp
 .nav-subitem.on{color:var(--ac);border-bottom-color:var(--ac);font-weight:600}
 .people-desktop-heading{display:none}
 
-/* --- CABEÇALHO DO DIA (compacto) --- */
-.today-hero{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap; background: var(--surface-card,var(--s1)); padding: 10px 12px; border-radius: var(--radius,12px); border: 1px solid var(--bd);}
-.today-hero .th-day{font-size:18px;font-weight:700;color:var(--ac);text-transform:capitalize}
-.today-hero .th-date{color:var(--mu);font-size:11px; margin-left: 6px;}
-.today-hero .th-stats{display:flex;gap:8px;font-size:11px;color:var(--mu);flex-wrap:wrap; justify-content: flex-end;}
-.today-hero .th-stats b{color:var(--tx);font-variant-numeric:tabular-nums}
-.today-hero .th-stats span { background: var(--s2); padding: 2px 8px; border-radius: 6px;}
-
-/* --- CARD DE RESUMO SEMANAL UNIFICADO --- */
-.week-summary-card{background:var(--surface-card,var(--s1));border:1px solid var(--bd);border-radius:var(--radius,12px);padding:10px 12px 8px;margin-bottom:12px;box-shadow:var(--card-shadow,none)}
-.week-summary-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
-.week-summary-day .th-day{font-size:17px;font-weight:700;color:var(--ac);text-transform:var(--title-transform,none)}
-
-/* A direção de arte usa --font-display nos títulos; números e labels do
-   resumo continuam na fonte de leitura para não perder legibilidade. */
-.week-summary-day .th-date{color:var(--mu);font-size:11px;margin-left:6px}
-.week-summary-card .th-stats{display:flex;gap:6px;font-size:11px;color:var(--mu);flex-wrap:wrap;justify-content:flex-end}
-.week-summary-card .th-stats b{color:var(--tx);font-variant-numeric:tabular-nums}
-.week-summary-card .th-stats > span{background:var(--s2);padding:2px 7px;border-radius:6px}
-.week-summary-card .bar{margin-bottom:6px}
-.week-summary-sections{display:flex;gap:12px;font-size:11px;color:var(--mu);flex-wrap:wrap;margin-top:2px}
-.week-summary-sections b{color:var(--tx)}
-.week-summary-sections .wss-sub{opacity:.7}
-
-/* --- CABEÇALHO DO DIA (v104) — 3 modos no mesmo DOM --- */
+/* --- CABEÇALHO DO DIA (v104 / v205) — 3 modos no mesmo DOM --- */
 .day-head{background:var(--surface-card,var(--s1));border:1px solid var(--bd);border-radius:var(--radius,12px);padding:10px 14px;margin:12px 0 14px;box-shadow:var(--card-shadow,none);display:flex;flex-direction:column;gap:6px}
 .day-head-row{display:flex;align-items:center;gap:8px;min-height:44px}
 .day-head-arrow{width:44px;height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;background:none;border:none;color:var(--mu);cursor:pointer;border-radius:8px;padding:0}
 .day-head-arrow:hover{color:var(--ac);background:color-mix(in srgb,var(--ac) 10%,transparent)}
+.day-head-filter-btn{display:none;position:relative;width:44px;height:44px;min-width:44px;align-items:center;justify-content:center;background:transparent;border:1px solid transparent;border-radius:var(--radius-sm,8px);color:var(--mu);padding:0;cursor:pointer;flex:none}
+.day-head-filter-btn:hover,.day-head-filter-btn.has-active{color:var(--ac);border-color:color-mix(in srgb,var(--ac) 40%,var(--bd));background:color-mix(in srgb,var(--ac) 10%,transparent)}
+.dh-filter-dot{position:absolute;top:5px;right:4px;min-width:15px;height:15px;padding:0 3px;border-radius:999px;background:var(--ac);color:var(--on-ac,var(--bg));font-size:9.5px;font-weight:700;line-height:15px;text-align:center}
+.day-head-week-pill{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;border-radius:var(--radius-sm,8px);background:color-mix(in srgb,var(--ac) 9%,var(--s2));border:1px solid color-mix(in srgb,var(--ac) 28%,var(--bd));font-size:11.5px;color:var(--tx)}
+.day-head-week-pill button{padding:3px 10px;font-size:11px;min-height:28px;background:var(--ac);color:var(--on-ac,var(--bg));border-color:var(--ac);font-weight:600}
 .day-head-cycle{flex:1;display:inline-flex;align-items:center;justify-content:flex-start;gap:8px;background:none;border:none;color:inherit;cursor:pointer;padding:0;min-height:44px;text-align:left;min-width:0}
 .day-head-cycle .th-day{font-size:17px;font-weight:700;color:var(--ac);text-transform:var(--title-transform,none);white-space:nowrap;line-height:1}
 .day-head-cycle .th-date{font-size:11px;color:var(--mu);white-space:nowrap;line-height:1}
@@ -100,19 +82,18 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:sp
 .day-head[data-mode="compact"] .day-head-chev{transform:rotate(180deg)}
 .day-head-meta{display:flex;align-items:center;justify-content:center;gap:12px;font-size:11.5px;color:var(--mu);flex:1;flex-wrap:wrap}
 .day-head-meta b{color:var(--tx);font-variant-numeric:tabular-nums}
-.day-head-lvl{display:none;font-size:11px;color:var(--mu)}
-.day-head[data-mode="full"] .day-head-lvl{display:block}
-.day-head-bar{margin:4px 2px 0}
-.day-head .bar{margin:0;height:12px;border-radius:6px;border:0}
+.day-head .days{margin:2px 0 4px}
+.day-head-bar{margin:2px 2px 0}
+.day-head .bar{margin:0;height:10px;border-radius:6px;border:0}
 .day-head[data-mode="compact"] .bar{height:3px;border-radius:2px}
 .day-head[data-mode="min"] .bar{height:2px;border-radius:1px}
 .day-head-extra{display:flex;flex-direction:column;gap:8px;margin-top:2px}
 .day-head[data-mode="min"] .day-head-meta,
 .day-head[data-mode="min"] .day-head-extra,
-.day-head[data-mode="min"] .day-head-lvl,
+.day-head[data-mode="min"] .days,
+.day-head[data-mode="min"] .day-head-week-pill,
 .day-head[data-mode="min"] .day-head-arrow{display:none}
-.day-head[data-mode="compact"] .day-head-extra,
-.day-head[data-mode="compact"] .day-head-lvl{display:none}
+.day-head[data-mode="compact"] .day-head-extra{display:none}
 .day-head[data-mode="min"]{padding:5px 10px;margin:8px 0 10px;gap:2px}
 .day-head[data-mode="min"] .day-head-row{min-height:28px}
 .day-head[data-mode="min"] .day-head-cycle{min-height:28px;justify-content:center;gap:6px}
@@ -121,12 +102,6 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:sp
 .day-head[data-mode="min"] .day-head-cycle .th-day-full{display:none}
 .day-head[data-mode="min"] .day-head-cycle .th-day-min{display:inline}
 .day-head[data-mode="min"] .bar{height:2px;border-radius:1px}
-
-/* --- TOGGLE DE REGIÃO RECOLHÍVEL --- */
-.week-toggle-btn{display:none} /* oculto por padrão — mobile ativa via responsivo.css */
-
-/* --- REGIÃO RECOLHÍVEL (conteúdo abaixo dos dias) --- */
-.week-collapsible{} /* base sem restrição — mobile pode ocultar */
 
 /* --- CONTROLES FILTROS + AUTO (linha unificada) --- */
 .week-controls-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
@@ -139,7 +114,6 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:sp
 .pr-group{display:inline-flex;gap:5px;align-items:center}
 .pr-ind{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
 .pr-ind .dot{width:7px;height:7px;border-radius:var(--dot-radius,50%);flex:none}
-.week-summary-sections .lvl-ind{opacity:.85}
 
 /* --- SELETOR DE DIAS DA SEMANA --- */
 .days{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:12px}
@@ -150,9 +124,7 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:sp
 .days small{color:var(--mu);font-size:10px;margin-top:2px;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
 .days i{position:absolute;top:4px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--ok)}
 
-/* --- BARRA DE TÍTULO DE TAREFAS (v115: rola com a lista) ---
-   Não é mais sticky: no mobile ela é oculta e, no desktop, sticky
-   sobrepunha os cards ao rolar. */
+/* --- BARRA DE TÍTULO DE TAREFAS (v115: rola com a lista) --- */
 .tasks-header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:12px 0 6px;flex-wrap:wrap;background:var(--bg);padding:6px 4px}
 .tasks-header-actions{display:flex;gap:6px;align-items:center}
 

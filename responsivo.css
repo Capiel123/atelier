@@ -30,10 +30,6 @@
   .quick-actions button{padding:8px 12px;min-height:40px;font-size:12.5px}
   .filter-bar input{min-width:100%}
   .filter-bar select{flex:1;min-width:0;max-width:none}
-  .today-hero{padding: 8px 10px;}
-  .today-hero .th-day{font-size:16px}
-  .today-hero .th-date{font-size:10px}
-  .today-hero .th-stats span {font-size: 10px; padding: 1px 6px;}
   .timer #tlabel{max-width:80px;font-size:11px}
   .timer b{font-size:14px;min-width:48px}
   h3{font-size:13px}
@@ -129,56 +125,12 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
 /* Respeita usuários que preferem menos animação */
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
-/* =========================================================
-   V17 — Card de resumo unificado + região recolhível (mobile)
-   ========================================================= */
-
-/* Desktop: toggle invisível, conteúdo sempre expandido */
+/* Desktop: controles da semana compactos */
 @media(min-width:641px){
-  .week-toggle-btn{display:none!important}
-  .week-collapsible--hidden{display:block!important}
-  /* Seletor de energia da Semana só no mobile (dentro do recolhível) */
-  .week-collapsible > .energy-row{display:none!important}
-  /* Filtros e Auto ficam no tasks-header no desktop;
-     a .week-controls-row fica visível mas compacta */
   .week-controls-row{margin-bottom:6px}
 }
 
 @media(max-width:640px){
-  /* ---- Card de resumo unificado ---- */
-  .week-summary-card{padding:8px 10px 6px;margin-bottom:8px}
-  .week-summary-day .th-day{font-size:15px!important}
-  .week-summary-day .th-date{font-size:10px}
-  .week-summary-card .th-stats span{font-size:10px!important;padding:1px 5px!important}
-  .week-summary-card .bar{height:14px!important;margin-bottom:4px!important}
-  .week-summary-card .bar span{font-size:9px!important}
-  .week-summary-sections{gap:8px;font-size:10.5px;margin-top:3px}
-
-  /* ---- Botão de toggle ---- */
-  .week-toggle-btn{
-    display:flex;
-    width:100%;
-    justify-content:center;
-    align-items:center;
-    gap:4px;
-    padding:5px 0;
-    font-size:11.5px;
-    color:var(--mu);
-    background:transparent;
-    border:none;
-    border-bottom:1px solid var(--bd);
-    border-radius:0;
-    margin-bottom:0;
-    cursor:pointer;
-    letter-spacing:.02em;
-    min-height:34px;
-  }
-  .week-toggle-btn:active{color:var(--ac)}
-
-  /* ---- Região recolhível ---- */
-  .week-collapsible{display:block}
-  .week-collapsible--hidden{display:none!important}
-
   /* ---- Controles: Filtros + Auto lado a lado ---- */
   .week-controls-row{
     display:flex;
@@ -205,21 +157,6 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
     padding:7px 8px;
     min-height:38px;
   }
-
-  /* V16 já ordenava os elementos; ajustamos as ordens para o novo markup */
-  #app:has(.week-summary-card) {
-    display:flex;
-    flex-direction:column;
-  }
-  #app:has(.week-summary-card) > * { order:5; }
-  /* Aviso informativo no topo (o .notice equivalente está no bloco V83) */
-  #app:has(.week-summary-card) > .warn { order:0!important; margin-bottom:6px; }
-  #app:has(.week-summary-card) > .week-summary-card { order:1!important; }
-  #app:has(.week-summary-card) > .days             { order:2!important; }
-  #app:has(.week-summary-card) > .week-toggle-btn  { order:3!important; margin-top:0; }
-  #app:has(.week-summary-card) > .week-collapsible { order:4!important; }
-  #app:has(.week-summary-card) > .tasks-header     { order:6!important; margin-bottom:0; border-bottom:none; }
-  #app:has(.week-summary-card) > #taskList         { order:10!important; }
 }
 
 /* Banner de "nova versão disponível" no mobile */
@@ -257,17 +194,6 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
     width: 5px !important;
     height: 5px !important;
   }
-  .today-hero {
-    padding: 6px 10px !important;
-    margin-bottom: 8px !important;
-  }
-  .today-hero .th-day {
-    font-size: 16px !important;
-  }
-  .today-hero .th-stats span {
-    padding: 1px 5px !important;
-    font-size: 10px !important;
-  }
   .bar {
     height: 16px !important;
     margin-bottom: 8px !important;
@@ -288,10 +214,8 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
    V16 — Refinamentos de UX (SÓ mobile)
    ========================================================= */
 @media(max-width:640px) {
-  .list-actions { display: none !important; }
   .fab { display: flex !important; z-index: 60 !important; }
   .fab[hidden] { display: none !important; }
-  /* .today-hero não é mais renderizado na view semana (substituído por .week-summary-card) */
   .section-header-meta, .section-pct { display: none !important; }
 
   .card {
@@ -394,70 +318,9 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
     margin-top:0;
   }
 
-  /* Espaço inferior: substitui os 80px do .wrap (não soma).
-     Só quando a Semana está ativa (.week-summary-card existe). */
-  .wrap:has(.week-summary-card){
-    padding-bottom:calc(142px + env(safe-area-inset-bottom,0px));
-  }
 }
 
-/* =========================================================
-   V20 — REFORMA MOBILE DA ABA SEMANA · ETAPA 3
-   Resumo compacto: uma caixa só, barra hairline e linha única.
-   Só mobile (≤640px). Nada acima foi alterado.
-   ========================================================= */
 @media(max-width:640px){
-  /* O card vira um flex container e as linhas internas são
-     "achatadas" (display:contents): data, stats, Nv/XP, barra e
-     % passam a ser itens do mesmo card, sem caixas aninhadas. */
-  .week-summary-card{
-    position:relative;
-    display:flex;
-    flex-wrap:wrap;
-    align-items:center;
-    column-gap:4px;
-    row-gap:6px;
-  }
-  .week-summary-top,
-  .week-summary-card .th-stats,
-  .week-summary-sections{display:contents}
-
-  /* Linha 1: data à esquerda; Est., Gasto e Nv/XP à direita. */
-  .week-summary-day{order:1;margin-right:auto;min-width:0}
-  .week-summary-card .th-stats > span{
-    order:2;
-    background:none;
-    border:0;
-    padding:0!important;
-    white-space:nowrap;
-  }
-  .week-summary-card .th-stats > span:nth-child(3){order:3}
-  .week-summary-card .th-stats > span:first-child{display:none}
-  .week-summary-card .lvl-ind{order:4;white-space:nowrap;margin:0;font-size:9.5px}
-
-  /* Pontos de prioridade soltos, ao fim da linha das seções. */
-  .week-summary-card .th-stats > span.pr-group{order:8;margin-left:auto}
-
-  /* Barra hairline: 3px, sem borda e sem texto/marcações. */
-  .week-summary-card .bar{
-    order:5;
-    flex:0 0 100%;
-    height:3px!important;
-    border:0;
-    border-radius:2px;
-    background:var(--s3);
-    margin:0!important;
-    box-shadow:none;
-  }
-  .week-summary-card .bar .fill{box-shadow:none;border-radius:2px}
-  .week-summary-card .bar span,
-  .week-summary-card .bar i{display:none}
-
-  /* Linha 3: % das seções, sem os "(n/m)". */
-  .week-summary-sections .wss-sub{display:none}
-  .week-summary-sections > span:not(.lvl-ind){order:6;white-space:nowrap}
-  .week-summary-sections > span:not(.lvl-ind) ~ span:not(.lvl-ind){order:7}
-
   /* Contador do cabeçalho "Tarefas"; o n/m do dia e o "(n)"
      das Concluídas continuam intactos. */
   #taskCount{display:none}
@@ -465,20 +328,10 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
 
 /* =========================================================
    V21 — REFORMA MOBILE DA ABA SEMANA · ETAPA 4
-   Cabeçalhos, toggle e botões secundários sem caixas internas.
+   Cabeçalhos e botões secundários sem caixas internas.
    Só mobile (≤640px). Nada acima foi alterado.
    ========================================================= */
 @media(max-width:640px){
-  /* "Ver resumo e filtros": ≤32dp, texto menor, sem bordas laterais.
-     A linha inferior fina continua separando do seletor. */
-  .week-toggle-btn{
-    min-height:30px;
-    padding:3px 0;
-    font-size:11px;
-    border-left:0;
-    border-right:0;
-  }
-
   /* Cabeçalhos de seção: caixa-alta + linha fina, sem caixa.
      O toque (data-a/role/tabindex) e o chev continuam intactos. */
   .section-header{
@@ -568,20 +421,6 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
     content:"";
     position:absolute;
     inset:-12px -4px -11px;
-  }
-}
-
-/* =========================================================
-   ETAPA 11 — BRILHO FINO DA BARRA DO RESUMO (3px)
-   Só no brutal escuro e só mobile; no desktop a barra de 20px
-   continua com a textura metal.
-   ========================================================= */
-@media(max-width:640px){
-  [data-look="brutal"][data-mode="dark"] .week-summary-card .bar .fill{
-    background:linear-gradient(180deg,
-      color-mix(in srgb,var(--ac) 45%,var(--bu)) 0%,
-      color-mix(in srgb,var(--ac) 88%,var(--tx)) 50%,
-      color-mix(in srgb,var(--ac) 45%,var(--bu)) 100%);
   }
 }
 
@@ -918,9 +757,6 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
    Só mobile (≤640px). Nada acima foi alterado.
    ========================================================= */
 @media(max-width:640px){
-  /* Ordem: aviso informativo no topo da Semana, antes do resumo. */
-  #app:has(.week-summary-card) > .notice{order:0!important;margin-bottom:6px}
-
   .notice{padding:8px 8px 8px 10px;gap:6px}
   .notice-text{min-width:0}
 
@@ -1867,5 +1703,232 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .form-sub-details>summary{min-height:44px;display:flex;align-items:center}
   .subs{margin-top:8px;padding-left:10px}
   .sub .chk.s{min-width:24px;min-height:24px}
-  .compact-meta .tag-goal{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .compact-meta .tag-goal{max-width:100%;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+}
+
+/* =========================================================
+   v205 — ONDA 1: MOBILE NATIVO (≤640px)
+   Header com título da tela, barra flutuante de timer ativo,
+   bottom sheets universais, #searchModal no topo, Hoje/Fila
+   limpos e Modo Foco com hierarquia calma. 100% tokens.
+   ========================================================= */
+@media(max-width:640px){
+  /* --- 1. Header mobile limpo --- */
+  header{grid-template-columns:minmax(0,1fr) auto;align-items:center}
+  body[data-tab]:not([data-tab="week"]) header .logo{display:none}
+  body[data-tab]:not([data-tab="week"]) .header-screen-title{
+    display:block;
+    grid-area:1/1;
+    min-width:0;
+    font-size:17px;
+    font-weight:700;
+    color:var(--tx);
+    letter-spacing:-.01em;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+  }
+  header .gear-btn{display:none}
+
+  /* --- 2. Barra flutuante de timer ativo acima da bottom-nav --- */
+  .mobile-timer-bar:not([hidden]){
+    display:flex;
+    align-items:center;
+    gap:6px;
+    position:fixed;
+    left:8px;
+    right:8px;
+    bottom:calc(62px + env(safe-area-inset-bottom,0px));
+    z-index:48;
+    background:var(--surface-panel,var(--s1));
+    border:1px solid color-mix(in srgb,var(--ac) 50%,var(--bd));
+    border-radius:12px;
+    padding:6px 6px 6px 10px;
+    box-shadow:var(--sh);
+  }
+  .mtb-main{
+    flex:1;
+    min-width:0;
+    min-height:40px;
+    display:flex;
+    align-items:center;
+    gap:8px;
+    background:transparent;
+    border:0;
+    padding:0 4px 0 0;
+    text-align:left;
+    color:var(--tx);
+    cursor:pointer;
+  }
+  .mtb-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--ac)}
+  .mtb-dot.paused{background:var(--wr)}
+  .mtb-dot.rest{background:var(--ok)}
+  .mtb-title{
+    flex:1;
+    min-width:0;
+    font-size:13px;
+    font-weight:600;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+  }
+  .mtb-clock{
+    flex:none;
+    font-family:var(--font-mono);
+    font-variant-numeric:tabular-nums;
+    font-size:13.5px;
+    color:var(--tx);
+  }
+  .mtb-acts{display:flex;align-items:center;gap:4px;flex:none}
+  .mtb-acts button{
+    position:relative;
+    width:40px;
+    height:40px;
+    min-width:40px;
+    min-height:40px;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    padding:0;
+    background:var(--s2);
+    border:1px solid var(--bd);
+    border-radius:9px;
+    color:var(--tx);
+    cursor:pointer;
+  }
+  .mtb-acts button::after{content:"";position:absolute;inset:-2px}
+  .mtb-acts .mtb-ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,var(--bd))}
+  body.timer-active .fab{bottom:calc(128px + env(safe-area-inset-bottom,0px))}
+  body.timer-active .toast{bottom:calc(142px + env(safe-area-inset-bottom,0px))}
+  body.timer-active .wrap{padding-bottom:calc(182px + env(safe-area-inset-bottom,0px))}
+  body.sheet-open,body.more-open{overflow:hidden}
+  body.sheet-open .fab,body.more-open .fab{display:none !important}
+  body.sheet-open .mobile-timer-bar{z-index:40}
+
+  /* --- 3. Bottom sheets universais (todos os modais e sheets) --- */
+  .app-sheet,
+  .shortcuts-modal{
+    align-items:flex-end !important;
+    justify-content:center !important;
+    padding:0 !important;
+  }
+  .app-sheet-panel,
+  .shortcuts-content{
+    width:100% !important;
+    max-width:100% !important;
+    margin:0 !important;
+    border-radius:18px 18px 0 0 !important;
+    border-bottom:0 !important;
+    max-height:90dvh;
+    overflow-y:auto;
+    padding:10px 14px calc(18px + env(safe-area-inset-bottom,0px)) !important;
+    animation:v141up .2s var(--ease);
+  }
+  .app-sheet-grab{display:block}
+  .app-sheet-close{width:44px;height:44px;min-width:44px;min-height:44px}
+  .shortcuts-content:not(.job-fu-sheet)::before{
+    content:"";
+    display:block;
+    width:38px;
+    height:4px;
+    border-radius:999px;
+    background:var(--bd);
+    margin:0 auto 10px;
+  }
+  .shortcuts-content .acts button{min-height:44px}
+  .task-sheet-panel .task-det-grid--3{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .task-sheet-panel .task-det-grid--3>label:last-child{grid-column:1/-1}
+  .task-sheet-panel .sub{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 6px;padding:8px 0}
+  .task-sheet-panel .sub .chk.s{margin-top:2px;flex:none}
+  .task-sheet-panel .sub .sub-txt{flex:1 1 calc(100% - 42px);min-width:0;line-height:1.35}
+  .task-sheet-panel .sub .sub-time{flex:none;margin-left:30px;align-self:center;font-size:11px;color:var(--mu)}
+  .task-sheet-panel .sub .sub-time:empty{display:none}
+  .task-sheet-panel .sub .sub-time:empty + .btn-sm{margin-left:30px}
+  .task-sheet-panel .sub .btn-sm{min-width:36px;min-height:36px;padding:4px}
+  .task-sheet-panel .sub .btn-sm.sub-del{margin-left:auto}
+  .task-sheet-panel .chk{min-width:28px;min-height:28px}
+  [data-look="brutal"] .app-sheet-panel,
+  [data-look="brutal"] .shortcuts-content{border-radius:4px 4px 0 0 !important}
+
+  /* Busca ancorada no topo no mobile (acima do teclado virtual) */
+  #searchModal{align-items:flex-start !important;padding:8px !important}
+  #searchModal .search-content{
+    max-height:82dvh;
+    border-radius:14px;
+    padding:12px;
+  }
+  #searchModal .search-hint{display:none}
+  #searchModal #searchInput{min-height:44px;font-size:16px !important}
+  #searchModal .search-close{width:44px;height:44px;min-width:44px;min-height:44px}
+
+  /* --- 4. Hoje mobile limpo (.day-head) --- */
+  .day-head{
+    margin:2px 0 10px;
+    padding:8px 10px;
+    gap:6px;
+    border-radius:var(--radius-sm,12px);
+  }
+  .day-head-row{
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    align-items:center;
+    gap:2px 6px;
+    min-height:40px;
+  }
+  .day-head-arrow{display:none}
+  .day-head-cycle{
+    grid-column:1;
+    grid-row:1;
+    min-height:36px;
+    padding:0;
+  }
+  .day-head-chev{display:none}
+  .day-head-filter-btn{
+    display:inline-flex;
+    grid-column:2;
+    grid-row:1/span 2;
+    align-self:center;
+  }
+  .day-head-meta{
+    grid-column:1;
+    grid-row:2;
+    justify-content:flex-start;
+    gap:8px;
+    font-size:11px;
+    padding:0;
+  }
+  .day-head-extra{display:none !important}
+  .day-head .days{
+    display:flex !important;
+    flex-wrap:nowrap !important;
+    overflow-x:auto !important;
+    background:transparent !important;
+    gap:4px !important;
+    margin:2px 0 0 !important;
+    padding:2px 0 !important;
+    scrollbar-width:none;
+  }
+  .day-head .days button{
+    flex:1 1 0 !important;
+    min-width:40px !important;
+    min-height:46px !important;
+    font-size:11px !important;
+    padding:6px 2px 4px !important;
+    letter-spacing:-.01em;
+  }
+  .day-head .bar{height:3px !important;margin:0 !important}
+  .day-head .bar span,.day-head .bar i{display:none}
+
+  /* --- 5. Fila mobile limpa --- */
+  .queue-inline-adder,
+  .queue-ai-bar{display:none !important}
+
+  /* --- 6. Hierarquia de cards e Modo Foco no mobile --- */
+  .card.compact>.row{align-items:flex-start !important}
+  .card.compact .chk{margin-top:2px}
+  .focus-close{width:44px;height:44px;min-width:44px;min-height:44px}
+  .focus-eyebrow{padding:0 52px}
+  .focus-actions{width:100%}
+  .focus-actions-primary button{flex:1 1 auto;min-height:46px}
+  .focus-actions-utils button{min-height:40px}
 }

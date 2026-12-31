@@ -6,7 +6,11 @@
 
 /* --- AÇÕES QUE MUTAM S (disparam snapshot para Ctrl+Z) --- */
 // 💡 Se criar uma nova ação que altere S, adicione o nome aqui — senão o undo não pega.
-const MUTATING_ACTIONS = new Set(['tog','stog','log','del','sdel','subUp','subDown','cp','clrDone','focusCompleteYes','focusDone','padd','paddCourse','evalAdd','evalDel','pdel','gadd','gdel','gpin','gdone','greopen','gpause','garch','gstep','gcontrib','glead','gcheckin','gmadd','gmtog','gmdel','gmup','gmdown','gmToTask','gToTask','gLinkProj','gUnlinkProj','gLinkSkill','gUnlinkSkill','taskLinkGoal','taskUnlinkGoal','gTemplate','skillAdd','skillArch','skillRestore','cAdd','cDel','cArchive','cmdAdd','cmdAddFull','cmdDel','cmdUp','cmdDown','setTaskColor','setnext','moveUp','moveDown','setEnergy','postpone','moveToDay','qa','bulk','qaJob','jobAddFull','jobAreaAdd','jobAreaDel','jobSubareaAdd','jobSubareaDel','jobPlatformAdd','jobPlatformDel','jobStage','jobApply','jobFollowUp','jobFollowUpSubmit','jobSnooze','jobSnoozeQuick','jobResponded','jobSheetStage','jobOpenApply','jobBulkAdd','jobCreateTask','jobDel','reviewJobFollowUp','reviewJobSnooze','reviewComplete','reviewArchive','reviewArchiveProj','reviewContactDone','reviewContactSnooze','reviewSavePriority','contactSend','contactReceive','contactSnooze','contactUnsnooze','contactClearWaiting','contactLog','contactOrbitFav','contactCycleInvest','snoozeApply','toggleTagFilter','clearTagFilter','setTheme','clearCustomAccent','logoRemove','focusDurAdd','focusDurRem','clientAdd','clientDel','pcomplete','puncomplete','histReopen','histCopy','histDel','workLogSave','pgadd','pgtog','pgdel','pgup','pgdown','areaAdd','areaArch','trashRestore','trashDelete','trashEmpty','contactConvert','jobConvert','contactsCompact','closeFocusStop','closeFocusConfirm','focusStopAndStartHere','toggleSection','resetXp','aiTaskSave','showClearedDone','completeActiveTask','pasteTask','pasteThisDay','setRepeat','applyRepeat','stopRepeat']);
+const MUTATING_ACTIONS = new Set(['tog','stog','log','del','sdel','subUp','subDown','cp','clrDone','focusCompleteYes','focusDone','padd','paddCourse','evalAdd','evalDel','pdel','gadd','gdel','gpin','gdone','greopen','gpause','garch','gstep','gcontrib','glead','gcheckin','gmadd','gmtog','gmdel','gmup','gmdown','gmToTask','gToTask','gLinkProj','gUnlinkProj','gLinkSkill','gUnlinkSkill','taskLinkGoal','taskUnlinkGoal','gTemplate','skillAdd','skillArch','skillRestore','cAdd','cDel','cArchive','cmdAdd','cmdAddFull','cmdDel','cmdUp','cmdDown','setTaskColor','setnext','moveUp','moveDown','setEnergy','postpone','sheetPostpone','moveToDay','qa','qaSheetSubmit','bulk','bulkSheetSubmit','qaJob','jobAddFull','jobAreaAdd','jobAreaDel','jobSubareaAdd','jobSubareaDel','jobPlatformAdd','jobPlatformDel','jobStage','jobApply','jobFollowUp','jobFollowUpSubmit','jobSnooze','jobSnoozeQuick','jobResponded','jobSheetStage','jobOpenApply','jobBulkAdd','jobCreateTask','jobDel','reviewJobFollowUp','reviewJobSnooze','reviewComplete','reviewArchive','reviewArchiveProj','reviewContactDone','reviewContactSnooze','reviewSavePriority','contactSend','contactReceive','contactSnooze','contactUnsnooze','contactClearWaiting','contactLog','contactOrbitFav','contactCycleInvest','snoozeApply','toggleTagFilter','clearTagFilter','setTheme','clearCustomAccent','logoRemove','focusDurAdd','focusDurRem','clientAdd','clientDel','pcomplete','puncomplete','histReopen','histCopy','histDel','workLogSave','pgadd','pgtog','pgdel','pgup','pgdown','areaAdd','areaArch','trashRestore','trashDelete','trashEmpty','contactConvert','jobConvert','contactsCompact','closeFocusStop','closeFocusConfirm','focusStopAndStartHere','toggleSection','resetXp','aiTaskSave','showClearedDone','completeActiveTask','pasteTask','pasteThisDay','setRepeat','applyRepeat','stopRepeat']);
+
+function isMobileViewport() {
+  return typeof window !== 'undefined' && window.innerWidth <= 640;
+}
 
 /* Proteção contra perda de clique em botões [data-a] quando um input/edit
    em foco dispara blur/change/focusout com render() entre pointerdown e click. */
@@ -186,6 +190,12 @@ document.addEventListener('click', ev => {
   }
   if (ev.target.classList.contains('search-modal')) {closeSearch(); return;}
   if (ev.target.classList.contains('more-sheet')) {hideMoreSheet(); return;}
+  if (ev.target.classList.contains('app-sheet')) {
+    if (ev.target.id === 'taskSheet') closeTaskSheet();
+    else if (ev.target.id === 'quickAddSheet') closeQuickAddSheet();
+    else if (ev.target.id === 'weekFilterSheet') closeWeekFilterSheet();
+    return;
+  }
   if (!ev.target.closest || !ev.target.closest('details.act-menu')) {
     document.querySelectorAll('details.act-menu[open]').forEach(m => { m.open = false; });
   }
@@ -224,7 +234,7 @@ document.addEventListener('click', ev => {
   if (MUTATING_ACTIONS.has(a)) snapshot();
 
   switch (a) {
-    case 'tab': if (btn.closest && btn.closest('#subnav.side-flyout') && typeof lockSideFlyoutFocus === 'function') lockSideFlyoutFocus(400); if (btn.dataset.t === 'people' && btn.dataset.seg) peopleMode = btn.dataset.seg === 'personal' ? 'personal' : 'pro'; closeJobFollowUpSheet(); goToTab(btn.dataset.t); hideMoreSheet(); hideAreaMenu(); break;
+    case 'tab': if (btn.closest && btn.closest('#subnav.side-flyout') && typeof lockSideFlyoutFocus === 'function') lockSideFlyoutFocus(400); if (btn.dataset.t === 'people' && btn.dataset.seg) peopleMode = btn.dataset.seg === 'personal' ? 'personal' : 'pro'; closeJobFollowUpSheet(); if (typeof closeAllAppSheets === 'function') closeAllAppSheets(); goToTab(btn.dataset.t); hideMoreSheet(); hideAreaMenu(); break;
     case 'navArea': {
       hideAreaMenu();
       // v171 — no rail o clique abre o flyout de destinos (área → destino em 2 cliques).
@@ -297,6 +307,64 @@ document.addEventListener('click', ev => {
     case 'closeShortcuts': document.getElementById('shortcutsModal')?.remove(); return;
     case 'moreOpen': showMoreSheet(); return;
     case 'closeMore': hideMoreSheet(); return;
+    case 'closeTaskSheet': closeTaskSheet(); return;
+    case 'openQuickAddSheet': openQuickAddSheet(btn.dataset.d === '' || btn.dataset.d == null ? null : dv(btn.dataset.d)); return;
+    case 'closeQuickAddSheet': closeQuickAddSheet(); return;
+    case 'openWeekFilterSheet': openWeekFilterSheet(); return;
+    case 'closeWeekFilterSheet': closeWeekFilterSheet(); return;
+    case 'openActiveTimerFocus': if (S.timer && S.timer.taskId) openFocus(S.timer.taskId); return;
+    case 'qaToken': {
+      const inp = document.getElementById('qaSheetInput');
+      const tok = btn.dataset.tok || '';
+      if (inp && tok) {
+        const cur = inp.value.trimEnd();
+        inp.value = cur ? cur + ' ' + tok + ' ' : tok + ' ';
+        try { inp.focus({preventScroll: true}); } catch (e) { inp.focus(); }
+        try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
+      }
+      return;
+    }
+    case 'qaSheetSubmit': {
+      const inp = document.getElementById('qaSheetInput');
+      const raw = inp ? inp.value.trim() : '';
+      if (!raw || isDuplicateSubmit('qaSheet:' + (quickAddSheetDay ?? 'q') + ':' + raw.toLowerCase(), 600)) {
+        if (undoStack.length) undoStack.pop();
+        return;
+      }
+      const created = addQuick(quickAddSheetDay, raw);
+      if (!created) { if (undoStack.length) undoStack.pop(); return; }
+      inp.value = '';
+      save(); render();
+      toast('Tarefa adicionada');
+      const next = document.getElementById('qaSheetInput');
+      if (next) { try { next.focus({preventScroll: true}); } catch (e) { next.focus(); } }
+      return;
+    }
+    case 'bulkSheetSubmit': {
+      const ta = document.getElementById('bulkSheet');
+      const raw = ta ? ta.value.trim() : '';
+      if (!raw) { if (undoStack.length) undoStack.pop(); return; }
+      addBulk(quickAddSheetDay, raw);
+      ta.value = '';
+      closeQuickAddSheet(true);
+      save(); render();
+      return;
+    }
+    case 'sheetPostpone': {
+      if (!t) break;
+      const off = btn.dataset.offset || '';
+      if (off === 'custom') {
+        const ans = (typeof window !== 'undefined' && window.prompt) ? window.prompt('Adiar para qual data? (dd/mm/aaaa)') : null;
+        if (!ans) { if (undoStack.length) undoStack.pop(); return; }
+        const isoD = parsePtBrDate(ans);
+        if (!isoD) { if (undoStack.length) undoStack.pop(); toast('Data inválida: use dd/mm/aaaa (ex.: 14/12/2026)', true); return; }
+        postponeTask(t, 'date:' + isoD);
+      } else {
+        postponeTask(t, off);
+      }
+      closeTaskSheet(true);
+      return;
+    }
     case 'toggleQuickAdd': showQuickAdd = !showQuickAdd; render(); if (showQuickAdd) focusQuickAdd(); return;
     case 'openQuickAdd': showQuickAdd = true; setDayHeadMode('full'); render(); focusQuickAdd(); return;
     case 'toggleFilters': showFilters = !showFilters; render(); return;
@@ -307,6 +375,7 @@ document.addEventListener('click', ev => {
     case 'toggleTools': setToolsCollapsed(!getToolsCollapsed()); render(); return;
     case 'dayHeadCycle': {
       if (Date.now() - _daySwipedAt < 400) return; // swipe não deve ciclar o modo
+      if (isMobileViewport() && typeof openWeekFilterSheet === 'function') { openWeekFilterSheet(); return; }
       const el = document.querySelector('.day-head');
       const cur = el ? el.dataset.mode : getDayHeadMode();
       const order = ['min', 'compact', 'full'];
@@ -538,6 +607,7 @@ document.addEventListener('click', ev => {
     case 'toggleQueueCard': {
       if (!id) break;
       setSelectedTask(id);
+      if (isMobileViewport() && typeof openTaskSheet === 'function') { openTaskSheet(id); return; }
       if (expandedTasks.has(id)) expandedTasks.delete(id);
       else {expandedTasks.add(id);} // v119: preserva o recolhimento de Fases ao reabrir
       if (typeof refreshTaskCard === 'function' && refreshTaskCard(id)) return;
@@ -557,6 +627,7 @@ document.addEventListener('click', ev => {
         setTaskDate(tt, isoForWeekday(+i, viewRefDate()));
         tt.order = dayTasks(tt.day).length;
         touch(tt);
+        if (typeof taskSheetId !== 'undefined' && taskSheetId === id) closeTaskSheet(true);
         save(); render();
         toast('Movida para ' + DAYS[tt.day]);
       }
@@ -564,6 +635,11 @@ document.addEventListener('click', ev => {
     }
     case 'expandTask': {
       if (!id) break;
+      if (isMobileViewport() && typeof openTaskSheet === 'function') {
+        setSelectedTask(id);
+        openTaskSheet(id);
+        return;
+      }
       const wasCompact = (typeof isTaskCompact === 'function')
         ? isTaskCompact(id)
         : (getTaskCompactMode() ? !expandedTasks.has(id) : collapsedTasks.has(id));
@@ -587,10 +663,10 @@ document.addEventListener('click', ev => {
     case 'editInline': {
       if (!id) return;
       const kind = btn.dataset.kind === 'est' ? 'est' : 'title';
-      // Reconsulta o card vivo: um render anterior pode ter substituído o botão.
-      const card = document.querySelector('[data-card="' + id + '"]');
-      if (!card) return;
-      const target = kind === 'title' ? card.querySelector('.tt-title-text') : card.querySelector('.tm-est');
+      const host = (btn.closest && btn.closest('.task-sheet-panel, [data-card]'))
+        || document.querySelector('[data-card="' + id + '"]');
+      if (!host) return;
+      const target = kind === 'title' ? host.querySelector('.tt-title-text') : host.querySelector('.tm-est');
       if (target) startInlineEdit(kind, id, target);
       return;
     }
@@ -932,7 +1008,7 @@ document.addEventListener('click', ev => {
       toast(det.removedIds.length ? ('Repetição encerrada · ' + det.removedIds.length + ' futura' + (det.removedIds.length > 1 ? 's' : '') + ' removida' + (det.removedIds.length > 1 ? 's' : '')) : 'Repetição encerrada');
       break;
     }
-    case 'del': if (!t) break; if (S.timer && S.timer.taskId === id) stopTimer(); if (t.recurrence && typeof recordSeriesExdate === 'function') recordSeriesExdate(t); if (window.__sync && window.__sync.markDeleted) window.__sync.markDeleted('tasks', id); S.trash = S.trash || []; S.trash.unshift({id: uid(), task: t, deletedAt: Date.now()}); S.tasks = S.tasks.filter(x => x.id !== id); if (focusTaskId === id) { focusTaskId = null; document.getElementById('focusOverlay')?.remove(); } break;
+    case 'del': if (!t) break; if (S.timer && S.timer.taskId === id) stopTimer(); if (t.recurrence && typeof recordSeriesExdate === 'function') recordSeriesExdate(t); if (window.__sync && window.__sync.markDeleted) window.__sync.markDeleted('tasks', id); S.trash = S.trash || []; S.trash.unshift({id: uid(), task: t, deletedAt: Date.now()}); S.tasks = S.tasks.filter(x => x.id !== id); if (focusTaskId === id) { focusTaskId = null; document.getElementById('focusOverlay')?.remove(); } if (typeof taskSheetId !== 'undefined' && taskSheetId === id) closeTaskSheet(true); break;
     case 'sdel': {
       if (!t) break;
       const sb = (t.subs||[]).find(x => x.id === sub); if (!sb) break;
@@ -948,7 +1024,7 @@ document.addEventListener('click', ev => {
     case 'qa': {const el = $('#qa'); if (el && el.value.trim()) {const t = addQuick(dv(el.dataset.d), el.value); if (t) el.value = '';} break;}
     case 'bulk': {const el = $('#bulk'); if (el && el.value.trim()) {addBulk(dv(btn.dataset.d), el.value); el.value = '';} break;}
     case 'copyAiPrompt': copyTxt(aiNewTaskPrompt()); return;
-    case 'openAiPaste': showAiTaskSheet('', btn.dataset.d); return;
+    case 'openAiPaste': if (typeof closeQuickAddSheet === 'function') closeQuickAddSheet(true); showAiTaskSheet('', btn.dataset.d); return;
     case 'closeAiTask': closeAiTaskSheet(); return;
     case 'aiTaskMergeFlat': mergeAiTaskPreviewAsSubtasks(); return;
     case 'aiTaskSave': saveAiTasks(); return;
@@ -968,7 +1044,7 @@ document.addEventListener('click', ev => {
       const lbl = sub ? sub.t : tt?.t || 'tarefa';
       focusTaskId = null;
       document.getElementById('focusOverlay')?.remove();
-      toast('Timer continua em ' + lbl.slice(0,30) + ' · pausado no topo');
+      toast('Timer continua em ' + lbl.slice(0,30) + ' · controle pela barra');
       return;
     }
     case 'focusStart': {
@@ -1806,11 +1882,13 @@ document.addEventListener('click', ev => {
    título normal continua sendo colado no input como antes. */
 document.addEventListener('paste', ev => {
   const qa = ev.target;
-  if (!qa || qa.id !== 'qa') return;
+  if (!qa || (qa.id !== 'qa' && qa.id !== 'qaSheetInput')) return;
   const text = ev.clipboardData && ev.clipboardData.getData('text');
   if (!text || typeof looksLikeAiTaskBlock !== 'function' || !looksLikeAiTaskBlock(text)) return;
   ev.preventDefault();
-  showAiTaskSheet(text, qa.dataset.d);
+  const dest = qa.id === 'qaSheetInput' ? quickAddSheetDay : qa.dataset.d;
+  if (qa.id === 'qaSheetInput' && typeof closeQuickAddSheet === 'function') closeQuickAddSheet(true);
+  showAiTaskSheet(text, dest);
 }, true);
 
 /* --- MUDANÇA EM INPUTS/SELECTS (inclusive os data-p) --- */
@@ -1863,9 +1941,13 @@ document.addEventListener('change', ev => {
   if (el.dataset.areaName) {const a = S.areas.find(x => x.id === el.dataset.areaName); if (a) {a.n = el.value.trim() || a.n; touch(a); save(); render();} return;}
   if (el.dataset.a === 'setCustomAccent') {snapshot(); S.cfg.accentColor = el.value; applyTheme(); save(); render(); toast('Accent: ' + el.value); return;}
   if (el.id === 'autoPriorityToggle') {S.cfg.autoPriority = el.checked; save(); refreshTaskList(); return;}
+  if (el.id === 'autoPriorityToggleSheet') {S.cfg.autoPriority = el.checked; save(); render(); return;}
   if (el.id === 'filterType') {filterState.type = el.value; refreshTaskList(); return;}
   if (el.id === 'filterArea') {filterState.area = el.value; refreshTaskList(); return;}
   if (el.id === 'filterProj') {filterState.proj = el.value; refreshTaskList(); return;}
+  if (el.id === 'filterTypeSheet') {filterState.type = el.value; render(); return;}
+  if (el.id === 'filterAreaSheet') {filterState.area = el.value; render(); return;}
+  if (el.id === 'filterProjSheet') {filterState.proj = el.value; render(); return;}
   if (el.id === 'goalFilterArea') {goalFilter.area = el.value; render(); return;}
   if (el.id === 'jobFilterStage') {
     jobFilter.stage = el.value;
@@ -1883,7 +1965,7 @@ document.addEventListener('change', ev => {
   if (el.id && el.id.startsWith('contactStatusFilter_')) {const type = el.id.replace('contactStatusFilter_',''); contactFilterState[type].status = el.value; render(); return;}
   if (el.id && el.id.startsWith('contactPriorityFilter_')) {const type = el.id.replace('contactPriorityFilter_',''); contactFilterState[type].priority = el.value; render(); return;}
   if (el.id && el.id.startsWith('contactSortFilter_')) {const type = el.id.replace('contactSortFilter_',''); contactFilterState[type].sort = el.value; render(); return;}
-  if (el.dataset.a === 'postpone') {const t = T(el.dataset.id); if (t && el.value) { if (el.value === 'custom') { const ans = (typeof window !== 'undefined' && window.prompt) ? window.prompt('Adiar para qual data? (dd/mm/aaaa)') : null; if (ans) { const isoD = parsePtBrDate(ans); if (isoD) postponeTask(t, 'date:' + isoD); else toast('Data inválida: use dd/mm/aaaa (ex.: 14/12/2026)', true); } } else postponeTask(t, el.value); } el.value = ''; return;}
+  if (el.dataset.a === 'postpone') {const t = T(el.dataset.id); if (t && el.value) { if (el.value === 'custom') { const ans = (typeof window !== 'undefined' && window.prompt) ? window.prompt('Adiar para qual data? (dd/mm/aaaa)') : null; if (ans) { const isoD = parsePtBrDate(ans); if (isoD) { snapshot(); postponeTask(t, 'date:' + isoD); } else toast('Data inválida: use dd/mm/aaaa (ex.: 14/12/2026)', true); } } else { snapshot(); postponeTask(t, el.value); } } el.value = ''; return;}
   if (el.dataset.a === 'jobStage') {const app = S.applications.find(x => x.id === el.dataset.id); if (app && el.value) {snapshot(); changeJobStage(app, el.value); save(); render();} el.value = ''; return;}
   if (el.dataset.a === 'focusSwitch') {const nextId = el.value; el.value = ''; if (!nextId) return; if (S.timer) switchTimerTask(nextId); else {focusTaskId = nextId; renderFocus();} return;}
   if (el.dataset.a === 'focusSub') {
@@ -2063,7 +2145,23 @@ document.addEventListener('input', ev => {
     searchDebounce = setTimeout(() => renderSearchResults(q), 150);
     return;
   }
-  if (ev.target.id === 'filterText') {filterState.text = ev.target.value; clearTimeout(searchDebounce); searchDebounce = setTimeout(() => refreshTaskList(), 120);}
+  if (ev.target.id === 'filterText' || ev.target.id === 'filterTextSheet') {
+    filterState.text = ev.target.value;
+    clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(() => {
+      refreshTaskList();
+      const fBtn = document.querySelector('.day-head-filter-btn');
+      if (fBtn) {
+        const cnt = (filterState.text ? 1 : 0) + (filterState.type ? 1 : 0) + (filterState.area ? 1 : 0) + (filterState.proj ? 1 : 0) + (filterState.labels || []).length;
+        fBtn.classList.toggle('has-active', cnt > 0);
+        let dot = fBtn.querySelector('.dh-filter-dot');
+        if (cnt > 0) {
+          if (!dot) { dot = document.createElement('span'); dot.className = 'dh-filter-dot'; fBtn.appendChild(dot); }
+          dot.textContent = String(cnt);
+        } else if (dot) { dot.remove(); }
+      }
+    }, 120);
+  }
   if (ev.target.id === 'jobSearch') {jobFilter.text = ev.target.value; clearTimeout(searchDebounce); searchDebounce = setTimeout(() => {render(); const inp = document.getElementById('jobSearch'); if (inp) {inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);}}, 200);}
   if (ev.target.id && ev.target.id.startsWith('contactSearch_')) {const type = ev.target.id.replace('contactSearch_',''); contactFilterState[type].text = ev.target.value; clearTimeout(searchDebounce); searchDebounce = setTimeout(() => {render(); const inp = document.getElementById('contactSearch_' + type); if (inp) {inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);}}, 200);}
 });
@@ -2101,6 +2199,20 @@ document.addEventListener('keydown', ev => {
     const pick = rows[searchIndex >= 0 && searchIndex < rows.length ? searchIndex : 0];
     if (pick) pick.click();
     ev.preventDefault();
+    return;
+  }
+  if (el.id === 'qaSheetInput') {
+    const raw = el.value.trim();
+    ev.preventDefault();
+    if (!raw || isDuplicateSubmit('qaSheet:' + (quickAddSheetDay ?? 'q') + ':' + raw.toLowerCase(), 600)) return;
+    const preSnap = JSON.stringify(S);
+    const created = addQuick(quickAddSheetDay, raw);
+    if (!created) return;
+    undoStack.push(preSnap); if (undoStack.length > 30) undoStack.shift();
+    el.value = ''; save(); render();
+    toast('Tarefa adicionada');
+    const next = document.getElementById('qaSheetInput');
+    if (next) next.focus();
     return;
   }
   if (el.id === 'qa' && el.value.trim() && isDuplicateSubmit('qa:' + dv(el.dataset.d) + ':' + el.value.trim().toLowerCase(), 600)) { ev.preventDefault(); return; }
@@ -2185,6 +2297,12 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape' && document.getElementById('searchModal')) {ev.preventDefault(); closeSearch(); return;}
   // v160 — Esc fecha a prévia da IA mesmo com o foco no textarea.
   if (ev.key === 'Escape' && document.getElementById('aiTaskModal')) {ev.preventDefault(); closeAiTaskSheet(); return;}
+  // v205 — Esc fecha bottom sheets mesmo com foco em input interno (exceto quando edição inline/subtarefa já consumiu Esc).
+  if (ev.key === 'Escape' && !ev.defaultPrevented) {
+    if (typeof quickAddSheetOpen !== 'undefined' && quickAddSheetOpen) {ev.preventDefault(); closeQuickAddSheet(); return;}
+    if (typeof weekFilterSheetOpen !== 'undefined' && weekFilterSheetOpen) {ev.preventDefault(); closeWeekFilterSheet(); return;}
+    if (typeof taskSheetId !== 'undefined' && taskSheetId) {ev.preventDefault(); closeTaskSheet(); return;}
+  }
   if (isTyping) return;
   // v191 — Ctrl+C / Ctrl+V para tarefas (fora de campos de texto, sem overlay aberto).
   // Ctrl+C copia o cartão sob o ponteiro, o último tocado ou o selecionado; Ctrl+V
@@ -2391,6 +2509,9 @@ document.addEventListener('keydown', ev => {
     if (document.getElementById('closeFocusModal')) {document.getElementById('closeFocusModal').remove(); return;}
     if (focusTaskId) {closeFocus(); return;}
     const sc = document.getElementById('shortcutsModal'); if (sc) {sc.remove(); return;}
+    if (typeof quickAddSheetOpen !== 'undefined' && quickAddSheetOpen) {closeQuickAddSheet(); return;}
+    if (typeof weekFilterSheetOpen !== 'undefined' && weekFilterSheetOpen) {closeWeekFilterSheet(); return;}
+    if (typeof taskSheetId !== 'undefined' && taskSheetId) {closeTaskSheet(); return;}
     closeJobFollowUpSheet();
     closeGoalsReportSheet();
     closeSnoozeMenu(); closeInteractionSheet(); closeWorkLogSheet(); closeReportSheet(); hideMoreSheet();
@@ -2489,10 +2610,11 @@ function startInlineEdit(kind, taskId, target) {
   if (open) {
     open.blur();
     if (open.isConnected) return;
-    // O commit pode ter re-renderizado o card; reconsulta o alvo vivo.
-    const liveCard = document.querySelector('[data-card="' + taskId + '"]');
-    if (!liveCard) return;
-    target = kind === 'est' ? liveCard.querySelector('.tm-est') : liveCard.querySelector('.tt-title-text');
+    // O commit pode ter re-renderizado o card/sheet; reconsulta o alvo vivo.
+    const liveHost = document.querySelector('#taskSheet .task-sheet-panel[data-sheet-task="' + taskId + '"]')
+      || document.querySelector('[data-card="' + taskId + '"]');
+    if (!liveHost) return;
+    target = kind === 'est' ? liveHost.querySelector('.tm-est') : liveHost.querySelector('.tt-title-text');
     if (!target) return;
   }
   const input = document.createElement('input');
@@ -2757,6 +2879,10 @@ window.__atelier = {get S(){return S}, save, render, migrate, seed, undo, contac
         try { inp.focus({ preventScroll: true }); } catch (e) { inp.focus(); }
         if (inp.scrollIntoView) inp.scrollIntoView({ block: 'center', behavior: 'smooth' });
       }
+      return;
+    }
+    if ((tab === 'week' || tab === 'q') && isMobileViewport()) {
+      openQuickAddSheet(tab === 'week' ? day : null);
       return;
     }
     if (tab === 'week') {

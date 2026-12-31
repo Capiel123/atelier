@@ -642,6 +642,7 @@
   <div class="wrap">
   <header>
     <div class="logo" id="logo"></div>
+    <span class="header-screen-title" id="headerScreenTitle" aria-live="polite"></span>
     <div class="header-right">
       <div id="syncPill" class="sync-pill" role="group" data-state="saved" data-testid="sync-pill" aria-label="Estado de sincronização"><span class="sp-dot" aria-hidden="true"></span><span class="sp-text">Salvo</span></div>
       <button class="search-btn" data-a="openSearch" data-testid="open-search" title="Buscar (Ctrl+K)" aria-label="Buscar"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-soft-search"/></svg></button>
@@ -664,7 +665,11 @@
   </div>
 </div>
 <nav class="bottom-nav" id="bottomNav"></nav>
+<div id="mobileTimerBar" class="mobile-timer-bar" hidden></div>
 <div class="more-sheet" id="moreSheet"></div>
+<div class="app-sheet" id="taskSheet" hidden></div>
+<div class="app-sheet" id="quickAddSheet" hidden></div>
+<div class="app-sheet" id="weekFilterSheet" hidden></div>
 <div id="toast" class="toast"></div>
 <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
 

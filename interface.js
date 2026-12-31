@@ -1245,9 +1245,6 @@ function moreGroupsHtml(q) {
     const g = GROUP_BY_ID[m.group];
     return [m.n, id, g ? g.n : '', (m.aliases || []).join(' '), extra || ''].join(' ').toLowerCase().includes(query);
   };
-  // O sheet mostra só o que NÃO está na barra (D6): os 4 fixos não se repetem —
-  // nem o padrão do grupo — porque duplicar caminho é ruído. Pessoas idem quando
-  // está na barra; Hoje e Config ficam fora (barra/engrenagem).
   const sections = NAV_GROUPS.map(g => {
     if (g.id === 'today') return null;
     if (g.id === 'people') {
@@ -1259,58 +1256,29 @@ function moreGroupsHtml(q) {
     if (!ids.length) return null;
     return {g, html: ids.map(id => moreItemHtml(id)).join('')};
   }).filter(Boolean);
+  if (hit('config', 'configuracoes ajustes tema backup sync')) {
+    sections.push({g: {n: 'Sistema'}, html: moreItemHtml('config')});
+  }
   if (!sections.length) return '<div class="more-empty">Nenhuma tela com esse nome.</div>';
   return sections.map(({g, html}) => `<div class="more-group"><div class="more-label">${esc(g.n)}</div><div class="more-grid">${html}</div></div>`).join('');
 }
 function showMoreSheet() {
   const el = document.getElementById('moreSheet');
   if (!el) return;
+  closeAllAppSheets();
   moreSheetOpener = document.activeElement;
-  const recents = recentTabs.filter(id => TAB_META[id] && BOTTOM_TABS.indexOf(id) < 0).slice(0, 3);
+  const recents = recentTabs.filter(id => TAB_META[id] && BOTTOM_TABS.indexOf(id) < 0 && id !== 'config').slice(0, 3);
   el.innerHTML = `<div class="more-sheet-panel" role="dialog" aria-modal="true" aria-labelledby="moreTitle" tabindex="-1">
     <div class="more-head"><span id="moreTitle" class="more-title">Mais telas</span><button class="more-close" data-a="closeMore" aria-label="Fechar menu" title="Fechar menu">${ico('x')}</button></div>
-    <input id="moreSearch" class="more-search" type="search" placeholder="Buscar tela…" aria-label="Buscar tela" autocomplete="off" enterkeyhint="search">
     ${recents.length ? `<div class="more-recents"><span class="more-label">Recentes</span>${recents.map(id => `<button class="more-chip" data-a="tab" data-t="${id}">${esc(TAB_META[id].n)}</button>`).join('')}</div>` : ''}
     <div id="moreBody">${moreGroupsHtml('')}</div>
   </div>`;
   el.classList.add('open');
   document.body.classList.add('more-open');
-  // v142.1 — arrastar o cabeçalho/pegador para baixo fecha o sheet (padrão de
-  // bottom sheet). Só inicia no topo para não brigar com a rolagem do conteúdo.
   const panel = el.querySelector('.more-sheet-panel');
   if (panel) {
-    let startY = null, startX = 0;
-    panel.addEventListener('pointerdown', ev => {
-      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
-      const onHead = ev.target.closest && ev.target.closest('.more-head');
-      const onHandle = ev.target === panel && (ev.clientY - panel.getBoundingClientRect().top) <= 24;
-      if (!onHead && !onHandle) return;
-      startY = ev.clientY; startX = ev.clientX;
-      panel.style.transition = 'none';
-    });
-    panel.addEventListener('pointermove', ev => {
-      if (startY == null) return;
-      const dy = ev.clientY - startY;
-      if (Math.abs(ev.clientX - startX) > Math.abs(dy)) return;
-      if (dy > 0) {panel.style.transform = `translateY(${Math.min(dy, 120)}px)`; ev.preventDefault();}
-    });
-    const finishDrag = ev => {
-      if (startY == null) return;
-      const dy = ev.clientY - startY;
-      startY = null;
-      panel.style.transition = '';
-      panel.style.transform = '';
-      if (dy > 60) hideMoreSheet();
-    };
-    panel.addEventListener('pointerup', finishDrag);
-    panel.addEventListener('pointercancel', finishDrag);
-  }
-  // v144 — o foco vai para o PAINEL, não para o campo de busca: o sheet é menu,
-  // e focar um input abria o teclado do celular, anulando o ganho de toques.
-  // O teclado só aparece se a pessoa tocar no campo.
-  const panelEl = el.querySelector('.more-sheet-panel');
-  if (panelEl) {
-    try {panelEl.focus({preventScroll: true});} catch (e) {try {panelEl.focus();} catch (e2) {}}
+    bindSheetDragToClose(panel, '.more-head', hideMoreSheet);
+    try {panel.focus({preventScroll: true});} catch (e) {try {panel.focus();} catch (e2) {}}
   }
 }
 function hideMoreSheet() {
@@ -1323,13 +1291,336 @@ function hideMoreSheet() {
   if (op && op.focus) {try {op.focus({preventScroll: true});} catch (e) {try {op.focus();} catch (e2) {}}}
 }
 
-/* Filtro ao vivo no sheet e trap de foco enquanto ele estiver aberto. */
+/* --- BOTTOM SHEETS NATIVOS (v205 — Onda 1) --- */
+let taskSheetId = null;
+let taskSheetOpener = null;
+let quickAddSheetDay = null;
+let quickAddSheetOpen = false;
+let quickAddSheetOpener = null;
+let weekFilterSheetOpen = false;
+let weekFilterSheetOpener = null;
+
+function bindSheetDragToClose(panel, headSelector, closeFn) {
+  if (!panel || panel.dataset.dragBound === '1') return;
+  panel.dataset.dragBound = '1';
+  let startY = null, startX = 0;
+  panel.addEventListener('pointerdown', ev => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    if (ev.target && ev.target.closest && ev.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const onHead = headSelector && ev.target.closest && ev.target.closest(headSelector);
+    const onGrab = ev.target.closest && ev.target.closest('.app-sheet-grab');
+    const onHandle = (ev.target === panel || onGrab) && (ev.clientY - panel.getBoundingClientRect().top) <= 32;
+    if (!onHead && !onHandle) return;
+    startY = ev.clientY; startX = ev.clientX;
+    panel.style.transition = 'none';
+  });
+  panel.addEventListener('pointermove', ev => {
+    if (startY == null) return;
+    const dy = ev.clientY - startY;
+    if (Math.abs(ev.clientX - startX) > Math.abs(dy)) return;
+    if (dy > 0) {panel.style.transform = `translateY(${Math.min(dy, 140)}px)`; ev.preventDefault();}
+  });
+  const finishDrag = ev => {
+    if (startY == null) return;
+    const dy = ev.clientY - startY;
+    startY = null;
+    panel.style.transition = '';
+    panel.style.transform = '';
+    if (dy > 60) closeFn();
+  };
+  panel.addEventListener('pointerup', finishDrag);
+  panel.addEventListener('pointercancel', finishDrag);
+}
+function syncBodySheetClass() {
+  if (!document.body) return;
+  document.body.classList.toggle('sheet-open', !!(taskSheetId || quickAddSheetOpen || weekFilterSheetOpen));
+}
+function closeAllAppSheets() {
+  if (taskSheetId) closeTaskSheet(true);
+  if (quickAddSheetOpen) closeQuickAddSheet(true);
+  if (weekFilterSheetOpen) closeWeekFilterSheet(true);
+}
+
+/* 1. Bottom Sheet de Detalhe da Tarefa (Hoje & Fila) */
+function openTaskSheet(taskId) {
+  const t = T(taskId);
+  if (!t || t.deletedAt) return;
+  hideMoreSheet();
+  if (quickAddSheetOpen) closeQuickAddSheet(true);
+  if (weekFilterSheetOpen) closeWeekFilterSheet(true);
+  if (!taskSheetId) taskSheetOpener = document.activeElement;
+  taskSheetId = taskId;
+  renderTaskSheet(false);
+  syncBodySheetClass();
+  const panel = document.querySelector('#taskSheet .task-sheet-panel');
+  if (panel) {
+    try {panel.focus({preventScroll: true});} catch (e) {try {panel.focus();} catch (e2) {}}
+  }
+}
+function renderTaskSheet(preserveScroll) {
+  const el = document.getElementById('taskSheet');
+  if (!el) return;
+  if (!taskSheetId) { el.hidden = true; el.innerHTML = ''; return; }
+  const t = T(taskSheetId);
+  if (!t || t.deletedAt) { closeTaskSheet(true); return; }
+  const prevPanel = el.querySelector('.task-sheet-panel');
+  const prevScroll = (preserveScroll && prevPanel) ? prevPanel.scrollTop : 0;
+  const skillObjs = (t.skills || []).map(id => S.skills.find(s => s.id === id)).filter(Boolean);
+  const borderColor = themeColor(t.color || (skillObjs[0]?.color) || areaColor(t.area));
+  const proj = S.projects.find(p => p.id === t.proj);
+  const spent = liveTaskMinutes(t);
+  const pctT = t.est ? Math.min(100, Math.round(spent / t.est * 100)) : 0;
+  const timerOnTask = !!(S.timer && S.timer.taskId === t.id);
+  const timerPaused = timerOnTask && !!S.timer.paused;
+  const doneNow = isDone(t);
+  const dueInfo = (typeof dueStatus === 'function') ? dueStatus(t) : null;
+  const linkedGoals = (typeof taskGoals === 'function') ? taskGoals(t.id) : [];
+  const stuck = isStuck(t); const urgentStuck = isUrgentStuck(t); const over = isOverEstimate(t);
+  const isQueue = t.day == null;
+  const whenLbl = isQueue ? 'Fila' : (typeof taskDayLabel === 'function' ? taskDayLabel(t) : DAYS[t.day]);
+
+  const metaParts = [
+    `<span class="pr-wrap">${prMark(t.pr)}${PR[t.pr]}</span>`,
+    `<span class="tag tag-area" style="--c:${areaColor(t.area)}">${esc(areaLabel(t.area))}</span>`,
+    `<span class="tag">${ico(isQueue ? 'inbox' : 'calendar')} ${esc(whenLbl)}</span>`,
+    t.time ? `<span class="tag" style="color:var(--wr)">${ico('clock')} ${esc(t.time)}</span>` : '',
+    proj ? `<span class="tag">${esc(proj.n)}</span>` : '',
+    linkedGoals.length ? `<span class="tag tag-goal">${ico('target')} ${esc(linkedGoals[0].t)}${linkedGoals.length > 1 ? ' +' + (linkedGoals.length - 1) : ''}</span>` : '',
+    dueInfo ? `<span class="tag due-badge due-${dueInfo.k}">${esc(dueInfo.label)}</span>` : '',
+    !doneNow ? taskRecurrenceBadge(t) : '',
+    stuck ? `<span class="postpone-badge ${urgentStuck?'urgent':'stuck'}">${ico('repeat')} ${t.postponedCount}x</span>` : '',
+    over ? `<span class="parkinson-badge">${ico('timer')} 2×</span>` : ''
+  ].filter(Boolean).join('');
+
+  const primaryRow = doneNow ? '' : `<div class="task-sheet-primary">
+    ${timerOnTask
+      ? `<button type="button" class="task-sheet-cta" data-a="toggleTimerPause">${ico(timerPaused ? 'play' : 'pause')} ${timerPaused ? 'Retomar' : 'Pausar'}</button>
+         <button type="button" class="task-sheet-sec" data-a="focusMode" data-id="${t.id}">${ico('focus')} Foco</button>
+         <button type="button" class="task-sheet-icon" data-a="stopTimer" aria-label="Parar timer" title="Parar">${ico('stop')}</button>`
+      : `<button type="button" class="task-sheet-cta" data-a="focusMode" data-id="${t.id}">${ico('focus')} Focar</button>
+         <button type="button" class="task-sheet-sec" data-a="startTimer" data-id="${t.id}" ${S.timer ? 'disabled' : ''}>${ico('play')} Timer</button>
+         <button type="button" class="task-sheet-icon${t.next ? ' is-on' : ''}" data-a="setnext" data-id="${t.id}" aria-label="Marcar como próxima" title="Próxima">${ico('star', t.next ? 'ico--on' : '')}</button>`}
+  </div>`;
+
+  const timeBlock = `<div class="task-sheet-time">
+    <button type="button" data-a="log" data-id="${t.id}" data-m="-5">−5m</button>
+    <div class="ts-time-center">
+      <div class="ts-time-val"><b data-live-spent="${t.id}">${fmtMin(spent)}</b><span class="tm-sep">/</span><button type="button" class="tm-est" data-a="editInline" data-kind="est" data-id="${t.id}" title="Editar estimativa">${t.est ? fmtMin(t.est) : '—'}</button></div>
+      ${t.est > 0 ? `<div class="mini"><div data-live-bar="${t.id}" style="width:${pctT}%"></div></div>` : ''}
+    </div>
+    <button type="button" data-a="log" data-id="${t.id}" data-m="5">+5m</button>
+  </div>`;
+
+  const schedBlock = isQueue
+    ? `<div class="task-sheet-sched">
+        <div class="ts-lbl">Agendar para</div>
+        <div class="task-sheet-chips task-sheet-days">${DAYS.map((d, i) => `<button type="button" data-a="moveToDay" data-id="${t.id}" data-i="${i}">${d}</button>`).join('')}</div>
+      </div>`
+    : `<div class="task-sheet-sched">
+        <div class="ts-lbl">Adiar</div>
+        <div class="task-sheet-chips">
+          <button type="button" data-a="sheetPostpone" data-id="${t.id}" data-offset="1">Amanhã</button>
+          <button type="button" data-a="sheetPostpone" data-id="${t.id}" data-offset="7">+7 dias</button>
+          <button type="button" data-a="sheetPostpone" data-id="${t.id}" data-offset="custom">Data…</button>
+          <button type="button" data-a="sheetPostpone" data-id="${t.id}" data-offset="queue">Fila</button>
+        </div>
+      </div>`;
+
+  el.hidden = false;
+  el.innerHTML = `<div class="app-sheet-panel task-sheet-panel${doneNow ? ' is-done' : ''}" role="dialog" aria-modal="true" aria-label="Detalhes da tarefa" data-sheet-task="${t.id}" style="--c:${borderColor}" tabindex="-1">
+    <div class="app-sheet-grab" aria-hidden="true"></div>
+    <div class="app-sheet-head task-sheet-head">
+      <button class="chk" data-a="tog" data-id="${t.id}" aria-label="${doneNow?'Reabrir tarefa':'Concluir tarefa'}" aria-pressed="${doneNow}">${doneNow?'✓':''}</button>
+      <div class="ts-title-wrap">
+        <div class="ts-title"><span class="tt-title-text">${esc(t.t)}</span><button type="button" class="tt-edit ts-edit-btn" data-a="editInline" data-kind="title" data-id="${t.id}" aria-label="Editar título" title="Editar título">${ico('edit')}</button></div>
+      </div>
+      <button type="button" class="app-sheet-close" data-a="closeTaskSheet" aria-label="Fechar">${ico('x')}</button>
+    </div>
+    ${t.desc ? `<div class="tdesc task-sheet-desc">${esc(t.desc)}</div>` : ''}
+    <div class="task-sheet-meta">${metaParts}</div>
+    ${primaryRow}
+    ${timeBlock}
+    ${schedBlock}
+    ${renderSubs(t)}
+    ${taskDetailsHtml(t)}
+    <details class="task-sheet-more" data-eid="tsm_${t.id}" ${openEdits.has('tsm_' + t.id) ? 'open' : ''}>
+      <summary>Mais opções</summary>
+      <div class="ts-more-body">
+        ${cardRepeatMenuHtml(t)}
+        <div class="ts-more-grid">
+          <button type="button" data-a="copyTask" data-id="${t.id}">${ico('copy')} Copiar</button>
+          <button type="button" data-a="cp" data-id="${t.id}" data-i="q">${ico('inbox')} Duplicar na Fila</button>
+          <button type="button" data-a="moveUp" data-id="${t.id}">${ico('arrow-up')} Subir</button>
+          <button type="button" data-a="moveDown" data-id="${t.id}">${ico('arrow-down')} Descer</button>
+          ${doneNow ? `<button type="button" data-a="openWorkLog" data-id="${t.id}">${ico('edit')} Resumo</button>` : ''}
+          <button type="button" data-a="copyTaskForAI" data-id="${t.id}">${ico('sparkle')} Contexto IA</button>
+        </div>
+      </div>
+    </details>
+    <div class="task-sheet-danger">
+      <button type="button" class="btn-danger-ghost" data-a="del" data-id="${t.id}">${ico('trash')} Excluir tarefa</button>
+    </div>
+  </div>`;
+  const panel = el.querySelector('.task-sheet-panel');
+  if (panel) {
+    bindSheetDragToClose(panel, '.app-sheet-head', closeTaskSheet);
+    if (prevScroll) panel.scrollTop = prevScroll;
+  }
+}
+function closeTaskSheet(skipFocus) {
+  const el = document.getElementById('taskSheet');
+  if (el) { el.hidden = true; el.innerHTML = ''; }
+  taskSheetId = null;
+  syncBodySheetClass();
+  const op = taskSheetOpener; taskSheetOpener = null;
+  if (!skipFocus && op && op.focus && op.isConnected !== false) {
+    try {op.focus({preventScroll: true});} catch (e) {try {op.focus();} catch (e2) {}}
+  }
+}
+
+/* 2. Bottom Sheet de Nova Tarefa Rápida (FAB mobile) */
+function openQuickAddSheet(targetDay) {
+  hideMoreSheet();
+  if (taskSheetId) closeTaskSheet(true);
+  if (weekFilterSheetOpen) closeWeekFilterSheet(true);
+  quickAddSheetOpener = document.activeElement;
+  quickAddSheetDay = (targetDay === null || targetDay === undefined || targetDay === '') ? null : dv(targetDay);
+  quickAddSheetOpen = true;
+  const el = document.getElementById('quickAddSheet');
+  if (!el) return;
+  const title = quickAddSheetDay == null ? 'Nova tarefa na Fila' : `Nova tarefa · ${DAYS_FULL[quickAddSheetDay]}`;
+  el.hidden = false;
+  el.innerHTML = `<div class="app-sheet-panel qa-sheet-panel" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1">
+    <div class="app-sheet-grab" aria-hidden="true"></div>
+    <div class="app-sheet-head">
+      <span class="app-sheet-title">${esc(title)}</span>
+      <button type="button" class="app-sheet-close" data-a="closeQuickAddSheet" aria-label="Fechar">${ico('x')}</button>
+    </div>
+    <div class="qa-sheet-row">
+      <input id="qaSheetInput" type="text" enterkeyhint="done" autocomplete="off" placeholder="O que precisa fazer?">
+      <button type="button" class="qa-sheet-submit" data-a="qaSheetSubmit" aria-label="Adicionar">${ico('plus')} Adicionar</button>
+    </div>
+    <div class="qa-token-chips" role="group" aria-label="Atalhos rápidos">
+      <button type="button" data-a="qaToken" data-tok="!a">Alta</button>
+      <button type="button" data-a="qaToken" data-tok="!m">Média</button>
+      <button type="button" data-a="qaToken" data-tok="~15">15m</button>
+      <button type="button" data-a="qaToken" data-tok="~30">30m</button>
+      <button type="button" data-a="qaToken" data-tok="~60">60m</button>
+    </div>
+    <details class="qa-sheet-more">
+      <summary>${ico('sparkle')} Várias tarefas, atalhos ou IA</summary>
+      <div class="qa-hint-line"><code>~30</code> min · <code>!a/!m/!b</code> prio · <code>#proj</code> · <code>@14:30</code></div>
+      <textarea id="bulkSheet" rows="3" placeholder="Uma tarefa por linha…"></textarea>
+      <button type="button" class="qa-sheet-sec" data-a="bulkSheetSubmit">Criar várias</button>
+      <div class="qa-sheet-ai-row">
+        <button type="button" data-a="copyAiPrompt">${ico('copy')} Prompt IA</button>
+        <button type="button" data-a="openAiPaste" data-d="${quickAddSheetDay ?? ''}">${ico('paste')} Colar bloco IA</button>
+      </div>
+    </details>
+  </div>`;
+  syncBodySheetClass();
+  const panel = el.querySelector('.qa-sheet-panel');
+  if (panel) bindSheetDragToClose(panel, '.app-sheet-head', closeQuickAddSheet);
+  setTimeout(() => {
+    const inp = document.getElementById('qaSheetInput');
+    if (inp) { try { inp.focus({preventScroll: true}); } catch (e) { inp.focus(); } }
+  }, 30);
+}
+function closeQuickAddSheet(skipFocus) {
+  const el = document.getElementById('quickAddSheet');
+  if (el) { el.hidden = true; el.innerHTML = ''; }
+  quickAddSheetOpen = false;
+  syncBodySheetClass();
+  const op = quickAddSheetOpener; quickAddSheetOpener = null;
+  if (!skipFocus && op && op.focus && op.isConnected !== false) {
+    try {op.focus({preventScroll: true});} catch (e) {try {op.focus();} catch (e2) {}}
+  }
+}
+
+/* 3. Bottom Sheet de Semana, Energia e Filtros (Hoje mobile) */
+function openWeekFilterSheet() {
+  hideMoreSheet();
+  if (taskSheetId) closeTaskSheet(true);
+  if (quickAddSheetOpen) closeQuickAddSheet(true);
+  weekFilterSheetOpener = document.activeElement;
+  weekFilterSheetOpen = true;
+  renderWeekFilterSheet(false);
+  syncBodySheetClass();
+  const panel = document.querySelector('#weekFilterSheet .wf-sheet-panel');
+  if (panel) {
+    try {panel.focus({preventScroll: true});} catch (e) {try {panel.focus();} catch (e2) {}}
+  }
+}
+function renderWeekFilterSheet(preserveScroll) {
+  const el = document.getElementById('weekFilterSheet');
+  if (!el) return;
+  if (!weekFilterSheetOpen) { el.hidden = true; el.innerHTML = ''; return; }
+  const prevPanel = el.querySelector('.wf-sheet-panel');
+  const prevScroll = (preserveScroll && prevPanel) ? prevPanel.scrollTop : 0;
+  const slot = currentEnergySlot();
+  const currentE = getTodayEnergy()[slot];
+  const slotLabel = {morning:'Manhã', afternoon:'Tarde', evening:'Noite'}[slot];
+  const _wStart = weekStart((typeof viewRefDate === 'function') ? viewRefDate() : new Date());
+  const _wEnd = new Date(_wStart); _wEnd.setDate(_wEnd.getDate() + 6);
+  const weekRangeLabel = fmtPtBrDate(iso(_wStart)).slice(0,5) + ' a ' + fmtPtBrDate(iso(_wEnd)) + (weekOffset === 0 ? ' · esta semana' : weekOffset < 0 ? ' · ' + (-weekOffset) + ' sem. ant.' : ' · +' + weekOffset + ' sem.');
+  const areaOpts = getAreas().map(a => [a.id, a.n]);
+  const hasFilter = !!(filterState.text || filterState.type || filterState.area || filterState.proj || (filterState.labels || []).length);
+
+  el.hidden = false;
+  el.innerHTML = `<div class="app-sheet-panel wf-sheet-panel" role="dialog" aria-modal="true" aria-label="Dia, energia e filtros" tabindex="-1">
+    <div class="app-sheet-grab" aria-hidden="true"></div>
+    <div class="app-sheet-head">
+      <span class="app-sheet-title">Dia, energia e filtros</span>
+      <button type="button" class="app-sheet-close" data-a="closeWeekFilterSheet" aria-label="Fechar">${ico('x')}</button>
+    </div>
+    <div class="wf-section">
+      <div class="wf-label">Semana · ${esc(weekRangeLabel)}</div>
+      <div class="wf-week-row">
+        <button type="button" data-a="weekPrev">← Anterior</button>
+        <button type="button" data-a="weekToday" ${weekOffset === 0 ? 'disabled' : ''}>Hoje</button>
+        <button type="button" data-a="weekNext">Próxima →</button>
+      </div>
+    </div>
+    <div class="wf-section">
+      <div class="wf-label">Energia · ${esc(slotLabel)}</div>
+      <div class="wf-energy-grid">
+        ${ENERGY_LEVELS.map(e => `<button type="button" data-a="setEnergy" data-e="${e.id}" class="${currentE === e.id ? 'active' : ''}">${ico(ENERGY_ICON[e.id] || 'bolt')} ${e.n}</button>`).join('')}
+      </div>
+    </div>
+    <div class="wf-section">
+      <label class="wf-toggle"><input type="checkbox" id="autoPriorityToggleSheet" ${S.cfg.autoPriority ? 'checked' : ''}><span>Prioridade automática (Auto)</span></label>
+    </div>
+    <div class="wf-section">
+      <div class="wf-label">Filtros</div>
+      <input id="filterTextSheet" placeholder="Buscar na lista do dia…" value="${esc(filterState.text)}">
+      <div class="wf-filters-grid">
+        <select id="filterTypeSheet" aria-label="Filtrar por demanda"><option value="">Demanda</option>${TASK_TYPES.map(tt => `<option value="${tt.id}" ${filterState.type===tt.id?'selected':''}>${tt.n}</option>`).join('')}</select>
+        <select id="filterAreaSheet" aria-label="Filtrar por área"><option value="">Área</option>${areaOpts.map(a => `<option value="${esc(a[0])}" ${filterState.area===a[0]?'selected':''}>${esc(a[1])}</option>`).join('')}</select>
+        <select id="filterProjSheet" aria-label="Filtrar por projeto"><option value="">Projeto</option>${alive(S.projects).filter(p=>!p.archived).map(p => `<option value="${p.id}" ${filterState.proj===p.id?'selected':''}>${esc(projectOptionLabel(p))}</option>`).join('')}</select>
+      </div>
+      ${S.labels.length ? `<div class="wf-labels">${S.labels.map(l => `<button type="button" class="label-pill ${filterState.labels.includes(l.id)?'on':''}" style="--lc:${themeColor(l.color)}" data-a="toggleLabelFilter" data-id="${l.id}">${esc(l.n)}</button>`).join('')}</div>` : ''}
+      ${hasFilter ? `<button type="button" class="wf-clear-btn" data-a="clearFilters">${ico('x')} Limpar filtros</button>` : ''}
+    </div>
+  </div>`;
+  const panel = el.querySelector('.wf-sheet-panel');
+  if (panel) {
+    bindSheetDragToClose(panel, '.app-sheet-head', closeWeekFilterSheet);
+    if (prevScroll) panel.scrollTop = prevScroll;
+  }
+}
+function closeWeekFilterSheet(skipFocus) {
+  const el = document.getElementById('weekFilterSheet');
+  if (el) { el.hidden = true; el.innerHTML = ''; }
+  weekFilterSheetOpen = false;
+  syncBodySheetClass();
+  const op = weekFilterSheetOpener; weekFilterSheetOpener = null;
+  if (!skipFocus && op && op.focus && op.isConnected !== false) {
+    try {op.focus({preventScroll: true});} catch (e) {try {op.focus();} catch (e2) {}}
+  }
+}
+
+/* Trap de foco no sheet "Mais" enquanto aberto. */
 if (typeof document !== 'undefined' && document.addEventListener) {
-  document.addEventListener('input', ev => {
-    if (!ev.target || ev.target.id !== 'moreSearch') return;
-    const body = document.getElementById('moreBody');
-    if (body) body.innerHTML = moreGroupsHtml(ev.target.value);
-  }, true);
   document.addEventListener('keydown', ev => {
     if (ev.key !== 'Tab') return;
     const el = document.getElementById('moreSheet');
@@ -1355,10 +1646,7 @@ function renderBottomNav() {
   }).join('');
 }
 
-/* --- PROTEÇÃO DE EDIÇÃO ATIVA CONTRA RE-RENDERS DE SYNC (v179) ---
-   Enquanto o usuário edita título inline, subtarefa (contenteditable/sadd) ou
-   campos de formulário em #app/#focusOverlay, re-renders originados por sync
-   ou ticks em background são adiados e aplicados assim que a edição termina. */
+/* --- PROTEÇÃO DE EDIÇÃO ATIVA CONTRA RE-RENDERS DE SYNC (v179/v205) --- */
 let _pendingSyncRender = false;
 let _pendingFocusSyncRender = false;
 function isUserEditing() {
@@ -1367,7 +1655,10 @@ function isUserEditing() {
     if (document.querySelector && document.querySelector('input.inline-edit, textarea.inline-edit')) return true;
     const ae = document.activeElement;
     if (!ae || ae === document.body || ae === document.documentElement) return false;
-    const inScope = !!(ae.closest && (ae.closest('#app') || ae.closest('#focusOverlay')));
+    const inScope = !!(ae.closest && (
+      ae.closest('#app') || ae.closest('#focusOverlay') ||
+      ae.closest('#taskSheet') || ae.closest('#quickAddSheet') || ae.closest('#weekFilterSheet')
+    ));
     if (!inScope) return false;
     if (ae.isContentEditable || (ae.closest && ae.closest('[contenteditable="true"]'))) return true;
     const tag = (ae.tagName || '').toUpperCase();
@@ -1419,19 +1710,24 @@ try {
 /* --- RENDER MESTRE --- */
 function render() {
   _pendingSyncRender = false;
-  // v158 — trocar de tela devolve o acordeão ao grupo da rota.
   if (tab !== sideTogglesTab) { resetSideGroupToggles(); sideTogglesTab = tab; }
-  // v159 — qualquer render invalida o flyout do rail.
   sideFlyoutGroup = '';
   clearTimeout(sideFlyoutTimer);
   sideFlyoutTimer = null;
+  if (document.body) document.body.dataset.tab = tab;
+  const hst = document.getElementById('headerScreenTitle');
+  if (hst) {
+    const meta = TAB_META[tab];
+    hst.textContent = (tab !== 'week' && meta)
+      ? (tab === 'people' && peopleMode === 'personal' ? 'Pessoas · Pessoal' : meta.n)
+      : '';
+  }
   const gxp = globalXp();
   const info = levelInfo(gxp);
   $('#lvl').innerHTML = `Nível <b>${info.lv}</b> · ${Math.round(gxp)} XP<div class="lb"><div style="width:${info.progress*100}%"></div></div>`;
   $('#nav').innerHTML = navAreasHtml();
   const subnav = document.getElementById('subnav');
   if (subnav) {
-    // Um render novo invalida o dropdown flutuante: ele pertence à fileira antiga.
     subnav.classList.remove('nav-dropdown-open');
     subnav.classList.remove('side-flyout');
     subnav.style.left = ''; subnav.style.top = '';
@@ -1447,6 +1743,14 @@ function render() {
   renderBottomNav();
   renderTimer();
   scrollNavToActive();
+  if (taskSheetId) {
+    const tOpen = T(taskSheetId);
+    if (tOpen && !tOpen.deletedAt) renderTaskSheet(true);
+    else closeTaskSheet(true);
+  }
+  if (weekFilterSheetOpen && (!document.activeElement || document.activeElement.id !== 'filterTextSheet')) {
+    renderWeekFilterSheet(true);
+  }
 }
 
 function applyLogo() {
@@ -1566,11 +1870,12 @@ function viewWeek() {
   const prCounts = [0,1,2].map(pr => activeDayTasks.filter(t => !isDone(t) && t.pr === pr).length);
   const gxp = globalXp(); const lvlInfo = levelInfo(gxp);
 
+  const activeFilterCount = (filterState.text ? 1 : 0) + (filterState.type ? 1 : 0) + (filterState.area ? 1 : 0) + (filterState.proj ? 1 : 0) + (filterState.labels || []).length;
   const quickAddHtml = showQuickAdd ? adder(day) : '';
   const filtersHtml = showFilters ? filterBar() : '';
   const controlsRow = `<div class="week-controls-row">
     <button data-a="openQuickAdd" class="week-add-btn">${ico('plus')} Adicionar Tarefa</button>
-    <button data-a="toggleFilters" class="week-ctrl-btn${showFilters?' on':''}">${ico('search')} Filtros</button>
+    <button data-a="toggleFilters" class="week-ctrl-btn${showFilters?' on':''}">${ico('search')} Filtros${activeFilterCount ? ` (${activeFilterCount})` : ''}</button>
     <label class="auto-prio-label week-ctrl-btn"><input type="checkbox" id="autoPriorityToggle" ${S.cfg.autoPriority?'checked':''}><span>${ico('star')} Auto</span></label>
   </div>`;
 
@@ -1591,10 +1896,14 @@ function viewWeek() {
     <button data-a="weekToday" data-testid="week-today" aria-label="Voltar para esta semana" ${weekOffset===0?'disabled':''}>Hoje</button>
     <button data-a="weekNext" data-testid="week-next" aria-label="Próxima semana">Próxima →</button>
   </nav>`;
+  const daysStrip = `<div class="days">${DAYS.map((d,i) => {const a = dayTasks(i).filter(t => inWeekScope(t)); const dNum = weekDateForDay(i).getDate(); return `<button class="${i===day?'on':''}" data-testid="day-btn" aria-label="${DAYS_FULL[i]} ${dNum}" data-a="day" data-i="${i}">${d} ${dNum}${i===todayI() && weekOffset===0?'<i></i>':''}<small>${a.filter(t=>isDoneThisWeek(t)).length}/${a.length}</small></button>`;}).join('')}</div>`;
+  const weekPillHtml = weekOffset !== 0
+    ? `<div class="day-head-week-pill"><span>${weekRangeLabel}</span><button type="button" data-a="weekToday">Hoje</button></div>`
+    : '';
   const dayHead = `<section class="day-head" data-mode="${dhMode}" role="group" aria-label="Cabeçalho do dia">
     <div class="day-head-row">
       <button class="day-head-arrow day-head-arrow--prev" data-a="day" data-i="${prevDay}" aria-label="Dia anterior" title="Dia anterior">${ico('chevron-down','ico--prev')}</button>
-      <button class="day-head-cycle" data-a="dayHeadCycle" aria-expanded="${dhMode !== 'min'}" aria-label="Alternar resumo do dia">
+      <button class="day-head-cycle" data-a="dayHeadCycle" aria-expanded="${dhMode !== 'min'}" aria-label="Resumo, semana e filtros do dia">
         <span class="th-day"><span class="th-day-full">${DAYS_FULL[day]}</span><span class="th-day-min">${DAYS[day]}</span></span>
         <span class="th-date">${dayDate}</span>
         <span class="day-head-chev" aria-hidden="true">${ico('chevron-down')}</span>
@@ -1603,14 +1912,14 @@ function viewWeek() {
         <span class="dh-time">Gasto <b>${fmtMin(totalSpent)}</b> / Est. <b class="${full?'wr':''}">${fmtMin(allProg.totalWeight)}</b></span>
         <span class="pr-group" title="Prioridade (alta · média · baixa)">${prInds}</span>
       </div>
+      <button type="button" class="day-head-filter-btn${activeFilterCount ? ' has-active' : ''}" data-a="openWeekFilterSheet" aria-label="Filtros, semana e energia" title="Filtros, semana e energia">${ico('sliders')}${activeFilterCount ? `<span class="dh-filter-dot">${activeFilterCount}</span>` : ''}</button>
       <button class="day-head-arrow day-head-arrow--next" data-a="day" data-i="${nextDay}" aria-label="Próximo dia" title="Próximo dia">${ico('chevron-down','ico--next')}</button>
     </div>
-    <div class="day-head-lvl"><span class="lvl-ind">Nv ${lvlInfo.lv} · ${Math.round(gxp)} XP</span></div>
+    ${weekPillHtml}
+    ${daysStrip}
     <div class="day-head-bar${(typeof window !== 'undefined' && Date.now() < (window.__barSurgeUntil || 0)) ? ' is-surging' : ''}">${bar(allProg.pct, '', '')}</div>
     <div class="day-head-extra">
       ${weekNav}
-      <div class="days">${DAYS.map((d,i) => {const a = dayTasks(i).filter(t => inWeekScope(t)); const dNum = weekDateForDay(i).getDate(); return `<button class="${i===day?'on':''}" data-testid="day-btn" aria-label="${DAYS_FULL[i]} ${dNum}" data-a="day" data-i="${i}">${d} ${dNum}${i===todayI() && weekOffset===0?'<i></i>':''}<small>${a.filter(t=>isDoneThisWeek(t)).length}/${a.length}</small></button>`;}).join('')}</div>
-      ${nextCard}
       ${quickAddHtml}
       <div class="day-head-toggles">
         <button class="energy-toggle" data-a="toggleEnergy" aria-expanded="${!energyCollapsed}" title="Mostrar/ocultar níveis de energia">
@@ -1627,6 +1936,7 @@ function viewWeek() {
 
   // Controles: Adicionar (primário) + Filtros + Auto (secundários), na mesma linha
   return `${dayHead}
+    ${nextCard}
     ${reviewHintHTML()}
     <div class="tasks-header">
       <h3 style="margin:0">Tarefas <span class="count" id="taskCount"></span></h3>
@@ -1642,20 +1952,15 @@ function viewWeek() {
 function adder(d) {
   const dd = d ?? '';
   const showClose = d !== null && d !== undefined && d !== '';
-  return `<div style="margin-bottom:12px; background:var(--s1); padding:10px; border-radius:12px; border:1px solid var(--bd);">
+  return `<div class="quick-add-box" style="margin-bottom:12px; background:var(--s1); padding:10px; border-radius:12px; border:1px solid var(--bd);">
     <div class="add">
       <input id="qa" data-d="${dd}" placeholder="Nova tarefa rápida… (ex: ~30 !a #proj @14:30)">
       <button data-a="qa" data-d="${dd}" aria-label="Adicionar tarefa">${ico('plus')}</button>
       ${showClose ? `<button data-a="toggleQuickAdd" title="Fechar" aria-label="Fechar" style="background:transparent; border-color:transparent; color:var(--mu); width:auto; padding:0 8px;">${ico('x')}</button>` : ''}
     </div>
-    <details><summary style="font-size:11px;opacity:0.8">${ico('sparkle')} Dica: atalhos, várias tarefas e IA</summary>
-      <div style="font-size:11.5px;color:var(--mu);padding:8px;background:var(--s2);border-radius:8px;margin-top:4px;margin-bottom:8px;line-height:1.5">
-        <b>!a</b>, <b>!m</b>, <b>!b</b> → Prioridade (Alta, Média, Baixa)<br>
-        <b>~30</b> → Estimativa de tempo (minutos)<br>
-        <b>#projeto</b> → Associa a um projeto ativo<br>
-        <b>@14:30</b> → Define horário do compromisso
-      </div>
-      <textarea id="bulk" rows="3" placeholder="Adicionar várias (uma por linha):\nTarefa 1\nTarefa 2 ~45 !a"></textarea>
+    <details><summary style="font-size:11px;opacity:0.8">${ico('sparkle')} Várias tarefas, atalhos ou IA</summary>
+      <div class="qa-hint-line"><code>~30</code> min · <code>!a/!m/!b</code> prio · <code>#proj</code> · <code>@14:30</code></div>
+      <textarea id="bulk" rows="3" placeholder="Uma tarefa por linha:\nTarefa 1\nTarefa 2 ~45 !a"></textarea>
       <button data-a="bulk" data-d="${dd}" style="width:100%;margin-top:4px">Criar várias</button>
       <button data-a="openAiPaste" data-d="${dd}" style="width:100%;margin-top:4px">${ico('sparkle')} Colar bloco da IA</button>
     </details>
@@ -1750,7 +2055,6 @@ function renderFilteredTasks() {
   // "Concluídas" lista o que está concluído e não foi limpo — inclusive semanas
   // anteriores (é o histórico do board). Os números usam `plan`/inWeekScope.
   const doneTasks = list.filter(t => isDone(t) && !isClearedFromDone(t) && isRecentCompletion(t));
-  const compact = getTaskCompactMode();
   const sectionsCollapsed = S.cfg.sectionsCollapsed || {};
 
   /* ETAPA 1: atrasadas = pendentes com data real ANTES de hoje. Aparecem como
@@ -1781,8 +2085,6 @@ function renderFilteredTasks() {
     const meta = sectionMeta(section);
     const collapsed = !!sectionsCollapsed[section];
     const pend = pendingItems.length;
-    // Barra da seção na lista reflete o estado persistente (`isDone`); as métricas
-    // da semana continuam com `isDoneThisWeek` no summary/dashboard.
     const prog = sectionProgress(allItems, isDone);
 
     let ordered;
@@ -1818,7 +2120,11 @@ function renderFilteredTasks() {
     const doneCollapsed = S.cfg.sectionsCollapsed?.done ?? true;
     const doneGroupCounts = {today:0, week:0, last:0};
     doneTasks.forEach(t => {const k = doneGroupKey(t); if (doneGroupCounts[k] != null) doneGroupCounts[k]++;});
-    const doneSummary = `Hoje ${doneGroupCounts.today} · Esta semana ${doneGroupCounts.week} · Semana passada ${doneGroupCounts.last}`;
+    const doneSummary = [
+      doneGroupCounts.today ? `Hoje ${doneGroupCounts.today}` : '',
+      doneGroupCounts.week ? `Esta semana ${doneGroupCounts.week}` : '',
+      doneGroupCounts.last ? `Semana passada ${doneGroupCounts.last}` : ''
+    ].filter(Boolean).join(' · ');
     const doneGroups = [
       {id:'today', label:'Hoje'},
       {id:'week', label:'Esta semana'},
@@ -1837,7 +2143,7 @@ function renderFilteredTasks() {
         <div class="section-header-title">
           <span style="color:var(--ok);font-size:14px">✓</span>
           <b style="color:var(--tx)">Concluídas <span class="done-count">(${doneTasks.length})</span></b>
-          <span class="done-summary">${doneSummary}</span>
+          ${doneSummary ? `<span class="done-summary">${doneSummary}</span>` : ''}
         </div>
         <div class="section-header-right">
           <button data-a="clrDone" title="Ocultar concluídas da lista" style="padding:3px 9px;font-size:11px;background:transparent;border:1px solid var(--bd);border-radius:6px;color:var(--mu);cursor:pointer">Limpar concluídas</button>
@@ -1858,13 +2164,18 @@ function renderFilteredTasks() {
 
 function refreshTaskList() {const el = document.getElementById('taskList'); if (el) el.innerHTML = renderFilteredTasks();}
 
-/* --- ATUALIZAÇÕES PARCIAIS DO CARD (foco e performance) --- */
-// Troca só a lista de subtarefas do card (sem recriar #app), mantendo o input
-// de adição vivo. Para cards ainda sem .subs, insere a lista depois da barra.
+/* --- ATUALIZAÇÕES PARCIAIS DO CARD (foco, performance e #taskSheet) --- */
 function refreshTaskSubs(taskId) {
   const t = T(taskId);
+  if (!t) return false;
+  let updatedSheet = false;
+  if (typeof taskSheetId !== 'undefined' && taskSheetId === taskId) {
+    const sheetSubs = document.querySelector('#taskSheet .subs');
+    if (sheetSubs) { sheetSubs.outerHTML = renderSubs(t); updatedSheet = true; }
+    else if (typeof renderTaskSheet === 'function') { renderTaskSheet(true); updatedSheet = true; }
+  }
   const card = document.querySelector(`[data-card="${taskId}"]`);
-  if (!t || !card) return false;
+  if (!card) return updatedSheet;
   const oldBadge = card.querySelector(':scope > .subs-badge');
   const subsEl = card.querySelector('.subs');
   if (subsEl) {
@@ -1874,16 +2185,14 @@ function refreshTaskSubs(taskId) {
     const toolbar = card.querySelector(':scope > .card-toolbar');
     if (queueBody) {
       const acts = queueBody.querySelector('.acts');
-      if (!acts) return false;
+      if (!acts) return updatedSheet;
       acts.insertAdjacentHTML('beforebegin', renderSubs(t));
     } else if (toolbar) {
       toolbar.insertAdjacentHTML('afterend', renderSubs(t));
     } else {
-      return false;
+      return updatedSheet;
     }
   }
-  // Havia um badge "n/m subs" no lugar da lista (subtarefas recolhidas);
-  // com a lista recém-inserida ele ficaria duplicado.
   if (oldBadge && oldBadge.isConnected) oldBadge.remove();
   const actives = activeSubs(t); const done = actives.filter(s => s.d).length;
   const qCount = card.querySelector('.queue-subcount');
@@ -1891,11 +2200,17 @@ function refreshTaskSubs(taskId) {
   return true;
 }
 
-// Re-renderiza apenas um card da view atual (Semana ou Fila).
+// Re-renderiza apenas um card da view atual (Semana ou Fila) e sincroniza o #taskSheet.
 function refreshTaskCard(taskId) {
   const t = T(taskId);
+  if (!t) return false;
+  let updatedSheet = false;
+  if (typeof taskSheetId !== 'undefined' && taskSheetId === taskId && typeof renderTaskSheet === 'function') {
+    renderTaskSheet(true);
+    updatedSheet = true;
+  }
   const el = document.querySelector(`[data-card="${taskId}"]`);
-  if (!t || !el) return false;
+  if (!el) return updatedSheet;
   const score = isDone(t) ? null : (S.cfg.autoPriority ? computeTaskScore(t, buildCtx()) : null);
   el.outerHTML = tab === 'q'
     ? cardQueue(t)
@@ -1908,7 +2223,8 @@ function refreshTaskCard(taskId) {
 function focusSubAddInput(taskId) {
   setTimeout(() => {
     const inFocus = typeof focusTaskId !== 'undefined' && focusTaskId === taskId && document.getElementById('focusOverlay');
-    let inp = document.querySelector(inFocus ? '#focusOverlay [data-a="sadd"]' : `[data-card="${taskId}"] [data-a="sadd"]`);
+    const inSheet = typeof taskSheetId !== 'undefined' && taskSheetId === taskId && document.getElementById('taskSheet') && !document.getElementById('taskSheet').hidden;
+    let inp = document.querySelector(inFocus ? '#focusOverlay [data-a="sadd"]' : inSheet ? `#taskSheet [data-a="sadd"][data-id="${taskId}"]` : `[data-card="${taskId}"] [data-a="sadd"]`);
     if (!inp) inp = document.querySelector(`[data-a="sadd"][data-id="${taskId}"]`);
     if (!inp) return;
     try { inp.focus({preventScroll:true}); } catch (e) { inp.focus(); }
@@ -1962,15 +2278,18 @@ function cardTaskCompact(t, score) {
   const isSelected = selectedTaskId === t.id;
   const doneNow = isDone(t);
   const linkedGoals = (typeof taskGoals === 'function') ? taskGoals(t.id) : [];
+  const timeHtml = (spent > 0 || runningThis)
+    ? `<span><span data-live-spent="${t.id}">${fmtMin(spent)}</span>${t.est?'/'+fmtMin(t.est):''}</span>`
+    : (t.est ? `<span>${fmtMin(t.est)}</span>` : '');
   return `<div class="card compact ${doneNow?'done':''} ${t.next?'next-card-in':''} ${isSelected?'selected':''} ${runningThis?'timer-on':''}" style="--c:${borderColor}" data-card="${t.id}" data-a="expandTask" data-id="${t.id}">
-    <div class="row" style="align-items:center; width:100%;">
+    <div class="row">
       <button class="chk" data-a="tog" data-id="${t.id}" data-testid="task-toggle" aria-label="${doneNow?'Reabrir tarefa':'Concluir tarefa'}" aria-pressed="${doneNow}" title="${doneNow?'Reabrir':'Concluir'}">${doneNow?'✓':''}</button>
       <div class="ti">
         <div class="compact-tt">${t.time?`<span style="color:var(--wr)">${ico('clock')} ${esc(t.time)} </span>`:''}${esc(t.t)}</div>
         <div class="compact-meta">
           ${prMark(t.pr)}
-          <span><span data-live-spent="${t.id}">${fmtMin(spent)}</span>${t.est?'/'+fmtMin(t.est):''}</span>${(typeof dueStatus==='function' && dueStatus(t)) ? `<span class="tag due-badge due-${dueStatus(t).k}" data-testid="due-badge">${esc(dueStatus(t).label)}</span>` : ''}
-          ${subsTotal?`<span>· ${subsDone}/${subsTotal} sub</span>`:''}
+          ${timeHtml}${(typeof dueStatus==='function' && dueStatus(t)) ? `<span class="tag due-badge due-${dueStatus(t).k}" data-testid="due-badge">${esc(dueStatus(t).label)}</span>` : ''}
+          ${subsTotal?`<span>${subsDone}/${subsTotal} sub</span>`:''}
           ${linkedGoals.length ? `<span class="tag tag-goal" title="${esc(linkedGoals.map(g => g.t).join(', '))}">${ico('target')} ${esc(linkedGoals[0].t)}</span>` : ''}
           ${!doneNow ? taskRecurrenceBadge(t) : ''}
           ${isQuick?`<span style="color:var(--mu)">${ico('bolt')}</span>`:''}
@@ -2053,82 +2372,11 @@ function cardRepeatMenuHtml(t) {
   </details>`;
 }
 
-function cardTask(t, score) {
-  const skillObjs = (t.skills || []).map(id => S.skills.find(s => s.id === id)).filter(Boolean);
-  const borderColor = themeColor(t.color || (skillObjs[0]?.color) || areaColor(t.area));
-  const type = TASK_TYPES.find(x => x.id === t.type); const proj = S.projects.find(p => p.id === t.proj);
-  const spent = liveTaskMinutes(t); const pctT = t.est ? Math.min(100, Math.round(spent / t.est * 100)) : 0;
-  const subsTotal = activeSubs(t).length;
-  const timerOnTask = !!(S.timer && S.timer.taskId === t.id);
-  const timerPaused = timerOnTask && !!S.timer.paused;
-  const isQuick = t.est && t.est <= 10;
-  const labels = (t.labels||[]).map(lid => S.labels.find(l => l.id === lid)).filter(Boolean);
-  const stuck = isStuck(t); const urgentStuck = isUrgentStuck(t); const over = isOverEstimate(t);
+/* v205 — formulário de detalhes compartilhado entre Hoje, Fila e #taskSheet. */
+function taskDetailsHtml(t) {
   const k = f => `tasks:${t.id}:${f}`;
-  const isSelected = selectedTaskId === t.id;
-  const doneNow = isDone(t);
-  const dueInfo = (typeof dueStatus === 'function') ? dueStatus(t) : null;
   const linkedGoals = (typeof taskGoals === 'function') ? taskGoals(t.id) : [];
-  // Estado 2 (comprimido): subs recolhidas pelo cabeçalho "Fases"; o card
-  // continua expandido (barra de ações visível), mas sem a lista e sem detalhes.
-  const subsCollapsedNow = subsTotal > 0 && subsCollapsed.has(t.id);
-  const scoreTip = score != null ? scoreBreakdown(t, buildCtx()) : '';
-  // Sinalizadores aparecem na toolbar (desktop) e, no mobile, junto da linha
-  // de labels para não gastar uma faixa vertical só com a pontuação.
-  const flagsHtml = `${stuck ? `<span class="postpone-badge ${urgentStuck?'urgent':'stuck'}">${ico('repeat')} ${t.postponedCount}x</span>` : ''}${over ? `<span class="parkinson-badge">${ico('timer')} 2×</span>` : ''}${score != null ? `<span class="score-badge ${scoreClass(score)}" title="${esc(scoreTip)}">${score}</span>` : ''}`;
-
-  return `<div class="card ${doneNow?'done':''} ${t.next?'next-card-in':''} ${isSelected?'selected':''} ${timerOnTask?'timer-on':''}" style="--c:${borderColor}" data-card="${t.id}">
-    <div class="row task-header" data-a="expandTask" data-id="${t.id}">
-      <button class="chk" data-a="tog" data-id="${t.id}" data-testid="task-toggle" aria-label="${doneNow?'Reabrir tarefa':'Concluir tarefa'}" aria-pressed="${doneNow}" title="${doneNow?'Reabrir':'Concluir'}">${doneNow?'✓':''}</button>
-      <div class="ti" data-a="expandTask" data-id="${t.id}" style="cursor:pointer;">
-        <div class="tt">${type ? `<span class="type-icon ${type.id}" title="${esc(taskTypeOption(type))}" aria-hidden="true">${ico(TASK_TYPE_ICON[type.id] || 'flag')}</span>` : ''}<span class="tt-title-text">${esc(t.t)}</span><button type="button" class="tt-edit" data-a="editInline" data-kind="title" data-id="${t.id}" title="Editar título" aria-label="Editar título">${ico('edit')}</button>${isQuick ? `<span class="quick-ind">${ico('bolt')}</span>` : ''}${t.time ? `<span class="tag" style="color:var(--wr)">${ico('clock')} ${esc(t.time)}</span>` : ''}</div>
-        ${t.desc ? `<div class="tdesc">${esc(t.desc)}</div>` : ''}
-        <div class="meta">${prMark(t.pr)}${PR[t.pr]}<span class="tag tag-area" style="--c:${areaColor(t.area)}">${esc(areaLabel(t.area))}</span>${flagsHtml ? `<span class="task-flags task-flags--inline">${flagsHtml}</span>` : ''}${skillObjs.map(s => `<span class="tag tag-skill" style="--c:${themeColor(s.color)}">${esc(s.n)}</span>`).join('')}${proj ? `<span class="tag">${esc(proj.n)}</span>` : ''}${linkedGoals.length ? `<span class="tag tag-goal" title="Meta vinculada: ${esc(linkedGoals.map(g => g.t).join(', '))}">${ico('target')} ${esc(linkedGoals[0].t)}${linkedGoals.length > 1 ? ' +' + (linkedGoals.length - 1) : ''}</span>` : ''}${dueInfo ? `<span class="tag due-badge due-${dueInfo.k}" data-testid="due-badge">${esc(dueInfo.label)}</span>` : ''}${!doneNow ? taskRecurrenceBadge(t) : ''}${t.next ? `<span class="tag" style="color:var(--ac)">${ico('star', 'ico--on')}</span>` : ''}${labels.slice(0,4).map(l => `<span class="label-pill" style="--lc:${themeColor(l.color)}">${esc(l.n)}</span>`).join('')}${labels.length>4 ? `<span class="label-pill">+${labels.length-4}</span>` : ''}</div>
-      </div>
-      <div class="tm" data-a="expandTask" data-id="${t.id}" style="cursor:pointer;">
-        <div class="tm-time"><b data-live-spent="${t.id}">${fmtMin(spent)}</b><span class="tm-sep">/</span><button type="button" class="tm-est" data-a="editInline" data-kind="est" data-id="${t.id}" title="Editar tempo estimado" aria-label="Editar tempo estimado">${t.est ? fmtMin(t.est) : '—'}</button><button type="button" class="tm-chev" data-a="collapseCard" data-id="${t.id}" title="Recolher tarefa" aria-label="Recolher tarefa">${ico('chevron-up')}</button></div>
-        <div class="mini"><div data-live-bar="${t.id}" style="width:${pctT}%;--bar-span:${pctT>0?(10000/pctT).toFixed(2):100}%"></div></div>
-      </div>
-    </div>
-
-    <div class="card-toolbar">
-      ${flagsHtml ? `<div class="task-flags">${flagsHtml}</div>` : ''}
-      <div class="acts">
-      <div class="timer-segmented-bar">
-        <div class="act-group act-play">
-          ${timerOnTask
-            ? `<button data-a="toggleTimerPause" class="act-main" style="background:var(--bu)" title="${timerPaused?'Retomar timer':'Pausar timer'}" aria-label="${timerPaused?'Retomar timer':'Pausar timer'}">${ico(timerPaused?'play':'pause')}</button>`
-            : `<button data-a="startTimer" data-id="${t.id}" class="act-main" ${S.timer?'disabled':''} title="Iniciar timer" aria-label="Iniciar timer">${ico('play')}</button>`}
-          <button data-a="focusMode" data-id="${t.id}" class="act-icon" title="Modo foco" aria-label="Modo foco">${ico('focus')}</button>
-        </div>
-        <div class="time-stepper" role="group" aria-label="Ajustar tempo">
-          <button data-a="log" data-id="${t.id}" data-m="-5" title="Menos 5 minutos">−5m</button>
-          <span class="time-stepper-value" title="Gasto / estimado"><span data-live-spent="${t.id}">${fmtMin(spent)}</span>${t.est?'/'+fmtMin(t.est):''}</span>
-          <button data-a="log" data-id="${t.id}" data-m="5" title="Mais 5 minutos">+5m</button>
-        </div>
-        <select class="postpone-sel" data-a="postpone" data-id="${t.id}" data-testid="task-postpone" aria-label="Adiar tarefa"><option value="">→ adiar</option><option value="1">amanhã</option><option value="7">+7d</option><option value="custom">data específica…</option><option value="queue">fila</option></select>
-      </div>
-      ${cardCopyMenuHtml(t, isoForWeekday(day, viewRefDate()))}
-      <button data-a="setnext" data-id="${t.id}" title="Próxima tarefa" aria-label="Próxima tarefa">${ico('star', t.next ? 'ico--on' : '')}</button>
-      <button data-a="del" data-id="${t.id}" class="act-del" data-testid="task-delete" title="Excluir tarefa" aria-label="Excluir tarefa">${ico('trash')}</button>
-      <details class="act-menu task-more-menu">
-        <summary title="Mais ações" aria-label="Mais ações">${ico('more')}</summary>
-        <div class="act-menu-panel">
-          <button data-a="moveUp" data-id="${t.id}" title="Subir">${ico('arrow-up')} Subir</button>
-          <button data-a="moveDown" data-id="${t.id}" title="Descer">${ico('arrow-down')} Descer</button>
-          ${doneNow ? `<button data-a="openWorkLog" data-id="${t.id}" title="Registrar/editar resumo do trabalho">${ico('edit')} Resumo</button>` : ''}
-          ${timerOnTask ? `<button data-a="stopTimer" data-id="${t.id}" title="Parar timer">${ico('stop')} Parar timer</button>` : ''}
-          <button data-a="openTaskDetails" data-id="${t.id}">${ico('edit')} Editar detalhes</button>
-          ${cardRepeatMenuHtml(t)}
-          <button data-a="collapseCard" data-id="${t.id}" title="Recolher tarefa">${ico('chevron-up')} Recolher</button>
-        </div>
-      </details>
-      </div>
-    </div>
-
-    ${renderSubs(t)}
-
-    ${subsCollapsedNow ? '' : `<details data-eid="${t.id}" class="task-details-panel" ${openEdits.has(t.id)?'open':''}>
+  return `<details data-eid="${t.id}" class="task-details-panel" ${openEdits.has(t.id)?'open':''}>
       <summary>Editar detalhes${linkedGoals.length ? ` <span class="det-goal-dot" title="${esc(linkedGoals.map(g => g.t).join(', '))}">${ico('target')} ${linkedGoals.length}</span>` : ''}</summary>
       <div class="task-details-body">
         <div class="task-det-grid task-det-grid--3">
@@ -2167,8 +2415,79 @@ function cardTask(t, score) {
           </div>
         </details>
       </div>
-    </details>
-      ${aiContextDetailsHtml(t)}`}
+    </details>`;
+}
+
+function cardTask(t, score) {
+  const skillObjs = (t.skills || []).map(id => S.skills.find(s => s.id === id)).filter(Boolean);
+  const borderColor = themeColor(t.color || (skillObjs[0]?.color) || areaColor(t.area));
+  const type = TASK_TYPES.find(x => x.id === t.type); const proj = S.projects.find(p => p.id === t.proj);
+  const spent = liveTaskMinutes(t); const pctT = t.est ? Math.min(100, Math.round(spent / t.est * 100)) : 0;
+  const subsTotal = activeSubs(t).length;
+  const timerOnTask = !!(S.timer && S.timer.taskId === t.id);
+  const timerPaused = timerOnTask && !!S.timer.paused;
+  const isQuick = t.est && t.est <= 10;
+  const labels = (t.labels||[]).map(lid => S.labels.find(l => l.id === lid)).filter(Boolean);
+  const stuck = isStuck(t); const urgentStuck = isUrgentStuck(t); const over = isOverEstimate(t);
+  const isSelected = selectedTaskId === t.id;
+  const doneNow = isDone(t);
+  const dueInfo = (typeof dueStatus === 'function') ? dueStatus(t) : null;
+  const linkedGoals = (typeof taskGoals === 'function') ? taskGoals(t.id) : [];
+  const subsCollapsedNow = subsTotal > 0 && subsCollapsed.has(t.id);
+  const scoreTip = score != null ? scoreBreakdown(t, buildCtx()) : '';
+  // v205: oculta pontuação crua (10000) da face do card; explicação permanece no hover da prioridade.
+  const flagsHtml = `${stuck ? `<span class="postpone-badge ${urgentStuck?'urgent':'stuck'}">${ico('repeat')} ${t.postponedCount}x</span>` : ''}${over ? `<span class="parkinson-badge">${ico('timer')} 2×</span>` : ''}`;
+
+  return `<div class="card ${doneNow?'done':''} ${t.next?'next-card-in':''} ${isSelected?'selected':''} ${timerOnTask?'timer-on':''}" style="--c:${borderColor}" data-card="${t.id}">
+    <div class="row task-header" data-a="expandTask" data-id="${t.id}">
+      <button class="chk" data-a="tog" data-id="${t.id}" data-testid="task-toggle" aria-label="${doneNow?'Reabrir tarefa':'Concluir tarefa'}" aria-pressed="${doneNow}" title="${doneNow?'Reabrir':'Concluir'}">${doneNow?'✓':''}</button>
+      <div class="ti" data-a="expandTask" data-id="${t.id}" style="cursor:pointer;">
+        <div class="tt">${type ? `<span class="type-icon ${type.id}" title="${esc(taskTypeOption(type))}" aria-hidden="true">${ico(TASK_TYPE_ICON[type.id] || 'flag')}</span>` : ''}<span class="tt-title-text">${esc(t.t)}</span><button type="button" class="tt-edit" data-a="editInline" data-kind="title" data-id="${t.id}" title="Editar título" aria-label="Editar título">${ico('edit')}</button>${isQuick ? `<span class="quick-ind">${ico('bolt')}</span>` : ''}${t.time ? `<span class="tag" style="color:var(--wr)">${ico('clock')} ${esc(t.time)}</span>` : ''}</div>
+        ${t.desc ? `<div class="tdesc">${esc(t.desc)}</div>` : ''}
+        <div class="meta"><span class="pr-wrap"${scoreTip ? ` title="${esc(scoreTip)}"` : ''}>${prMark(t.pr)}${PR[t.pr]}</span><span class="tag tag-area" style="--c:${areaColor(t.area)}">${esc(areaLabel(t.area))}</span>${flagsHtml ? `<span class="task-flags task-flags--inline">${flagsHtml}</span>` : ''}${skillObjs.map(s => `<span class="tag tag-skill" style="--c:${themeColor(s.color)}">${esc(s.n)}</span>`).join('')}${proj ? `<span class="tag">${esc(proj.n)}</span>` : ''}${linkedGoals.length ? `<span class="tag tag-goal" title="Meta vinculada: ${esc(linkedGoals.map(g => g.t).join(', '))}">${ico('target')} ${esc(linkedGoals[0].t)}${linkedGoals.length > 1 ? ' +' + (linkedGoals.length - 1) : ''}</span>` : ''}${dueInfo ? `<span class="tag due-badge due-${dueInfo.k}" data-testid="due-badge">${esc(dueInfo.label)}</span>` : ''}${!doneNow ? taskRecurrenceBadge(t) : ''}${t.next ? `<span class="tag" style="color:var(--ac)">${ico('star', 'ico--on')}</span>` : ''}${labels.slice(0,4).map(l => `<span class="label-pill" style="--lc:${themeColor(l.color)}">${esc(l.n)}</span>`).join('')}${labels.length>4 ? `<span class="label-pill">+${labels.length-4}</span>` : ''}</div>
+      </div>
+      <div class="tm" data-a="expandTask" data-id="${t.id}" style="cursor:pointer;">
+        <div class="tm-time"><b data-live-spent="${t.id}">${fmtMin(spent)}</b><span class="tm-sep">/</span><button type="button" class="tm-est" data-a="editInline" data-kind="est" data-id="${t.id}" title="Editar tempo estimado" aria-label="Editar tempo estimado">${t.est ? fmtMin(t.est) : '—'}</button><button type="button" class="tm-chev" data-a="collapseCard" data-id="${t.id}" title="Recolher tarefa" aria-label="Recolher tarefa">${ico('chevron-up')}</button></div>
+        <div class="mini"><div data-live-bar="${t.id}" style="width:${pctT}%;--bar-span:${pctT>0?(10000/pctT).toFixed(2):100}%"></div></div>
+      </div>
+    </div>
+
+    <div class="card-toolbar">
+      ${flagsHtml ? `<div class="task-flags">${flagsHtml}</div>` : ''}
+      <div class="acts">
+      <div class="timer-segmented-bar">
+        <div class="act-group act-play">
+          ${timerOnTask
+            ? `<button data-a="toggleTimerPause" class="act-main" style="background:var(--bu)" title="${timerPaused?'Retomar timer':'Pausar timer'}" aria-label="${timerPaused?'Retomar timer':'Pausar timer'}">${ico(timerPaused?'play':'pause')}</button>`
+            : `<button data-a="startTimer" data-id="${t.id}" class="act-main" ${S.timer?'disabled':''} title="Iniciar timer" aria-label="Iniciar timer">${ico('play')}</button>`}
+          <button data-a="focusMode" data-id="${t.id}" class="act-icon" title="Modo foco" aria-label="Modo foco">${ico('focus')}</button>
+        </div>
+        <div class="time-stepper" role="group" aria-label="Ajustar tempo">
+          <button data-a="log" data-id="${t.id}" data-m="-5" title="Menos 5 minutos">−5m</button>
+          <button data-a="log" data-id="${t.id}" data-m="5" title="Mais 5 minutos">+5m</button>
+        </div>
+        <select class="postpone-sel" data-a="postpone" data-id="${t.id}" data-testid="task-postpone" aria-label="Adiar tarefa"><option value="">→ adiar</option><option value="1">amanhã</option><option value="7">+7d</option><option value="custom">data específica…</option><option value="queue">fila</option></select>
+      </div>
+      ${cardCopyMenuHtml(t, isoForWeekday(day, viewRefDate()))}
+      <button data-a="setnext" data-id="${t.id}" title="Próxima tarefa" aria-label="Próxima tarefa">${ico('star', t.next ? 'ico--on' : '')}</button>
+      <button data-a="del" data-id="${t.id}" class="act-del" data-testid="task-delete" title="Excluir tarefa" aria-label="Excluir tarefa">${ico('trash')}</button>
+      <details class="act-menu task-more-menu">
+        <summary title="Mais ações" aria-label="Mais ações">${ico('more')}</summary>
+        <div class="act-menu-panel">
+          <button data-a="moveUp" data-id="${t.id}" title="Subir">${ico('arrow-up')} Subir</button>
+          <button data-a="moveDown" data-id="${t.id}" title="Descer">${ico('arrow-down')} Descer</button>
+          ${doneNow ? `<button data-a="openWorkLog" data-id="${t.id}" title="Registrar/editar resumo do trabalho">${ico('edit')} Resumo</button>` : ''}
+          ${timerOnTask ? `<button data-a="stopTimer" data-id="${t.id}" title="Parar timer">${ico('stop')} Parar timer</button>` : ''}
+          ${subsCollapsedNow ? `<button data-a="openTaskDetails" data-id="${t.id}">${ico('edit')} Editar detalhes</button>` : ''}
+          ${cardRepeatMenuHtml(t)}
+        </div>
+      </details>
+      </div>
+    </div>
+
+    ${renderSubs(t)}
+
+    ${subsCollapsedNow ? '' : `${taskDetailsHtml(t)}${aiContextDetailsHtml(t)}`}
   </div>`;
 }
 
@@ -2192,7 +2511,6 @@ function taskAreaOptions(t) {
   const active = getAreas();
   const activeIds = active.map(a => a.id);
   const opts = active.map(a => [a.id, a.n]);
-  // Se a tarefa usa uma área arquivada, inclui como opção extra (para não "perder" o valor no select)
   if (t.area && !activeIds.includes(t.area)) {
     const all = (S.areas||[]).find(a => a.id === t.area);
     opts.push([t.area, (all?.n || t.area) + ' (arquivada)']);
@@ -2218,8 +2536,6 @@ function renderSubs(t) {
   const subsDone = actives.filter(s => s.d).length;
   const subsTotal = actives.length;
   const subPct = subsTotal ? Math.round(subsDone / subsTotal * 100) : 0;
-  // Estado 3 (completo) é o padrão ao expandir o card. Clicar no cabeçalho
-  // "Fases" recolhe para o estado 2: só a contagem, sem lista/adição/detalhes.
   const collapsed = subsTotal > 0 && subsCollapsed.has(t.id);
   const showAll = subsShowAll.has(t.id) || subsTotal <= SUBS_VISIBLE_LIMIT;
   const visibleSubs = collapsed ? [] : (showAll ? actives : actives.slice(0, SUBS_VISIBLE_LIMIT));
@@ -2262,10 +2578,10 @@ function viewQueue() {
   const queueAll = dayTasks(null);
   const queueTasks = queueAll.filter(t => !isDone(t));
   const queueDone = queueAll.filter(t => isDone(t));
-  return `<div class="msg" style="margin-bottom:12px">Registre ideias e tarefas rapidamente, sem precisar de data.</div>${adder(null)}
+  return `<div class="queue-inline-adder">${adder(null)}</div>
   <div class="queue-ai-bar">
-    <button type="button" class="queue-ai-btn" data-a="copyAiPrompt" title="Copia um prompt pronto; troque o Tema: no seu AI">${ico('sparkle')} Copiar prompt para IA</button>
-    <span class="msg">Crie uma tarefa sobre qualquer tema e cole o bloco de volta na barra acima.</span>
+    <button type="button" class="queue-ai-btn" data-a="copyAiPrompt" title="Copia um prompt pronto; troque o Tema: no seu AI">${ico('sparkle')} Prompt IA</button>
+    <button type="button" class="queue-ai-btn" data-a="openAiPaste" data-d="" title="Colar bloco gerado por IA">${ico('paste')} Colar da IA</button>
   </div>
   ${taskClipBarHtml('')}
   <div id="queueList">
@@ -2284,7 +2600,7 @@ function cardQueue(t) {
   const _as = activeSubs(t); const subsTotal = _as.length; const subsDone = _as.filter(s => s.d).length;
 
   let html = `<div class="card ${isExpanded?'':'compact'} queue-card ${isSelected?'selected':''}" style="--c:${borderColor}" data-card="${t.id}" data-a="toggleQueueCard" data-id="${t.id}">
-    <div class="row" style="align-items:center;cursor:pointer;flex:1;min-width:0">
+    <div class="row" style="cursor:pointer;flex:1;min-width:0">
       <button class="chk" data-a="tog" data-id="${t.id}" aria-label="${isDone(t)?'Reabrir tarefa':'Concluir tarefa'}">${isDone(t)?'✓':''}</button>
       <div class="ti" style="min-width:0">
         <div class="tt">${esc(t.t)}</div>
@@ -2306,7 +2622,7 @@ function cardQueue(t) {
       <div class="queue-schedule">
         <span class="queue-schedule-label">Agendar para:</span>
         <div class="queue-days">
-          ${DAYS.map((d,i) => `<button data-a="cp" data-id="${t.id}" data-i="${i}" title="Duplicar para ${d}">${d}</button>`).join('')}
+          ${DAYS.map((d,i) => `<button data-a="moveToDay" data-id="${t.id}" data-i="${i}" title="Agendar para ${DAYS_FULL[i]}">${d}</button>`).join('')}
           <button data-a="cp" data-id="${t.id}" data-i="q" class="queue-dup" title="Duplicar na Fila">${ico('copy')} Duplicar</button>
         </div>
         <div class="queue-copy">
@@ -2327,20 +2643,7 @@ function cardQueue(t) {
         <button data-a="del" data-id="${t.id}" style="margin-left:auto;background:transparent;border:1px solid var(--bd)">${ico('trash')} Excluir</button>
       </div>
 
-      <details data-eid="${t.id}" ${openEdits.has(t.id)?'open':''} style="margin-top:12px">
-        <summary>Edição completa (Metadados)</summary>
-        <div class="form">
-          <label class="full">Título${inp(k('t'), t.t)}</label>
-          <label>Prioridade<select data-p="${esc(k('pr'))}">${selOptions(PR.map((x,i)=>[i,x]), t.pr)}</select></label>
-          <label class="full" title="Energia e tipo de esforço; entra no score automático">Demanda<select data-p="${esc(k('type'))}">${selOptions([['','—'],...TASK_TYPES.map(x=>[x.id,taskTypeOption(x)])], t.type)}</select></label>
-          <label>Área<select data-p="${esc(k('area'))}">${selOptions(taskAreaOptions(t), t.area)}</select></label>
-          <label>Projeto<select data-p="${esc(k('proj'))}">${selOptions(taskProjectOptions(t), t.proj)}</select></label>
-          <label>Estimativa<input type="number" data-p="${esc(k('est'))}" value="${t.est||0}"></label>
-          <label class="full">Habilidades<div class="pill-stack">${alive(S.skills).filter(s=>!s.archived).map(s => `<label><input type="checkbox" data-skill-task="${t.id}" data-skill-id="${s.id}" ${(t.skills||[]).includes(s.id)?'checked':''}><span style="--pc:${s.color}">${esc(s.n)}</span></label>`).join('')}</div></label>
-          <label class="full" title="Contexto e filtros; não define a energia da tarefa">Labels<div class="pill-stack">${S.labels.map(l => `<label><input type="checkbox" data-label-task="${t.id}" data-label-id="${l.id}" ${(t.labels||[]).includes(l.id)?'checked':''}><span style="--pc:${l.color}">${esc(l.n)}</span></label>`).join('')}</div></label><div class="full form-hint">Demanda = energia/esforço. Labels = contexto e filtros.</div>
-          <label class="full">Cor<div class="color-picker-row"><div class="color-dot ${!t.color?'selected':''}" style="background:transparent;border:1px dashed var(--bd)" data-a="setTaskColor" data-id="${t.id}" data-color="">⊘</div>${COLOR_PALETTE.map(p => `<div class="color-dot ${t.color===p.c?'selected':''}" style="background:${p.c}" title="${p.n}" data-a="setTaskColor" data-id="${t.id}" data-color="${p.c}"></div>`).join('')}</div></label>
-        </div>
-      </details>
+      ${taskDetailsHtml(t)}
       ${aiContextDetailsHtml(t)}
     </div>`;
   }
@@ -4107,7 +4410,7 @@ function openInteractionSheet(contactId) {
   closeInteractionSheet();
   const el = document.createElement('div');
   el.id = 'interactionSheet'; el.className = 'shortcuts-modal';
-  el.innerHTML = `<div class="shortcuts-content" style="max-width:400px"><h3 style="margin-top:0;color:var(--ac)">Registrar interação</h3><div style="font-size:12px;color:var(--mu);margin-bottom:12px">${esc(c.n)}</div><div class="form"><label>Direção<select id="iaDir"><option value="out">Enviei</option><option value="in">Recebi</option></select></label><label>Tipo<select id="iaType">${INTERACTION_TYPES.map(t => `<option value="${t.id}">${t.n}</option>`).join('')}</select></label><label class="full">Nota<textarea id="iaNote" rows="2"></textarea></label></div><div class="acts" style="margin-top:12px"><button data-a="interactionSave" data-id="${c.id}" style="background:var(--ac);color:#000;border-color:var(--ac);flex:1">Registrar</button><button data-a="closeInteraction">Cancelar</button></div></div>`;
+  el.innerHTML = `<div class="shortcuts-content" style="max-width:400px"><h3 style="margin-top:0;color:var(--ac)">Registrar interação</h3><div style="font-size:12px;color:var(--mu);margin-bottom:12px">${esc(c.n)}</div><div class="form"><label>Direção<select id="iaDir"><option value="out">Enviei</option><option value="in">Recebi</option></select></label><label>Tipo<select id="iaType">${INTERACTION_TYPES.map(t => `<option value="${t.id}">${t.n}</option>`).join('')}</select></label><label class="full">Nota<textarea id="iaNote" rows="2"></textarea></label></div><div class="acts" style="margin-top:12px"><button data-a="interactionSave" data-id="${c.id}" style="background:var(--ac);color:var(--on-ac,#000);border-color:var(--ac);flex:1">Registrar</button><button data-a="closeInteraction">Cancelar</button></div></div>`;
   document.body.appendChild(el);
 }
 function closeInteractionSheet() {document.getElementById('interactionSheet')?.remove();}
@@ -4120,7 +4423,7 @@ function openWorkLogSheet(taskId) {
   const existing = (S.workLogs || []).find(l => l.taskId === taskId && l.date === today);
   const el = document.createElement('div');
   el.id = 'workLogSheet'; el.className = 'shortcuts-modal';
-  el.innerHTML = `<div class="shortcuts-content" style="max-width:440px"><h3 style="margin-top:0;color:var(--ac)">Registro de trabalho</h3><div style="font-size:12px;color:var(--mu);margin-bottom:12px">${esc(t.t)} · ${fmtDate(today)}</div><div class="form"><label class="full">O que você fez?<textarea id="wlText" rows="4" placeholder="Resumo opcional do trabalho realizado…">${esc(existing ? existing.text : '')}</textarea></label></div><div class="acts" style="margin-top:12px"><button data-a="workLogSave" data-id="${t.id}" style="background:var(--ac);color:#000;border-color:var(--ac);flex:1">Salvar</button><button data-a="closeWorkLog">Cancelar</button></div></div>`;
+  el.innerHTML = `<div class="shortcuts-content" style="max-width:440px"><h3 style="margin-top:0;color:var(--ac)">Registro de trabalho</h3><div style="font-size:12px;color:var(--mu);margin-bottom:12px">${esc(t.t)} · ${fmtDate(today)}</div><div class="form"><label class="full">O que você fez?<textarea id="wlText" rows="4" placeholder="Resumo opcional do trabalho realizado…">${esc(existing ? existing.text : '')}</textarea></label></div><div class="acts" style="margin-top:12px"><button data-a="workLogSave" data-id="${t.id}" style="background:var(--ac);color:var(--on-ac,#000);border-color:var(--ac);flex:1">Salvar</button><button data-a="closeWorkLog">Cancelar</button></div></div>`;
   document.body.appendChild(el);
   setTimeout(() => document.getElementById('wlText')?.focus(), 30);
 }
@@ -4153,7 +4456,7 @@ function openReportSheet() {
   closeReportSheet();
   const el = document.createElement('div');
   el.id = 'reportSheet'; el.className = 'shortcuts-modal';
-  el.innerHTML = `<div class="shortcuts-content report-content"><div class="big" style="margin:0 0 4px"><b>Relatório semanal</b><button data-a="closeReport" aria-label="Fechar relatório" title="Fechar relatório">${ico('x')}</button></div><div class="msg" style="margin-bottom:10px">${r.startDate.split('-').reverse().join('/')} a ${r.endDate.split('-').reverse().join('/')} · segunda a domingo</div><div id="reportBody">${renderWeeklyReportHTML(r)}</div><div class="acts"><button data-a="reportCopy" style="background:var(--ac);color:#000;border-color:var(--ac);flex:1">Copiar Markdown</button><button data-a="closeReport">Fechar</button></div></div>`;
+  el.innerHTML = `<div class="shortcuts-content report-content"><div class="big" style="margin:0 0 4px"><b>Relatório semanal</b><button data-a="closeReport" aria-label="Fechar relatório" title="Fechar relatório">${ico('x')}</button></div><div class="msg" style="margin-bottom:10px">${r.startDate.split('-').reverse().join('/')} a ${r.endDate.split('-').reverse().join('/')} · segunda a domingo</div><div id="reportBody">${renderWeeklyReportHTML(r)}</div><div class="acts"><button data-a="reportCopy" style="background:var(--ac);color:var(--on-ac,#000);border-color:var(--ac);flex:1">Copiar Markdown</button><button data-a="closeReport">Fechar</button></div></div>`;
   document.body.appendChild(el);
 }
 function closeReportSheet() {document.getElementById('reportSheet')?.remove();}
@@ -4305,15 +4608,49 @@ function openJobFollowUpSheet(jobId, initialMode) {
 }
 function closeJobFollowUpSheet() {document.getElementById('jobFollowUpSheet')?.remove();}
 
-/* --- TIMER (widget do topo) --- */
+/* --- TIMER (widget do topo + barra flutuante mobile) --- */
+function renderMobileTimerBar(label) {
+  const bar = document.getElementById('mobileTimerBar');
+  if (!bar) return;
+  if (!S.timer) {
+    bar.hidden = true;
+    bar.dataset.sig = '';
+    bar.innerHTML = '';
+    return;
+  }
+  bar.hidden = false;
+  const clock = fmtClock(timerElapsedSec());
+  const paused = !!S.timer.paused;
+  const phase = S.timer.phase || 'focus';
+  const sig = `${S.timer.taskId || ''}|${S.timer.subId || ''}|${phase}|${paused ? 1 : 0}|${label}`;
+  if (bar.dataset.sig !== sig) {
+    bar.dataset.sig = sig;
+    const dotCls = paused ? 'paused' : (phase === 'rest' ? 'rest' : 'live');
+    bar.innerHTML = `<button type="button" class="mtb-main" data-a="openActiveTimerFocus" aria-label="Abrir Modo Foco">
+        <span class="mtb-dot ${dotCls}" aria-hidden="true"></span>
+        <span class="mtb-title">${esc(label)}</span>
+        <b id="mttime" class="mtb-clock">${clock}</b>
+      </button>
+      <div class="mtb-acts">
+        <button type="button" data-a="toggleTimerPause" aria-label="${paused ? 'Retomar timer' : 'Pausar timer'}" title="${paused ? 'Retomar' : 'Pausar'}">${ico(paused ? 'play' : 'pause')}</button>
+        <button type="button" class="mtb-ok" data-a="completeActiveTask" aria-label="Concluir tarefa" title="Concluir">${ico('check')}</button>
+        <button type="button" data-a="stopTimer" aria-label="Parar timer" title="Parar">${ico('stop')}</button>
+      </div>`;
+  } else {
+    const mt = document.getElementById('mttime');
+    if (mt) mt.textContent = clock;
+  }
+}
 function renderTimer() {
   const el = $('#timerWidget'), lbl = $('#tlabel'), time = $('#ttime'), stopBtn = $('#tstop'), bankEl = $('#tbank');
   const pauseBtn = $('#tpause'), completeBtn = $('#tcomplete');
+  if (document.body) document.body.classList.toggle('timer-active', !!S.timer);
   if (!el) return;
   if (!S.timer) {
     el.classList.remove('run'); lbl.textContent = 'Pronto'; time.textContent = '00:00';
     [pauseBtn, completeBtn, stopBtn].forEach(b => {if (b) b.style.display = 'none';});
     if (bankEl) {const b = ensureFocusBank(); const bc = Math.max(b.count || 0, pomodorosTodayCount()); const inBlock = Math.floor((b.sec || 0) % (25 * 60) / 60); bankEl.innerHTML = ico('tomato') + ' ' + bc + ' hoje' + ((b.sec || 0) > 0 ? ' · ' + inBlock + '/25' : '');}
+    renderMobileTimerBar('');
     return;
   }
   const t = S.tasks.find(x => x.id === S.timer.taskId);
@@ -4349,6 +4686,7 @@ function renderTimer() {
     stopBtn.title = 'Parar timer';
     stopBtn.setAttribute('aria-label', stopBtn.title);
   }
+  renderMobileTimerBar(label);
   updateLiveTaskTime();
 }
 
@@ -4374,6 +4712,7 @@ function openFocus(taskId) {
       save(); renderTimer();
     }
   }
+  if (typeof closeAllAppSheets === 'function') closeAllAppSheets();
   focusTaskId = taskId;
   renderFocus();
 }
@@ -4387,7 +4726,7 @@ function closeFocus() {
       const lbl = sub ? sub.t : t?.t || 'tarefa';
       focusTaskId = null;
       document.getElementById('focusOverlay')?.remove();
-      toast('Timer continua em ' + lbl.slice(0,30) + ' · pause no topo para parar');
+      toast('Timer continua em ' + lbl.slice(0,30) + ' · controle pela barra');
       return;
     }
     showCloseFocusModal();
@@ -4408,7 +4747,7 @@ function showCloseFocusModal() {
     <h3 style="margin-top:0">Sair do foco?</h3>
     <div style="font-size:13px;color:var(--mu);margin:8px 0 14px">Timer continua rodando em "${esc(lbl)}"</div>
     <div style="display:flex;flex-direction:column;gap:6px">
-      <button data-a="closeFocusConfirm" style="background:var(--ac);color:#000;border-color:var(--ac);padding:10px">Sim, continuar timer</button>
+      <button data-a="closeFocusConfirm" style="background:var(--ac);color:var(--on-ac,#000);border-color:var(--ac);padding:10px">Sim, continuar timer</button>
       <button data-a="closeFocusStop" style="padding:10px">Parar timer e sair</button>
       <button data-a="closeFocusCancel" style="padding:10px;background:transparent">Cancelar</button>
     </div>
@@ -4432,13 +4771,13 @@ function showFocusCompleteModal(t) {
     <h3 style="margin-top:0">Concluir tarefa?</h3>
     <div style="font-size:13px;color:var(--mu);margin:8px 0 14px">Todas as subtarefas de "${esc(t.t)}" foram concluídas.</div>
     <div style="display:flex;flex-direction:column;gap:6px">
-      <button type="button" data-a="focusCompleteYes" data-id="${t.id}" style="background:var(--ac);color:#000;border-color:var(--ac);padding:10px">Concluir tarefa</button>
+      <button type="button" data-a="focusCompleteYes" data-id="${t.id}" style="background:var(--ac);color:var(--on-ac,#000);border-color:var(--ac);padding:10px">Concluir tarefa</button>
       <button type="button" data-a="focusCompleteNo" style="padding:10px">Continuar sem concluir</button>
     </div>
   </div>`;
   document.body.appendChild(modal);
 }
-function updateFocusTimer() {if (!focusTaskId || !S.timer || S.timer.taskId !== focusTaskId) return; if (S.timer.paused) return; const elapsedSec = timerElapsedSec(); const targetMin = S.timer.targetMin || focusTargetMin; const remainingSec = Math.max(0, targetMin * 60 - elapsedSec); const te = document.getElementById('focusTime'); if (te) te.textContent = fmtClock(remainingSec); const prog = targetMin > 0 ? Math.min(1, (elapsedSec/60) / targetMin) : 0; const circ = 2 * Math.PI * 100; const c = document.querySelector('.focus-progress'); if (c) c.style.strokeDashoffset = circ * (1 - prog); const sp = document.getElementById('focusSpent'); if (sp) {const m = Math.floor(subElapsedSec() / 60); if (sp.dataset.m !== String(m)) {sp.dataset.m = String(m); sp.textContent = fmtMin(m);}}}
+function updateFocusTimer() {if (!focusTaskId || !S.timer || S.timer.taskId !== focusTaskId) return; if (S.timer.paused) return; const elapsedSec = timerElapsedSec(); const targetMin = S.timer.targetMin || focusTargetMin; const remainingSec = Math.max(0, targetMin * 60 - elapsedSec); const te = document.getElementById('focusTime'); if (te) te.textContent = fmtClock(remainingSec); const prog = targetMin > 0 ? Math.min(1, (elapsedSec/60) / targetMin) : 0; const circ = 2 * Math.PI * 100; const c = document.querySelector('.focus-progress'); if (c) c.style.strokeDashoffset = circ * (1 - prog); const sp = document.getElementById('focusSpent'); if (sp) {const m = Math.floor(subElapsedSec() / 60); if (sp.dataset.m !== String(m)) {sp.dataset.m = String(m); sp.textContent = 'Sessão: ' + fmtMin(m);}}}
 
 /* O2 — anel do foco com o visual da barra do tema, sem animação nova.
    Vitral vira panes duros; iris/neon usam o gradiente do tema; bronze e
@@ -4492,7 +4831,6 @@ function renderFocus() {
   if (!el) {el = document.createElement('div'); el.id = 'focusOverlay'; el.className = 'focus-overlay'; document.body.appendChild(el);}
 
   const timerOnThisTask = S.timer && S.timer.taskId === t.id;
-  const timerRunning = S.timer && !S.timer.paused;
   // v97: "Pular" também aparece com o timer PAUSADO (só exige fase de foco com alvo).
   const isPomodoro = !!(S.timer && S.timer.phase === 'focus' && S.timer.targetMin);
   const bankNow = ensureFocusBank();
@@ -4526,8 +4864,6 @@ function renderFocus() {
     : '';
 
   const ringColor = !timerOnThisTask ? 'var(--bu)' : (phase === 'rest' ? 'var(--ok)' : (isPaused ? 'var(--wr)' : 'var(--ac)'));
-  // O2 — foco ativo reusa o visual da barra do tema (gradiente/panes), estático.
-  // Pausa e descanso mantêm a cor semântica sólida.
   const ringTheme = (typeof THEMES !== 'undefined' && S.cfg) ? THEMES[S.cfg.theme] : null;
   const ringDefs = (timerOnThisTask && !isPaused && phase === 'focus') ? focusRingDefs(ringTheme) : '';
   const ringStroke = ringDefs ? 'url(#focusRingGrad)' : ringColor;
@@ -4536,38 +4872,37 @@ function renderFocus() {
   else if (reviewPending) eyebrow = 'Bloco concluído';
   else if (restDone) eyebrow = 'Descanso concluído';
   else if (restPending) eyebrow = 'Foco concluído';
-  else if (runningSub) eyebrow = (isPaused ? 'Pausado · ' : 'Sessão · ') + runningSub.t.slice(0, 30);
+  else if (runningSub) eyebrow = runningSub.t.slice(0, 32);
   else if (isPaused) eyebrow = 'Pausado';
-  else if (phase === 'rest') eyebrow = 'Descanso · ' + bankCount + ' hoje';
-  else eyebrow = 'Foco · ' + bankCount + ' hoje';
+  else if (phase === 'rest') eyebrow = 'Descanso';
+  else eyebrow = 'Foco';
 
   let primaryBtn;
   if (!timerOnThisTask) {
-    const label = `${ico('play')} Iniciar ${targetMin}min`;
-    primaryBtn = `<button data-a="focusStart" class="focus-btn start">${label}</button>`;
+    primaryBtn = `<button data-a="focusStart" class="focus-btn start">${ico('play')} Iniciar ${targetMin}min</button>`;
   }
   else if (isPaused) primaryBtn = `<button data-a="focusResume" class="focus-btn start">${ico('play')} Retomar</button>`;
   else primaryBtn = `<button data-a="focusPause" class="focus-btn pause">${ico('pause')} Pausar</button>`;
 
   const skipBtn = (timerOnThisTask && isPomodoro) ? `<button data-a="focusSkip" class="focus-btn ghost">${ico('chevron-down','ico--next')} Pular</button>` : '';
   const durationsHtml = !timerOnThisTask ? `<div class="focus-durations">${durations.map(m => `<button data-a="focusSetTarget" data-m="${m}" class="${focusTargetMin===m?'on':''}">${m}min</button>`).join('')}</div>` : '';
-  const cycleDots = bankCount > 0 ? `<div style="font-size:14px;color:var(--mu);margin-top:4px;letter-spacing:2px">${ico('tomato').repeat(Math.min(bankCount, 8))}</div>` : '';
+  const cycleDots = bankCount > 0 ? `<div class="focus-cycles" title="${bankCount} pomodoro${bankCount === 1 ? '' : 's'} hoje">${ico('tomato').repeat(Math.min(bankCount, 8))}</div>` : '';
 
   let phaseSubtitle;
   const bankSec = focusBankSec();
   const bankInBlock = Math.floor((bankSec % (25 * 60)) / 60);
   const bankRemain = Math.max(0, Math.ceil((25 * 60 - (bankSec % (25 * 60))) / 60));
-  if (reviewPending) phaseSubtitle = `Bloco concluído · ${S.timer.reviewMin || 0}min · foco ${bankInBlock}/25 · faltam ${bankRemain}min para 1 pomodoro`;
+  if (reviewPending) phaseSubtitle = `${S.timer.reviewMin || 0}min · faltam ${bankRemain}min para 1 pomodoro`;
   else if (restPending) {
     const poms = (S.timer.reviewPoms != null) ? S.timer.reviewPoms : 1;
-    phaseSubtitle = poms > 0 ? `${poms} pomodoro${poms > 1 ? 's' : ''} · pausa recomendada ${S.timer.restMin || S.cfg.brk || 5}min` : `Pausa escolhida · ${S.timer.restMin || S.cfg.brk || 5}min`;
+    phaseSubtitle = poms > 0 ? `${poms} pomodoro${poms > 1 ? 's' : ''} · pausa sugerida ${S.timer.restMin || S.cfg.brk || 5}min` : `Pausa opcional · ${S.timer.restMin || S.cfg.brk || 5}min`;
   }
-  else if (restDone) phaseSubtitle = 'Descanso concluído';
+  else if (restDone) phaseSubtitle = 'Escolha o próximo bloco';
   else if (!timerOnThisTask) phaseSubtitle = `Bloco de ${targetMin}min`;
-  else if (S.timer.targetMin) phaseSubtitle = `Foco · ${S.timer.targetMin}min · ${bankInBlock}/25`;
-  else phaseSubtitle = `Foco livre · ${bankInBlock}/25`;
+  else if (S.timer.targetMin) phaseSubtitle = `${S.timer.targetMin}min · ${bankInBlock}/25 no bloco`;
+  else phaseSubtitle = `Livre · ${bankInBlock}/25 no bloco`;
 
-  const hint = firstPending && !timerOnThisTask ? 'Iniciando na primeira subtarefa pendente' : '';
+  const hint = firstPending && !timerOnThisTask ? 'Inicia na primeira subtarefa pendente' : '';
 
   const subs = activeSubs(t);
   const subsHtml = `
@@ -4582,17 +4917,13 @@ function renderFocus() {
           <button class="focus-del" data-a="sdel" data-id="${t.id}" data-sub="${s.id}" title="Excluir subtarefa" aria-label="Excluir subtarefa">${ico('x')}</button><button class="focus-play" data-a="focusSelectSub" data-sub="${s.id}" title="${isRun ? 'Etapa atual em andamento' : 'Focar nesta subtarefa'}" aria-label="Focar nesta subtarefa" ${(isRun || s.d) ? 'disabled' : ''}>${ico('play')}</button>
         </div>`;
       }).join('')}
-      <input data-a="sadd" data-id="${t.id}" placeholder="Nova subtarefa (Enter)" style="margin-top:8px;width:100%">
+      <input data-a="sadd" data-id="${t.id}" placeholder="+ Adicionar subtarefa" style="margin-top:8px;width:100%">
     </div>`;
 
-  // Quadrado: tempo no segmento atual (congela no descanso, recomeça ao trocar de sub/foco).
-  // Com o timer em outra tarefa, mostra "—": o overlay não reflete o timer de A.
   const spentHtml = timerOnThisTask
-    ? `<div class="focus-spent" id="focusSpent" data-m="${spentMin}">${fmtMin(spentMin)}</div>`
-    : (S.timer ? '<div class="focus-spent">—</div>' : '');
+    ? `<div class="focus-spent" id="focusSpent" data-m="${spentMin}">Sessão: ${fmtMin(spentMin)}</div>`
+    : (S.timer ? '<div class="focus-spent">Timer ativo em outra tarefa</div>' : '');
 
-  // Aviso H1: timer em OUTRA tarefa (rodando ou pausado). Tempo sempre no mesmo
-  // significado: com targetMin mostra o restante; sem targetMin, o decorrido.
   let elsewhereHtml = '';
   if (S.timer && S.timer.taskId !== t.id) {
     const tt = S.tasks.find(x => x.id === S.timer.taskId);
@@ -4642,23 +4973,23 @@ function renderFocus() {
     </div>`;
   }
 
-  // v169: concluir a tarefa inteira pertence ao modo foco (e ao timer do topo).
-  // Antes o botão só aparecia sem subtarefas; agora aparece sempre que o timer
-  // está NESTA tarefa, inclusive com subtarefas pendentes.
   const canFinishNow = !!timerOnThisTask;
   const finishNowBtn = canFinishNow
-    ? `<button data-a="focusDone" data-id="${t.id}" class="focus-btn ghost" title="Concluir a tarefa e voltar para Hoje">${ico('check')} Concluir tarefa</button>`
+    ? `<button data-a="focusDone" data-id="${t.id}" class="focus-btn ghost focus-done-btn" title="Concluir a tarefa e voltar para Hoje">${ico('check')} Concluir</button>`
     : '';
   const actionsHtml = (restPending || restDone || reviewPending)
     ? restChoiceHtml
     : `<div class="focus-actions">
-        ${primaryBtn}
-        ${skipBtn}
-        ${switchReveal}
-        ${finishNowBtn}
-        <button data-a="log" data-id="${t.id}" data-m="5" class="focus-btn ghost">+5m</button>
-        <button data-a="log" data-id="${t.id}" data-m="-5" class="focus-btn ghost">-5m</button>
-        <button data-a="closeFocus" class="focus-btn ghost">Sair</button>
+        <div class="focus-actions-primary">
+          ${primaryBtn}
+          ${finishNowBtn}
+        </div>
+        <div class="focus-actions-utils">
+          ${skipBtn}
+          ${switchReveal}
+          <button data-a="log" data-id="${t.id}" data-m="-5" class="focus-btn ghost">−5m</button>
+          <button data-a="log" data-id="${t.id}" data-m="5" class="focus-btn ghost">+5m</button>
+        </div>
       </div>`;
 
   el.innerHTML = `
