@@ -1932,3 +1932,90 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .focus-actions-primary button{flex:1 1 auto;min-height:46px}
   .focus-actions-utils button{min-height:40px}
 }
+
+/* =========================================================
+   v206 — ONDA 2: PESSOAS, PROJETOS, VAGAS E METAS MOBILE (≤640px)
+   Bottom sheets nativos, zero ruído duplicado, alvos ≥44px,
+   inputs ≥16px e 100% tokens do tema.
+   ========================================================= */
+@media(max-width:640px){
+  /* --- Pessoas mobile --- */
+  .people-desktop-heading,
+  .contact-add,
+  .contact-invest-bar,
+  .contact-card .quick-actions,
+  .contact-card > details,
+  .contact-card .contact-invest{display:none !important}
+  .people-seg button{padding:6px 8px;gap:4px;font-size:12px;white-space:nowrap}
+  .people-seg button .ico{width:13px;height:13px;flex:none}
+  .contact-list{padding-bottom:84px}
+  .contact-card{cursor:pointer;padding:12px}
+  .contact-card .big{flex-wrap:nowrap;align-items:center;gap:8px}
+  .contact-card .contact-name{order:0;font-size:15.5px}
+  .contact-card .badge{flex:none;font-size:10.5px}
+  .contact-card .contact-fav{order:0;min-width:44px;min-height:44px;margin:-6px -6px -6px 0}
+  .contact-card .contact-next,
+  .contact-card .contact-last-conv{margin:6px 0 0;font-size:12.5px}
+
+  /* --- Projetos & Disciplinas mobile --- */
+  .proj-add,
+  .proj-card > details.proj-edit{display:none !important}
+  .proj-list{padding-bottom:84px}
+  .proj-card{cursor:pointer}
+
+  /* --- Vagas mobile --- */
+  .job-add,
+  .job-card > details{display:none !important}
+  .job-controls{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+  .job-controls .filter-toggle,
+  .job-controls .job-tools-menu > summary{min-height:42px;padding:6px 12px}
+  .job-tools-menu{position:static;flex:1;min-width:0}
+  .job-tools-menu[open] .job-tools-panel{position:static;width:100%;margin-top:6px}
+  #jobFollowUpSheet .jfu-edit-details input,
+  #jobFollowUpSheet .jfu-edit-details select,
+  #jobFollowUpSheet .jfu-edit-details textarea{min-height:44px;font-size:16px !important}
+
+  /* --- Metas mobile --- */
+  .goal-page-title,
+  .goal-topbar .goal-btn-primary,
+  .goal-card > details.goal-details{display:none !important}
+  .goal-topbar{justify-content:space-between;min-height:40px}
+  .goal-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .goal-kpis .kpi{padding:8px 10px}
+  .goal-kpis .kpi-label{font-size:10px;white-space:normal;overflow:visible;text-overflow:clip}
+  .goal-kpis .kpi-value{font-size:16px}
+  .goal-card .bar,.es-goal .bar{height:6px !important;margin-bottom:2px !important}
+  .goal-year-bar{padding-right:16px;-webkit-mask-image:linear-gradient(to right,black calc(100% - 18px),transparent);mask-image:linear-gradient(to right,black calc(100% - 18px),transparent)}
+  .goal-card{cursor:pointer}
+  .goal-mobile-det-btn{display:inline-flex !important;align-items:center;justify-content:center;min-height:44px;padding:0 12px}
+  .goals-view{padding-bottom:84px}
+
+  /* --- Universal #entitySheet mobile --- */
+  .entity-sheet-panel input:not([type="checkbox"]):not([type="range"]),
+  .entity-sheet-panel select,
+  .entity-sheet-panel textarea{min-height:44px;font-size:16px !important;box-sizing:border-box}
+  .entity-sheet-panel input[type="checkbox"]{accent-color:var(--ac)}
+  .entity-sheet-panel .sub{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 6px;padding:8px 0}
+  .entity-sheet-panel .sub .chk.s{margin-top:2px;flex:none}
+  .entity-sheet-panel .sub .sub-txt{flex:1 1 calc(100% - 42px);min-width:0;line-height:1.35}
+  .entity-sheet-panel .sub .btn-sm{min-width:36px;min-height:36px;padding:4px}
+  .entity-sheet-panel .sub .sub-txt + .btn-sm{margin-left:30px}
+  .entity-sheet-panel .sub .btn-sm.sub-del{margin-left:auto}
+  .entity-sheet-panel .course-eval-row{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:8px}
+  .entity-sheet-panel .course-eval-name{grid-column:1/3}
+  .entity-sheet-panel .course-eval-del{grid-column:3/4;grid-row:1;justify-self:end;min-width:44px;min-height:44px}
+  .entity-sheet-panel .course-eval-date{grid-column:1/-1;grid-row:2}
+  .entity-sheet-panel .course-eval-num{grid-row:3}
+  .entity-sheet-panel .proj-goals-body .add,
+  .entity-sheet-panel .goal-det-sec .add{display:flex;gap:6px}
+  .entity-sheet-panel .proj-goals-body .add input,
+  .entity-sheet-panel .goal-det-sec .add input{flex:1;min-width:0}
+  .entity-sheet-panel .proj-goals-body .add button,
+  .entity-sheet-panel .goal-det-sec .add button{flex:none;min-width:44px;min-height:44px}
+  .entity-sheet-panel .goal-link-pickers{display:flex;flex-wrap:wrap;gap:6px}
+  .entity-sheet-panel .goal-link-pickers select{flex:1 1 160px;min-width:0}
+  .entity-sheet-panel .goal-link-pickers button{min-height:44px}
+  .entity-sheet-panel .contact-fav{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+  .entity-sheet-panel .goal-icon-btn{min-width:44px;min-height:44px}
+  .entity-sheet-panel .form-sub-details>summary{min-height:44px;display:flex;align-items:center}
+}

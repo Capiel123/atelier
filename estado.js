@@ -8,10 +8,11 @@
 const VERSION = 15.11;
 /* Versão de entrega exibida em Config (independente do schema VERSION). */
 const APP_RELEASE = {
-  version: 'v205',
-  build: '2026-12-31.205',
+  version: 'v206',
+  build: '2026-12-31.206',
   date: '2026-12-31',
   changelog: [
+    'v206: Onda 2 de UX/UI — Pessoas, Projetos/Disciplinas, Vagas e Metas mais limpas no desktop e nativas no mobile com bottom sheet universal (#entitySheet), FAB contextual em todas as abas de gestão, remoção de textos/scores/placeholders redundantes, edição da vaga dentro da folha de follow-up e progressive disclosure nos cards e formulários.',
     'v205: Onda 1 de UX/UI — mobile nativo com bottom sheets para tarefa (#taskSheet), captura rápida (#quickAddSheet) e filtros/energia/semana (#weekFilterSheet), barra flutuante do timer ativo acima da navegação inferior, header mobile com título da tela e Config no menu Mais, Fila limpa com agendamento real (moveToDay), Modo Foco com hierarquia calma e contraste corrigido nos temas claros, e desktop mais calmo (sem badge 10000, sem tempo duplicado e hover disclosure nas subtarefas).',
     'v204: corrige check-in automático ao concluir tarefas em todos os caminhos (Hoje, Modo Foco, timer ativo e Revisão) com badge de check-ins visível no card da meta; corrige edição de marcos (Enter/Esc e re-render imediato) e merge LWW de marcos/check-ins/aportes/logs em merge.js (antes o sync revertia texto editado para o original).',
     'v203: cards de tarefa mais limpos com progressive disclosure organizado (grupos Planejamento, Tempo e esforço, Organização, Meta, Classificação e sub-seção Título/descrição/cor, sem remover opções e sem chevron duplicado em Fases), associação tarefa ↔ meta com check-in automático puxando o tempo gasto real no card e no relatório Markdown, refinamento mobile (inputs 16px, alvos ≥44px, grade 2 colunas), fix K49 (foco ao usar Tab nos detalhes) e fix K18 (dados locais pré-login não se perdem no primeiro sync) + desvinculação LWW em metas.',

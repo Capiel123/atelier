@@ -1333,12 +1333,14 @@ function bindSheetDragToClose(panel, headSelector, closeFn) {
 }
 function syncBodySheetClass() {
   if (!document.body) return;
-  document.body.classList.toggle('sheet-open', !!(taskSheetId || quickAddSheetOpen || weekFilterSheetOpen));
+  document.body.classList.toggle('sheet-open', !!(taskSheetId || quickAddSheetOpen || weekFilterSheetOpen || entitySheet || document.getElementById('jobFollowUpSheet')));
 }
 function closeAllAppSheets() {
   if (taskSheetId) closeTaskSheet(true);
   if (quickAddSheetOpen) closeQuickAddSheet(true);
   if (weekFilterSheetOpen) closeWeekFilterSheet(true);
+  if (typeof entitySheet !== 'undefined' && entitySheet) closeEntitySheet(true);
+  if (typeof closeJobFollowUpSheet === 'function') closeJobFollowUpSheet();
 }
 
 /* 1. Bottom Sheet de Detalhe da Tarefa (Hoje & Fila) */
@@ -1619,6 +1621,387 @@ function closeWeekFilterSheet(skipFocus) {
   }
 }
 
+/* 4. Bottom Sheet Universal de Entidades (v206 — Onda 2: Pessoas, Projetos, Vagas, Metas) */
+let entitySheet = null; // null | { kind: 'contact'|'newContact'|'project'|'newProject'|'newJob'|'goal'|'newGoal', id: string|null, meta: object }
+let entitySheetOpener = null;
+
+function isEntitySheetCreation(kind) {
+  return kind === 'newContact' || kind === 'newProject' || kind === 'newJob' || kind === 'newGoal';
+}
+function openEntitySheet(kind, id, meta) {
+  hideMoreSheet();
+  if (taskSheetId) closeTaskSheet(true);
+  if (quickAddSheetOpen) closeQuickAddSheet(true);
+  if (weekFilterSheetOpen) closeWeekFilterSheet(true);
+  if (typeof closeJobFollowUpSheet === 'function') closeJobFollowUpSheet();
+  const m = meta || {};
+  if (kind === 'newProject' && typeof projAddOpen !== 'undefined') projAddOpen = false;
+  if (kind === 'newGoal' && typeof goalAddOpen !== 'undefined') goalAddOpen = false;
+  if (kind === 'newContact') openEdits.delete('contactForm_' + (m.contactType || 'pro'));
+  if (!entitySheet) entitySheetOpener = document.activeElement;
+  entitySheet = { kind, id: id || null, meta: m };
+  render();
+  renderEntitySheet(false, true);
+  syncBodySheetClass();
+  const el = document.getElementById('entitySheet');
+  if (!el || el.hidden) return;
+  if (isEntitySheetCreation(kind)) {
+    setTimeout(() => {
+      if (!entitySheet || entitySheet.kind !== kind) return;
+      const focusId = kind === 'newContact' ? ('cN_' + (m.contactType || 'pro'))
+        : kind === 'newProject' ? (m.kind === 'course' ? 'cn' : 'pn')
+        : kind === 'newJob' ? 'qaJobSheet'
+        : 'gn';
+      const inp = document.getElementById(focusId);
+      if (inp && typeof inp.focus === 'function') {
+        try {inp.focus({preventScroll: true});} catch (e) {try {inp.focus();} catch (e2) {}}
+      }
+    }, 30);
+  } else {
+    const panel = el.querySelector('.entity-sheet-panel');
+    if (panel) {
+      try {panel.focus({preventScroll: true});} catch (e) {try {panel.focus();} catch (e2) {}}
+    }
+  }
+}
+function closeEntitySheet(skipFocus) {
+  const hadSheet = !!entitySheet;
+  entitySheet = null;
+  const el = document.getElementById('entitySheet');
+  if (el) { el.hidden = true; el.innerHTML = ''; }
+  syncBodySheetClass();
+  const op = entitySheetOpener; entitySheetOpener = null;
+  if (hadSheet && typeof render === 'function') render();
+  if (!skipFocus && op && op.focus && op.isConnected !== false) {
+    try {op.focus({preventScroll: true});} catch (e) {try {op.focus();} catch (e2) {}}
+  }
+}
+function buildEntitySheetContent(kind, id, meta) {
+  if (kind === 'newContact') {
+    const type = (meta && meta.contactType) || 'pro';
+    const isPro = type === 'pro';
+    return {
+      title: isPro ? 'Novo contato' : 'Nova pessoa',
+      aria: isPro ? 'Novo contato' : 'Nova pessoa',
+      cls: 'es-new-contact',
+      headRight: '',
+      body: `${contactAddFormFieldsHtml(type, true)}<button type="button" class="es-primary-btn" data-a="cAdd" data-type="${type}">${ico('plus')} ${isPro ? 'Adicionar contato' : 'Adicionar pessoa'}</button>`
+    };
+  }
+  if (kind === 'contact') {
+    const c = (S.contacts || []).find(x => x.id === id && !x.deletedAt);
+    if (!c) return null;
+    const type = c.type === 'personal' ? 'personal' : 'pro';
+    const isPro = type === 'pro';
+    const status = contactStatus(c);
+    const days = c.lastContact ? daysBetween(c.lastContact, iso(new Date())) : null;
+    const fav = isOrbitFavorite(c.id);
+    const inv = contactInvestMeta(c.priority, type);
+    const isSnoozed = c.snoozedUntil && c.snoozedUntil > iso(new Date());
+    const hidden = discreet && !revealedContacts.has(c.id);
+    const vis = frag => hidden ? '' : frag;
+    const linkedClient = isPro && c.clientId ? clientById(c.clientId) : null;
+    const social = parseSocialLink(c.url);
+    const socialChip = social
+      ? `<span class="contact-social contact-url">${social.href
+        ? `<a class="contact-social-link" href="${esc(social.href)}" target="_blank" rel="noopener noreferrer" title="Abrir ${esc(social.platform)}">${esc(social.label)} ↗</a>`
+        : `<span class="contact-social-handle">${esc(social.label)}</span>`}<button type="button" class="contact-social-copy" data-a="contactCopySocial" data-id="${c.id}" title="Copiar rede social" aria-label="Copiar rede social">${ico('copy')}</button></span>`
+      : '';
+    const clientBadge = linkedClient ? `<span class="tag contact-client" style="color:var(--ok);cursor:pointer" data-a="gotoClient" data-id="${linkedClient.id}">${ico('chevron-down','ico--next')} ${esc(linkedClient.n)}</span>` : '';
+    const recentInter = (c.interactions || []).slice(0, 5);
+    const metaRow = `<div class="es-meta-row">
+      <span class="badge" style="color:${themeColor(status.color)}"${hidden ? '' : ` title="${esc(contactScoreBreakdown(c))}"`}>${hidden ? (STATUS_SHORT[status.k] || 'Em dia') : status.label}</span>
+      ${vis(`<button type="button" class="contact-invest contact-invest--${inv.level}" data-a="contactCycleInvest" data-id="${c.id}" title="${esc(inv.hint)}">${prMark(inv.level)}<span>${esc(inv.short)}</span></button>`)}
+      ${hidden ? '' : `<span class="tag">${esc(c.cat)}</span>`}
+      ${vis(c.where ? `<span class="tag">${esc(c.where)}</span>` : '')}
+      ${isPro ? vis(c.role ? `<span class="tag">${esc(c.role)}</span>` : '') : vis(c.birthday ? `<span class="tag">${ico('calendar')} ${esc(fmtDate(c.birthday))}</span>` : '')}
+      ${hidden ? '' : (days != null ? `<span class="tag">${days}d atrás</span>` : '<span class="tag">sem contato</span>')}
+      ${c.waitingFor ? `<span class="waiting-pill">${ico('clock')} ${!hidden && c.waitingSince ? Math.floor((Date.now()-c.waitingSince)/86400000)+'d' : 'aguard.'}</span>` : ''}
+      ${isSnoozed ? `<span class="snoozed-pill">${ico('pause')} ${hidden ? '' : fmtDate(c.snoozedUntil)}</span>` : ''}
+      ${vis(clientBadge)}
+      ${vis(socialChip)}
+      ${vis((c.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join(''))}
+    </div>`;
+    const primaryActs = `<div class="es-primary-acts">
+      <button type="button" class="es-cta" data-a="contactSend" data-id="${c.id}">${ico('arrow-up')} Enviei</button>
+      <button type="button" class="es-sec" data-a="contactReceive" data-id="${c.id}">${ico('arrow-down')} Recebi</button>
+      <button type="button" class="es-sec" data-a="contactSnooze" data-id="${c.id}">${ico('pause')} ${isPro ? 'Adiar' : 'Pausar'}</button>
+    </div>
+    <div class="es-util-acts">
+      <button type="button" class="es-chip-btn" data-a="contactLog" data-id="${c.id}">${ico('plus')} Log</button>
+      ${c.waitingFor ? `<button type="button" class="es-chip-btn" data-a="contactClearWaiting" data-id="${c.id}">Cancelar aguardando</button>` : ''}
+      ${isSnoozed ? `<button type="button" class="es-chip-btn" data-a="contactUnsnooze" data-id="${c.id}">Cancelar adiamento</button>` : ''}
+      ${isPro && !c.clientId ? `<button type="button" class="es-chip-btn" data-a="contactConvert" data-id="${c.id}">→ Virou cliente</button>` : ''}
+    </div>`;
+    const readBlocks = vis([
+      c.nextAction ? `<div class="es-read-block es-read-block--ac"><span class="es-lbl">Próximo passo</span><div>${ico('flag')} ${esc(c.nextAction)}</div></div>` : '',
+      c.lastConversation ? `<div class="es-read-block"><span class="es-lbl">Última conversa</span><div>“${esc(c.lastConversation)}”</div></div>` : '',
+      c.context ? `<div class="es-read-block"><span class="es-lbl">Contexto</span><div>${esc(c.context)}</div></div>` : '',
+      (!isPro && c.interests) ? `<div class="es-read-block"><span class="es-lbl">Interesses</span><div>${esc(c.interests)}</div></div>` : '',
+      c.notes ? `<div class="es-read-block"><span class="es-lbl">Notas</span><div class="es-pre">${esc(c.notes)}</div></div>` : '',
+      recentInter.length ? `<div class="es-section"><div class="es-lbl">Interações (${(c.interactions||[]).length})</div>${recentInter.map(i => {const it = INTERACTION_TYPES.find(t => t.id === i.type) || INTERACTION_TYPES[0]; return `<div class="interaction-row"><span class="dir ${i.direction}">${i.direction==='out'?ico('arrow-up'):ico('arrow-down')}</span><span style="flex:none">${ico(INTERACTION_ICON[it.id] || 'more')} ${it.n}</span><span class="note">${esc(i.note || '')}</span><span style="color:var(--mu);font-size:10.5px">${fmtDate(iso(new Date(i.at)))}</span></div>`;}).join('')}</div>` : ''
+    ].filter(Boolean).join(''));
+    const editSec = hidden ? '' : `<details class="es-edit-details" data-eid="ce_${c.id}" ${openEdits.has('ce_' + c.id) ? 'open' : ''}>
+      <summary>${ico('edit')} Editar contato</summary>
+      ${contactEditFormHtml(c, type, true)}
+    </details>`;
+    const footer = hidden ? '' : `<div class="es-footer-acts">
+      <button type="button" class="es-sec" data-a="cArchive" data-id="${c.id}">${c.archived ? 'Restaurar' : 'Arquivar'}</button>
+      <button type="button" class="btn-danger-ghost" data-a="cDel" data-id="${c.id}" aria-label="Excluir contato">${ico('trash')} Excluir</button>
+    </div>`;
+    return {
+      title: hidden ? maskContactName(c.n) : c.n,
+      aria: 'Detalhes do contato',
+      cls: 'es-contact',
+      borderColor: themeColor(status.color),
+      headRight: `<button type="button" class="contact-fav ${fav ? 'on' : ''}" data-a="contactOrbitFav" data-id="${c.id}" aria-pressed="${fav}" aria-label="${fav ? 'Remover favorito' : 'Favoritar'}">${fav ? '★' : '☆'}</button>`,
+      body: `${metaRow}${primaryActs}${readBlocks}${editSec}${footer}`
+    };
+  }
+  if (kind === 'newProject') {
+    const isCourse = (meta && meta.kind) === 'course';
+    const allCourses = alive(S.projects).filter(p => p.kind === 'course');
+    const insts = [...new Set(allCourses.map(p => (p.study && p.study.inst ? String(p.study.inst).trim() : '')).filter(Boolean))].sort((a,b) => a.localeCompare(b, 'pt-BR'));
+    return {
+      title: isCourse ? 'Nova disciplina' : 'Novo projeto',
+      aria: isCourse ? 'Nova disciplina' : 'Novo projeto',
+      cls: 'es-new-project',
+      headRight: '',
+      body: `${isCourse ? `<datalist id="courseInstList">${insts.map(v => `<option value="${esc(v)}"></option>`).join('')}</datalist>` : ''}${projectAddFormHtml(isCourse, alive(S.clients))}`
+    };
+  }
+  if (kind === 'project') {
+    const p = (S.projects || []).find(x => x.id === id && !x.deletedAt);
+    if (!p) return null;
+    const isCourse = p.kind === 'course';
+    if (isCourse) {
+      const st = studyStatus(p) || {state:'sem-avaliacoes', total:100, min:60, atual:0, pesoTotal:0, launched:0, faltamPesos:false, pesosAcima:false, evals:[], next:null};
+      const study = (p.study && typeof p.study === 'object') ? p.study : mkStudy();
+      const ts = S.tasks.filter(t => t.proj === p.id);
+      const goals = p.goals || [];
+      const stepsTotal = goals.length || ts.length;
+      const stepsDone = goals.length ? goals.filter(g => g.d).length : ts.filter(t => t.done).length;
+      const mins = projMinutes(p.id);
+      const pct = st.evals.length && st.total > 0 ? Math.max(0, Math.min(100, Math.round(st.atual / st.total * 100))) : (stepsTotal ? Math.round(stepsDone / stepsTotal * 100) : 0);
+      const stateMap = {
+        'sem-avaliacoes': {label: 'Em estudo', color: 'var(--ac)'},
+        'sem-peso':       {label: 'Sem pesos', color: 'var(--wr)'},
+        'aprovada':       {label: 'Aprovada', color: 'var(--ok)'},
+        'sem-nota':       {label: 'Sem notas', color: 'var(--bu)'},
+        'sem-como-passar':{label: 'Sem como passar', color: 'var(--er)'},
+        'em-risco':       {label: 'Em risco', color: 'var(--wr)'}
+      };
+      const sm = stateMap[st.state] || stateMap['sem-avaliacoes'];
+      const insts = [...new Set(alive(S.projects).filter(x => x.kind === 'course').map(x => (x.study && x.study.inst ? String(x.study.inst).trim() : '')).filter(Boolean))].sort((a,b) => a.localeCompare(b, 'pt-BR'));
+      const metaRow = `<div class="es-meta-row">
+        <span class="badge" style="color:${sm.color}">${sm.label}</span>
+        <span class="tag">${esc(studyTypeLabel(study.type))}</span>
+        ${study.inst ? `<span class="tag">${ico('briefcase')} ${esc(study.inst)}</span>` : ''}
+        ${study.term ? `<span class="tag">${ico('calendar')} ${esc(study.term)}</span>` : ''}
+        ${mins > 0 ? `<span class="tag">${ico('clock')} ${fmtMin(mins)}</span>` : ''}
+      </div>`;
+      return {
+        title: p.n,
+        aria: 'Detalhes da disciplina',
+        cls: 'es-project',
+        borderColor: sm.color,
+        headRight: '',
+        body: `<datalist id="courseInstList">${insts.map(v => `<option value="${esc(v)}"></option>`).join('')}</datalist>
+          ${metaRow}
+          <div class="proj-pct-row${pct >= 100 ? ' is-full' : ''}" style="margin:6px 0 10px"><div class="proj-pct-bar"><i style="width:${pct}%"></i></div><span class="proj-pct">${pct}%</span></div>
+          <div class="es-section">${renderCourseEvals(p, st)}</div>
+          <div class="es-section">${renderProjectGoals(p, true)}</div>
+          <details class="es-edit-details" data-eid="pe_${p.id}" ${openEdits.has('pe_' + p.id) ? 'open' : ''}>
+            <summary>${ico('edit')} Editar detalhes</summary>
+            ${courseEditFieldsHtml(p, st)}
+          </details>
+          <div class="es-footer-acts">
+            <button type="button" class="es-sec" data-a="parch" data-id="${p.id}">${p.archived ? 'Restaurar' : 'Arquivar'}</button>
+            <button type="button" class="btn-danger-ghost" data-a="pdel" data-id="${p.id}" aria-label="Excluir disciplina">${ico('trash')} Excluir</button>
+          </div>`
+      };
+    }
+    const ts = S.tasks.filter(t => t.proj === p.id);
+    const done = ts.filter(t => t.done).length, total = ts.length;
+    const goals = p.goals || [];
+    const stepsTotal = goals.length || total;
+    const stepsDone = goals.length ? goals.filter(g => g.d).length : done;
+    const isComplete = !!p.completedAt;
+    const pct = isComplete ? 100 : (stepsTotal ? Math.round(stepsDone / stepsTotal * 100) : 0);
+    const color = areaColor(p.area);
+    const status = projectStatus(p);
+    const clients = alive(S.clients);
+    const client = p.clientId ? clients.find(c => c.id === p.clientId) : null;
+    const clientName = (client && client.n) || p.client || '';
+    const earnings = projectEarnings(p);
+    const cur = p.currency || 'BRL';
+    const hasBilling = earnings.total > 0 || Number(p.billingValue) > 0;
+    const moneyText = earnings.total > 0 ? fmtMoney(earnings.total, cur) : (Number(p.billingValue) > 0 ? `${fmtMoney(p.billingValue, cur)}${p.billingType === 'hourly' ? '/h' : p.billingType === 'minute' ? '/min' : ''}` : '');
+    const metaRow = `<div class="es-meta-row">
+      <span class="badge" style="color:${status.color}">${status.label}</span>
+      ${clientName ? `<span class="tag">${ico('user')} ${esc(clientName)}</span>` : ''}
+      ${p.due ? `<span class="tag">${ico('calendar')} ${esc(fmtDate(p.due))}</span>` : ''}
+      ${hasBilling ? `<span class="tag proj-money">${ico('wallet')} ${moneyText}</span>` : ''}
+      ${p.reward ? `<span class="tag proj-reward">${ico('sparkle')} ${esc(p.reward)}</span>` : ''}
+    </div>`;
+    const completeBtn = isComplete
+      ? `<button type="button" class="es-sec" data-a="puncomplete" data-id="${p.id}">${ico('repeat')} Reabrir</button>`
+      : `<button type="button" class="es-cta" data-a="pcomplete" data-id="${p.id}">${ico('check')} Concluir projeto</button>`;
+    const claimBtn = p.reward && pct === 100 && !p.claimed
+      ? `<button type="button" class="es-cta" data-a="claim" data-id="${p.id}">${ico('sparkle')} Resgatar recompensa</button>`
+      : '';
+    return {
+      title: p.n,
+      aria: 'Detalhes do projeto',
+      cls: 'es-project',
+      borderColor: color,
+      headRight: '',
+      body: `${metaRow}
+        <div class="proj-pct-row${pct >= 100 ? ' is-full' : ''}" style="margin:6px 0 10px"><div class="proj-pct-bar"><i style="width:${pct}%"></i></div><span class="proj-pct">${pct}%</span></div>
+        <div class="es-primary-acts">${completeBtn}${claimBtn}</div>
+        <div class="es-section">${renderProjectGoals(p, true)}</div>
+        <details class="es-edit-details" data-eid="pe_${p.id}" ${openEdits.has('pe_' + p.id) ? 'open' : ''}>
+          <summary>${ico('edit')} Editar detalhes</summary>
+          ${projectEditFieldsHtml(p, clients)}
+        </details>
+        <div class="es-footer-acts">
+          <button type="button" class="es-sec" data-a="parch" data-id="${p.id}">${p.archived ? 'Restaurar' : 'Arquivar'}</button>
+          <button type="button" class="btn-danger-ghost" data-a="pdel" data-id="${p.id}" aria-label="Excluir projeto">${ico('trash')} Excluir</button>
+        </div>`
+    };
+  }
+  if (kind === 'newJob') {
+    const jAreas = jobAreaOptions('');
+    const jSubs = jobSubareaOptions('');
+    const jPlatforms = jobPlatformFilterOptions();
+    return {
+      title: 'Nova vaga',
+      aria: 'Nova vaga',
+      cls: 'es-new-job',
+      headRight: '',
+      body: `<datalist id="jobPlatformsSheet">${jPlatforms.map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+        <datalist id="jobSubareasSheet">${jSubs.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
+        <div class="qa-sheet-row">
+          <input id="qaJobSheet" placeholder="Cliente - Vaga | cole o link" aria-label="Nova vaga em uma linha">
+          <button type="button" class="qa-sheet-submit" data-a="qaJobSheet">${ico('plus')} Adicionar</button>
+        </div>
+        <details class="qa-sheet-more">
+          <summary>${ico('plus')} Formulário completo</summary>
+          <div class="form" style="margin-top:8px">
+            <label>Cliente<input id="jsClient" placeholder="Estúdio / empresa"></label>
+            <label>Vaga<input id="jsRole" placeholder="Editor, designer…"></label>
+            <label class="full">Link<input id="jsUrl" type="url" placeholder="https://…"></label>
+            <label>Plataforma<input id="jsPlatform" list="jobPlatformsSheet"></label>
+            <label>Área<select id="jsArea"><option value="">—</option>${jAreas.map(a => `<option>${esc(a)}</option>`).join('')}</select></label>
+            <label>Subárea<input id="jsSubarea" list="jobSubareasSheet"></label>
+            <label>Ticket<input id="jsTicket" type="number" step="0.01" placeholder="0"></label>
+            <label>Prioridade<select id="jsPriority">${PR.map((x, i) => `<option value="${i}" ${i === 1 ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+            <label>Contato<input id="jsContact"></label>
+            <label>Email/handle<input id="jsContactInfo"></label>
+            <label class="full">Notas<textarea id="jsNotes" rows="2"></textarea></label>
+          </div>
+          <button type="button" class="es-primary-btn" style="margin-top:10px" data-a="jobSheetAddFull">Salvar vaga</button>
+        </details>
+        <details class="qa-sheet-more" style="margin-top:6px">
+          <summary>${ico('sparkle')} Colar várias vagas</summary>
+          <textarea id="jobBulkSheetText" rows="3" placeholder="Uma por linha: Cliente - Vaga | link +aplicada @linkedin #motion ~3500"></textarea>
+          <button type="button" class="qa-sheet-sec" data-a="jobSheetBulkAdd">Adicionar em lote</button>
+        </details>`
+    };
+  }
+  if (kind === 'newGoal') {
+    const allGoals = alive(S.goals).map(g => normalizeGoal(g)).filter(Boolean);
+    return {
+      title: 'Nova meta',
+      aria: 'Nova meta',
+      cls: 'es-new-goal',
+      headRight: '',
+      body: goalComposerHtml(allGoals, true)
+    };
+  }
+  if (kind === 'goal') {
+    const rawG = (S.goals || []).find(x => x.id === id && !x.deletedAt);
+    if (!rawG) return null;
+    const g = normalizeGoal(rawG);
+    const ctx = buildGoalsCtx();
+    const isDone = g.status === 'done';
+    const isPaused = g.status === 'paused';
+    const aCol = g.area ? areaColor(g.area) : 'var(--ac)';
+    const km = goalKindMeta(g.kind);
+    const hm = goalHorizonMeta(g.horizon);
+    const cm = goalConfMeta(g.confidence);
+    const yr = goalEffectiveYear(g);
+    const prog = goalProgress(g);
+    const dueBadge = (!isDone && g.due && isIsoDate(g.due))
+      ? (() => { const d = daysBetween(iso(new Date()), g.due); return `<span class="badge ${d < 0 ? 'late' : d <= 14 ? 'soon' : ''}">${d < 0 ? 'atrasada ' + (-d) + 'd' : d === 0 ? 'vence hoje' : fmtDate(g.due) + ' (' + d + 'd)'}</span>`; })()
+      : (g.due ? `<span class="badge">${fmtDate(g.due)}</span>` : '');
+    const headRight = `<div class="goal-head-acts">
+      ${!isDone ? `<button type="button" class="goal-icon-btn${g.pinned ? ' on' : ''}" data-a="gpin" data-id="${esc(g.id)}" aria-label="${g.pinned ? 'Tirar do foco' : 'Fixar no foco'}">${ico('star', g.pinned ? 'ico--on' : '')}</button>` : ''}
+      ${isDone
+        ? `<button type="button" class="goal-icon-btn on" data-a="greopen" data-id="${esc(g.id)}" aria-label="Reabrir meta">${ico('repeat')}</button>`
+        : `<button type="button" class="goal-icon-btn goal-done-btn" data-a="gdone" data-id="${esc(g.id)}" aria-label="Concluir meta">${ico('check')}</button>`}
+    </div>`;
+    const bodyProgress = goalProgressBlockHtml(g, prog, isDone);
+    const checkInOpen = goalCheckInId === g.id;
+    const checkInHtml = checkInOpen ? `<div class="goal-inline-form goal-checkin-form">
+      <select id="gciConf_${esc(g.id)}" aria-label="Confiança na meta">${GOAL_CONFIDENCE.map(c => `<option value="${esc(c.id)}" ${g.confidence === c.id ? 'selected' : ''}>${esc(c.n)}</option>`).join('')}</select>
+      <input id="gciNote_${esc(g.id)}" data-draft="goalcard:ciNote:${esc(g.id)}" value="${esc(draftGet('goalcard:ciNote:' + g.id))}" type="text" placeholder="O que avançou ou travou?" aria-label="Nota do check-in">
+      <button type="button" class="goal-btn-primary" data-a="gcheckin" data-id="${esc(g.id)}">Registrar</button>
+      <button type="button" class="btn-sm" data-a="goalCloseInline">Cancelar</button>
+    </div>` : '';
+    const quickRow = !isDone ? `<div class="es-primary-acts">
+      <button type="button" class="es-cta" data-a="gToTask" data-id="${esc(g.id)}">${ico('plus')} Tarefa hoje</button>
+      <button type="button" class="es-sec" data-a="goalOpenCheckIn" data-id="${esc(g.id)}">${ico('checklist')} Check-in</button>
+    </div>` : '';
+    return {
+      title: g.t || '(Sem título)',
+      aria: 'Detalhes da meta',
+      cls: 'es-goal',
+      borderColor: aCol,
+      headRight,
+      body: `<div class="es-meta-row">
+          <span class="goal-kind-badge">${ico(km.icon)} ${esc(km.short)}</span>
+          <span class="tag">${esc(hm.short)}${yr ? ' · ' + yr : ''}</span>
+          ${g.area ? `<span class="tag tag-area" style="--c:${aCol}">${esc(areaLabel(g.area))}</span>` : ''}
+          ${!isDone ? `<span class="goal-conf-pill" style="--gc:${cm.color}"><i></i>${esc(cm.n)}</span>` : '<span class="goal-conf-pill" style="--gc:var(--ok)"><i></i>Concluída</span>'}
+          ${dueBadge}
+        </div>
+        <div class="es-section" style="border-top:0;padding-top:4px">${bodyProgress}</div>
+        ${quickRow}${checkInHtml}
+        ${goalDetailsBodyHtml(g, ctx, true)}`
+    };
+  }
+  return null;
+}
+function renderEntitySheet(preserveScroll, forceCreation) {
+  const el = document.getElementById('entitySheet');
+  if (!el) return;
+  if (!entitySheet) { el.hidden = true; el.innerHTML = ''; return; }
+  if (isEntitySheetCreation(entitySheet.kind) && !forceCreation && !el.hidden && el.firstElementChild) return;
+  if (!isEntitySheetCreation(entitySheet.kind) && !forceCreation && preserveScroll) {
+    const ae = document.activeElement;
+    if (ae && el.contains(ae) && (ae.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName))) return;
+  }
+  const prevPanel = el.querySelector('.entity-sheet-panel');
+  const prevScroll = preserveScroll && prevPanel ? prevPanel.scrollTop : 0;
+  const content = buildEntitySheetContent(entitySheet.kind, entitySheet.id, entitySheet.meta);
+  if (!content) { closeEntitySheet(true); return; }
+  el.hidden = false;
+  el.innerHTML = `<div class="app-sheet-panel entity-sheet-panel ${esc(content.cls || '')}" role="dialog" aria-modal="true" aria-label="${esc(content.aria)}"${content.borderColor ? ` style="--c:${content.borderColor}"` : ''} tabindex="-1">
+    <div class="app-sheet-grab" aria-hidden="true"></div>
+    <div class="app-sheet-head entity-sheet-head">
+      <span class="app-sheet-title">${esc(content.title)}</span>
+      <div class="es-head-right">${content.headRight || ''}<button type="button" class="app-sheet-close" data-a="closeEntitySheet" aria-label="Fechar">${ico('x')}</button></div>
+    </div>
+    <div class="es-body">${content.body}</div>
+  </div>`;
+  const panel = el.querySelector('.entity-sheet-panel');
+  if (panel) {
+    bindSheetDragToClose(panel, '.app-sheet-head', closeEntitySheet);
+    if (prevScroll) panel.scrollTop = prevScroll;
+  }
+}
+
 /* Trap de foco no sheet "Mais" enquanto aberto. */
 if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('keydown', ev => {
@@ -1657,7 +2040,8 @@ function isUserEditing() {
     if (!ae || ae === document.body || ae === document.documentElement) return false;
     const inScope = !!(ae.closest && (
       ae.closest('#app') || ae.closest('#focusOverlay') ||
-      ae.closest('#taskSheet') || ae.closest('#quickAddSheet') || ae.closest('#weekFilterSheet')
+      ae.closest('#taskSheet') || ae.closest('#quickAddSheet') || ae.closest('#weekFilterSheet') ||
+      ae.closest('#entitySheet') || ae.closest('#jobFollowUpSheet')
     ));
     if (!inScope) return false;
     if (ae.isContentEditable || (ae.closest && ae.closest('[contenteditable="true"]'))) return true;
@@ -1750,6 +2134,9 @@ function render() {
   }
   if (weekFilterSheetOpen && (!document.activeElement || document.activeElement.id !== 'filterTextSheet')) {
     renderWeekFilterSheet(true);
+  }
+  if (typeof entitySheet !== 'undefined' && entitySheet && typeof renderEntitySheet === 'function') {
+    renderEntitySheet(true, false);
   }
 }
 
@@ -2790,51 +3177,58 @@ function viewJobs() {
   return `<datalist id="jobPlatforms">${jPlatforms.map(p => `<option value="${esc(p)}">`).join('')}</datalist><datalist id="jobSubareas">${jSubs.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
     <div class="job-kpis"><div class="kpi"><div class="kpi-label">Ativas</div><div class="kpi-value">${stats.active.length}</div><div class="kpi-sub">${dueCount?`<span class="late">${dueCount} follow-up${dueCount>1?'s':''} agora</span>`:'em dia'}</div></div><div class="kpi" title="${rrTitle}"><div class="kpi-label">Taxa resp.</div><div class="kpi-value">${stats.applied.length?Math.round(stats.responseRate*100)+'%':'—'}</div><div class="kpi-sub">${rrSub}</div></div><div class="kpi"><div class="kpi-label">Pipeline</div><div class="kpi-value" style="font-size:16px">${fmtBRL(stats.pipelineValue)}</div><div class="kpi-sub">ponderado</div></div><div class="kpi"><div class="kpi-label">1ª resp.</div><div class="kpi-value">${stats.medianTime?stats.medianTime.toFixed(0)+'d':'—'}</div><div class="kpi-sub">mediana</div></div></div>
     <div class="job-kpis-mobile"><div class="kpi job-kpi-mobile job-stats"><div class="js"><span class="js-k">Ativas</span><b>${stats.active.length}</b>${overdue?`<i class="late">${overdue} venc.</i>`:(dueCount?`<i class="soon">${dueCount} hoje</i>`:'<i>em dia</i>')}</div><div class="js" title="${rrTitle}"><span class="js-k">Resposta</span><b>${stats.applied.length?Math.round(stats.responseRate*100)+'%':'—'}</b><i>${stats.responded.length}/${stats.applied.length}</i></div><div class="js"><span class="js-k">Pipeline</span><b>${fmtBRL(stats.pipelineValue)}</b></div><div class="js"><span class="js-k">1ª resp.</span><b>${stats.medianTime?stats.medianTime.toFixed(0)+'d':'—'}</b></div></div></div>
-    ${dueBannerHtml}
     <div class="add job-add"><input id="qaJob" placeholder="Cliente - Vaga | cole o link" aria-label="Nova vaga em uma linha"><button data-a="qaJob" aria-label="Adicionar vaga" title="Adicionar vaga">${ico('plus')}</button></div>
-    <div class="job-hint">${ico('sparkle')} <span>Cole o link junto: <code>Estúdio X - Editor | https://…</code></span></div>
     ${viewBarHtml}
     ${ghostSubHtml}
     <div class="job-controls">
-    <details class="job-bulk" data-eid="jobBulk" ${openEdits.has('jobBulk') ? 'open' : ''}><summary>${ico('plus')} Colar várias</summary>
-      <div class="job-bulk-body">
-        <div class="msg" style="margin:0 0 6px">Uma vaga por linha — <code>Cliente - Vaga | link +estágio @plataforma #área ~ticket</code></div>
-        <textarea id="jobBulkText" rows="3" data-draft="job:bulk" placeholder="Estúdio Aurora - Editor de vídeo | https://vaga.com/123 +aplicada @linkedin #motion ~3500">${esc(draftGet('job:bulk'))}</textarea>
-        <div class="acts" style="margin-top:6px"><button data-a="jobBulkAnalyze">Analisar</button><button data-a="jobBulkAdd" ${bulkAddable ? '' : 'disabled'} data-n="${bulkAddable}">Adicionar${bulkAddable ? ' ' + bulkAddable : ''}</button></div>
-        ${bulkPreviewHtml}
-      </div>
-    </details>
-    <details class="job-more" data-eid="jobAdd" ${openEdits.has('jobAdd')?'open':''}><summary>+ detalhes</summary><div class="form"><label>Cliente<input id="jClient" data-draft="job:jClient" value="${jobDraftEsc('jClient')}"></label><label>Vaga<input id="jRole" data-draft="job:jRole" value="${jobDraftEsc('jRole')}"></label><label class="full">Link<input id="jUrl" data-draft="job:jUrl" value="${jobDraftEsc('jUrl')}"></label><label>Plataforma<input id="jPlatform" list="jobPlatforms" data-draft="job:jPlatform" value="${jobDraftEsc('jPlatform')}"></label><label>Área<select id="jArea" data-draft="job:jArea"><option value="">—</option>${jAreas.map(a=>`<option ${jobDraft('jArea')===a?'selected':''}>${esc(a)}</option>`).join('')}</select></label><label>Subárea<input id="jSubarea" list="jobSubareas" data-draft="job:jSubarea" value="${jobDraftEsc('jSubarea')}"></label><label>Ticket<input id="jTicket" type="number" data-draft="job:jTicket" value="${jobDraftEsc('jTicket')}"></label><label>Prioridade<select id="jPriority" data-draft="job:jPriority">${PR.map((x,i)=>`<option value="${i}" ${String(i)===(jobDraft('jPriority')||'1')?'selected':''}>${x}</option>`).join('')}</select></label><label>Contato<input id="jContact" data-draft="job:jContact" value="${jobDraftEsc('jContact')}"></label><label>Email/handle<input id="jContactInfo" data-draft="job:jContactInfo" value="${jobDraftEsc('jContactInfo')}"></label><label class="full">Notas<textarea id="jNotes" rows="2" data-draft="job:jNotes">${jobDraftEsc('jNotes')}</textarea></label></div><button data-a="jobAddFull" style="margin-top:8px">Adicionar</button></details>
-    <details class="job-taxonomy job-more" data-eid="jobTaxonomy" ${openEdits.has('jobTaxonomy')?'open':''}><summary>Áreas<span class="sum-long"> e subáreas</span></summary>
-      <div class="job-tax"><div class="job-tax-head"><b>Áreas</b><span>${jobAreas().length} opç${jobAreas().length===1?'ão':'ões'}</span></div>
-        <div class="job-tax-pills">${jobAreas().map(a => `<span class="tag">${esc(a)}<button data-a="jobAreaDel" data-v="${esc(a)}" title="Remover área" aria-label="Remover área ${esc(a)}">${ico('x')}</button></span>`).join('') || '<span class="job-tax-empty">Nenhuma área.</span>'}</div>
-        <div class="add"><input id="jobAreaNew" placeholder="Nova área"><button data-a="jobAreaAdd" aria-label="Adicionar área" title="Adicionar área">${ico('plus')}</button></div>
-      </div>
-      <div class="job-tax"><div class="job-tax-head"><b>Subáreas</b><span>${jobSubareas().length} opç${jobSubareas().length===1?'ão':'ões'}</span></div>
-        <div class="job-tax-pills">${jobSubareas().map(a => `<span class="tag">${esc(a)}<button data-a="jobSubareaDel" data-v="${esc(a)}" title="Remover subárea" aria-label="Remover subárea ${esc(a)}">${ico('x')}</button></span>`).join('') || '<span class="job-tax-empty">Nenhuma subárea.</span>'}</div>
-        <div class="add"><input id="jobSubareaNew" placeholder="Nova subárea"><button data-a="jobSubareaAdd" aria-label="Adicionar subárea" title="Adicionar subárea">${ico('plus')}</button></div>
-      </div>
-      <div class="job-tax"><div class="job-tax-head"><b>Plataformas</b><span>${jobPlatforms().length} opç${jobPlatforms().length===1?'ão':'ões'}</span></div>
-        <div class="job-tax-pills">${jobPlatforms().map(a => `<span class="tag">${esc(a)}<button data-a="jobPlatformDel" data-v="${esc(a)}" title="Remover plataforma" aria-label="Remover plataforma ${esc(a)}">${ico('x')}</button></span>`).join('') || '<span class="job-tax-empty">Nenhuma plataforma.</span>'}</div>
-        <div class="add"><input id="jobPlatformNew" placeholder="Nova plataforma"><button data-a="jobPlatformAdd" aria-label="Adicionar plataforma" title="Adicionar plataforma">${ico('plus')}</button></div>
-      </div>
-    </details>
-    ${jobFiltersToggle}
-    <button type="button" data-a="jobImportJson" title="Importar vagas de um arquivo JSON">Importar JSON</button>
-    <button type="button" data-a="jobExportJson" title="Exportar vagas em JSON">Exportar JSON</button>
-    <input type="file" id="jobImportFile" accept=".json,application/json" hidden>
+      ${jobFiltersToggle}
+      <details class="job-tools-menu" data-eid="jobTools" ${openEdits.has('jobTools') ? 'open' : ''}>
+        <summary>${ico('sliders')} Mais</summary>
+        <div class="job-tools-panel">
+          <details class="job-bulk" data-eid="jobBulk" ${openEdits.has('jobBulk') ? 'open' : ''}><summary>${ico('plus')} Colar várias</summary>
+            <div class="job-bulk-body">
+              <div class="msg" style="margin:0 0 6px">Uma vaga por linha — <code>Cliente - Vaga | link +estágio @plataforma #área ~ticket</code></div>
+              <textarea id="jobBulkText" rows="3" data-draft="job:bulk" placeholder="Estúdio Aurora - Editor de vídeo | https://vaga.com/123 +aplicada @linkedin #motion ~3500">${esc(draftGet('job:bulk'))}</textarea>
+              <div class="acts" style="margin-top:6px"><button data-a="jobBulkAnalyze">Analisar</button><button data-a="jobBulkAdd" ${bulkAddable ? '' : 'disabled'} data-n="${bulkAddable}">Adicionar${bulkAddable ? ' ' + bulkAddable : ''}</button></div>
+              ${bulkPreviewHtml}
+            </div>
+          </details>
+          <details class="job-more" data-eid="jobAdd" ${openEdits.has('jobAdd')?'open':''}><summary>+ detalhes</summary><div class="form"><label>Cliente<input id="jClient" data-draft="job:jClient" value="${jobDraftEsc('jClient')}"></label><label>Vaga<input id="jRole" data-draft="job:jRole" value="${jobDraftEsc('jRole')}"></label><label class="full">Link<input id="jUrl" data-draft="job:jUrl" value="${jobDraftEsc('jUrl')}"></label><label>Plataforma<input id="jPlatform" list="jobPlatforms" data-draft="job:jPlatform" value="${jobDraftEsc('jPlatform')}"></label><label>Área<select id="jArea" data-draft="job:jArea"><option value="">—</option>${jAreas.map(a=>`<option ${jobDraft('jArea')===a?'selected':''}>${esc(a)}</option>`).join('')}</select></label><label>Subárea<input id="jSubarea" list="jobSubareas" data-draft="job:jSubarea" value="${jobDraftEsc('jSubarea')}"></label><label>Ticket<input id="jTicket" type="number" data-draft="job:jTicket" value="${jobDraftEsc('jTicket')}"></label><label>Prioridade<select id="jPriority" data-draft="job:jPriority">${PR.map((x,i)=>`<option value="${i}" ${String(i)===(jobDraft('jPriority')||'1')?'selected':''}>${x}</option>`).join('')}</select></label><label>Contato<input id="jContact" data-draft="job:jContact" value="${jobDraftEsc('jContact')}"></label><label>Email/handle<input id="jContactInfo" data-draft="job:jContactInfo" value="${jobDraftEsc('jContactInfo')}"></label><label class="full">Notas<textarea id="jNotes" rows="2" data-draft="job:jNotes">${jobDraftEsc('jNotes')}</textarea></label></div><button data-a="jobAddFull" style="margin-top:8px">Adicionar</button></details>
+          <details class="job-taxonomy job-more" data-eid="jobTaxonomy" ${openEdits.has('jobTaxonomy')?'open':''}><summary>Áreas e subáreas</summary>
+            <div class="job-tax"><div class="job-tax-head"><b>Áreas</b><span>${jobAreas().length} opç${jobAreas().length===1?'ão':'ões'}</span></div>
+              <div class="job-tax-pills">${jobAreas().map(a => `<span class="tag">${esc(a)}<button data-a="jobAreaDel" data-v="${esc(a)}" title="Remover área" aria-label="Remover área ${esc(a)}">${ico('x')}</button></span>`).join('') || '<span class="job-tax-empty">Nenhuma área.</span>'}</div>
+              <div class="add"><input id="jobAreaNew" placeholder="Nova área"><button data-a="jobAreaAdd" aria-label="Adicionar área" title="Adicionar área">${ico('plus')}</button></div>
+            </div>
+            <div class="job-tax"><div class="job-tax-head"><b>Subáreas</b><span>${jobSubareas().length} opç${jobSubareas().length===1?'ão':'ões'}</span></div>
+              <div class="job-tax-pills">${jobSubareas().map(a => `<span class="tag">${esc(a)}<button data-a="jobSubareaDel" data-v="${esc(a)}" title="Remover subárea" aria-label="Remover subárea ${esc(a)}">${ico('x')}</button></span>`).join('') || '<span class="job-tax-empty">Nenhuma subárea.</span>'}</div>
+              <div class="add"><input id="jobSubareaNew" placeholder="Nova subárea"><button data-a="jobSubareaAdd" aria-label="Adicionar subárea" title="Adicionar subárea">${ico('plus')}</button></div>
+            </div>
+            <div class="job-tax"><div class="job-tax-head"><b>Plataformas</b><span>${jobPlatforms().length} opç${jobPlatforms().length===1?'ão':'ões'}</span></div>
+              <div class="job-tax-pills">${jobPlatforms().map(a => `<span class="tag">${esc(a)}<button data-a="jobPlatformDel" data-v="${esc(a)}" title="Remover plataforma" aria-label="Remover plataforma ${esc(a)}">${ico('x')}</button></span>`).join('') || '<span class="job-tax-empty">Nenhuma plataforma.</span>'}</div>
+              <div class="add"><input id="jobPlatformNew" placeholder="Nova plataforma"><button data-a="jobPlatformAdd" aria-label="Adicionar plataforma" title="Adicionar plataforma">${ico('plus')}</button></div>
+            </div>
+          </details>
+          <div class="job-tools-io">
+            <button type="button" data-a="jobImportJson" title="Importar vagas de um arquivo JSON">Importar JSON</button>
+            <button type="button" data-a="jobExportJson" title="Exportar vagas em JSON">Exportar JSON</button>
+          </div>
+          <input type="file" id="jobImportFile" accept=".json,application/json" hidden>
+        </div>
+      </details>
     </div>
     <div class="job-filters${showJobFilters ? ' open' : ''}" id="jobFilters">
     <div class="filter-bar job-filter-bar"><span class="filter-ico" aria-hidden="true">${ico('search')}</span><input id="jobSearch" placeholder="Buscar cliente, vaga ou contato…" value="${esc(jobFilter.text)}"><select id="jobFilterStage"><option value="active" ${jobFilter.stage==='active'?'selected':''}>Ativas</option><option value="all" ${jobFilter.stage==='all'?'selected':''}>Todas</option>${JOB_STAGES.map(s => `<option value="${s.id}" ${jobFilter.stage===s.id?'selected':''}>${s.n}</option>`).join('')}</select><select id="jobFilterPriority"><option value="all" ${jobFilter.priority!=='high'?'selected':''}>Prioridade</option><option value="high" ${jobFilter.priority==='high'?'selected':''}>Alta</option></select><select id="jobFilterPlatform"><option value="">Plataforma</option>${jobPlatformFilterOptions().map(p => `<option value="${esc(p)}" ${jobFilter.platform===p?'selected':''}>${esc(p)}</option>`).join('')}</select><select id="jobFilterArea"><option value="">Área</option>${jobAreaFilterOptions().map(a => `<option value="${esc(a)}" ${jobFilter.area===a?'selected':''}>${esc(a)}</option>`).join('')}</select>${hasSecondaryFilter ? `<button type="button" class="btn-sm job-clear-filters" data-a="jobClearFilters">Limpar</button>` : ''}</div>
     </div>
-    <h3>${listHeading} <span class="count">(${filtered.length})</span></h3>
     <div id="jobList">${items.length ? items.map(({a}) => cardJob(a)).join('') : `<div class="msg">${emptyMsg}</div>`}</div>`;
+}
+function jobEditFormHtml(app) {
+  const k = f => `applications:${app.id}:${f}`;
+  return `<div class="form"><label>Cliente<input data-p="${esc(k('client'))}" value="${esc(app.client)}"></label><label>Vaga<input data-p="${esc(k('role'))}" value="${esc(app.role)}"></label><label class="full">Link<input data-p="${esc(k('url'))}" value="${esc(app.url||'')}"></label><label>Contato<input data-p="${esc(k('contactName'))}" value="${esc(app.contactName||'')}"></label><label>Email/handle<input data-p="${esc(k('contactInfo'))}" value="${esc(app.contactInfo||'')}"></label><label>Plataforma<input data-p="${esc(k('platform'))}" list="jobPlatforms" value="${esc(app.platform||'')}"></label><label>Área<select data-p="${esc(k('area'))}"><option value="">—</option>${jobAreaOptions(app.area).map(a => `<option value="${esc(a)}" ${app.area===a?'selected':''}>${esc(a)}</option>`).join('')}</select></label><label>Subárea<input data-p="${esc(k('subarea'))}" list="jobSubareas" value="${esc(app.subarea||'')}"></label><label>Ticket<input type="number" data-p="${esc(k('ticket'))}" value="${app.ticket||0}"></label><label>Prioridade<select data-p="${esc(k('priority'))}">${selOptions(PR.map((x,i)=>[i,x]), app.priority)}</select></label><label>Follow-up<input type="date" data-p="${esc(k('nextFollowUp'))}" value="${esc(app.nextFollowUp||'')}"></label><label>Último contato<input type="date" data-p="${esc(k('lastContact'))}" value="${esc(app.lastContact||'')}"></label><label>Follow-ups feitos<input type="number" min="0" step="1" data-p="${esc(k('followUpsDone'))}" value="${esc(app.followUpsDone ?? '')}" placeholder="auto"></label><label class="full">Notas<textarea data-p="${esc(k('notes'))}" rows="2">${esc(app.notes||'')}</textarea></label></div>`;
 }
 function cardJob(app) {
   const stage = jobStage(app); const terminal = isJobTerminal(app); const days = daysInJobStage(app); const score = jobScore(app);
   const linkedTask = app.linkedTaskId ? T(app.linkedTaskId) : null; const timeInvested = linkedTask ? taskMinutes(linkedTask) : 0;
   const proj = app.projectId ? S.projects.find(p => p.id === app.projectId) : null;
-  const k = f => `applications:${app.id}:${f}`;
   const today = iso(new Date());
   const cycleDone = jobCycleFollowUps(app);
   const fuState = jobFollowUpState(app, today);
@@ -2859,8 +3253,6 @@ function cardJob(app) {
   const silentBadge = (app.lastContact && silentDays > 0 && !terminal)
     ? `<span class="job-silent">silêncio há ${silentDays}d</span>`
     : (app.lastContact === today && !terminal ? '<span class="job-silent is-today">contato hoje</span>' : '');
-  // v170 — vale também para vaga com link: “Abrir e aplicar” abre o link,
-  // “Apliquei” marca a fase sem abrir nada (as duas opções ficam disponíveis).
   const prospectCta = (app.stage === 'prospect') ? `<div class="prospect-cta"><span style="font-size:12px;color:var(--mu)">Ainda não apliquei.</span><button data-a="jobApply" data-id="${app.id}" title="Marcar como aplicada sem abrir o link">${ico('check')} Apliquei</button></div>` : '';
   const projectBadge = proj ? `<span class="tag" style="color:var(--ok);cursor:pointer" data-a="gotoProject" data-id="${proj.id}">${ico('chevron-down','ico--next')} ${esc(proj.n)}</span>` : '';
   const canConvert = !terminal && (app.stage === 'offer' || app.stage === 'accepted') && !app.projectId;
@@ -2888,7 +3280,7 @@ function cardJob(app) {
   const contactRow = (app.contactName || app.contactInfo)
     ? `<div class="meta job-contact-row">${app.contactName?`<span class="tag">${ico('user')} ${esc(app.contactName)}</span>`:''}${app.contactInfo?`<button type="button" class="job-contact-copy" data-a="jobCopyContact" data-id="${app.id}" title="Copiar contato">${ico('copy')} ${esc(app.contactInfo)}</button>`:''}</div>`
     : '';
-  return `<div class="job-card ${terminal?'terminal':''}${fuState==='overdue'?' is-overdue':''}${fuState==='today'?' is-today':''}" style="--c:${themeColor(stage.color)}"><div class="big" style="margin:0 0 2px"><div class="job-title"><span class="job-client">${esc(app.client)}</span>${app.role && app.role!==app.client ? ' — ' + esc(app.role) : ''}</div><span class="stage-badge" style="--c:${themeColor(stage.color)}">${stage.n}</span></div>${(cadenceBadge || fuBadge || provenanceBadge || silentBadge) ? `<div class="job-followup-row">${cadenceBadge}${fuBadge}${provenanceBadge}${silentBadge}</div>` : ''}<div class="meta">${prMark(app.priority)}<span class="pr-lbl">${PR[app.priority]}</span>${app.platform?`<span class="tag">${esc(app.platform)}</span>`:''}${app.area?`<span class="tag tag-skill" style="--c:${alive(S.skills).find(s=>s.n===app.area)?.color||'var(--mu)'}">${esc(app.area)}</span>`:''}${app.subarea?`<span class="tag tag-sub">${esc(app.subarea)}</span>`:''}${app.ticket?`<span class="tag">${fmtBRL(app.ticket)}</span>`:''}${!terminal && days>0?`<span class="tag">${days}d na fase</span>`:''}${timeInvested?`<span class="tag tag-time">${ico('timer')} ${fmtMin(timeInvested)}</span>`:''}${app.url?`<a class="tag" href="${esc(app.url)}" target="_blank" rel="noopener noreferrer">vaga ↗</a>`:''}${!terminal?`<span class="score-badge ${scoreClass(score)}">${score}</span>`:''}${projectBadge}</div>${contactRow}${app.notes ? `<div class="tdesc">${esc(app.notes)}</div>` : ''}${prospectCta}<div class="acts job-acts-desktop">${!app.url?`<button data-a="jobAddLink" data-id="${app.id}" title="Colar o link desta vaga" aria-label="Adicionar link">+ link</button>`:''}${app.stage==='prospect' && app.url?`<button class="primary" data-a="jobOpenApply" data-id="${app.id}">Abrir e aplicar ↗</button>`:''}${canDoFu?`<button class="primary" data-a="jobOpenFu" data-id="${app.id}">${nextFuLabel}</button>`:''}${!terminal && app.stage==='applied'?`<button data-a="jobQuickResponded" data-id="${app.id}">Respondeu</button>`:''}${canDoFu?`<button data-a="jobSnoozeQuick" data-id="${app.id}" data-days="3" title="Adiar follow-up em 3 dias">Adiar +3d</button>`:''}${app.stage==='ghosted'?`<button class="primary" data-a="jobOpenFu" data-id="${app.id}" data-mode="responded">Respondeu / Reabrir</button>`:''}<select class="postpone-sel" data-a="jobStage" data-id="${app.id}"><option value="">${terminal?'Reabrir em…':'→ estágio'}</option>${JOB_STAGES.filter(s => s.id !== app.stage).map(s => `<option value="${s.id}">${s.n}</option>`).join('')}</select>${canDoFu && !app.linkedTaskId?`<button data-a="jobCreateTask" data-id="${app.id}">+ Tarefa</button>`:''}${canConvert?`<button data-a="jobConvert" data-id="${app.id}" style="background:var(--ok);color:#000">→ Virou projeto</button>`:''}<button data-a="jobDel" data-id="${app.id}" aria-label="Excluir vaga" title="Excluir vaga">${ico('x')}</button></div><div class="job-acts-mobile">${mobilePrimary}<button type="button" class="job-more-btn" data-a="jobOpenFu" data-id="${app.id}" aria-label="Mais ações para ${esc(app.client)}">Ações</button></div><details data-eid="${app.id}" ${openEdits.has(app.id)?'open':''}><summary>Editar</summary><div class="form"><label>Cliente<input data-p="${esc(k('client'))}" value="${esc(app.client)}"></label><label>Vaga<input data-p="${esc(k('role'))}" value="${esc(app.role)}"></label><label class="full">Link<input data-p="${esc(k('url'))}" value="${esc(app.url||'')}"></label><label>Contato<input data-p="${esc(k('contactName'))}" value="${esc(app.contactName||'')}"></label><label>Email/handle<input data-p="${esc(k('contactInfo'))}" value="${esc(app.contactInfo||'')}"></label><label>Plataforma<input data-p="${esc(k('platform'))}" list="jobPlatforms" value="${esc(app.platform||'')}"></label><label>Área<select data-p="${esc(k('area'))}"><option value="">—</option>${jobAreaOptions(app.area).map(a => `<option value="${esc(a)}" ${app.area===a?'selected':''}>${esc(a)}</option>`).join('')}</select></label><label>Subárea<input data-p="${esc(k('subarea'))}" list="jobSubareas" value="${esc(app.subarea||'')}"></label><label>Ticket<input type="number" data-p="${esc(k('ticket'))}" value="${app.ticket||0}"></label><label>Prioridade<select data-p="${esc(k('priority'))}">${selOptions(PR.map((x,i)=>[i,x]), app.priority)}</select></label><label>Follow-up<input type="date" data-p="${esc(k('nextFollowUp'))}" value="${esc(app.nextFollowUp||'')}"></label><label>Último contato<input type="date" data-p="${esc(k('lastContact'))}" value="${esc(app.lastContact||'')}"></label><label>Follow-ups feitos<input type="number" min="0" step="1" data-p="${esc(k('followUpsDone'))}" value="${esc(app.followUpsDone ?? '')}" placeholder="auto"></label><label class="full">Notas<textarea data-p="${esc(k('notes'))}" rows="2">${esc(app.notes||'')}</textarea></label></div>${historyHtml}</details></div>`;
+  return `<div class="job-card ${terminal?'terminal':''}${fuState==='overdue'?' is-overdue':''}${fuState==='today'?' is-today':''}" style="--c:${themeColor(stage.color)}"><div class="big" style="margin:0 0 2px"><div class="job-title"><span class="job-client">${esc(app.client)}</span>${app.role && app.role!==app.client ? ' — ' + esc(app.role) : ''}</div><span class="stage-badge" style="--c:${themeColor(stage.color)}"${!terminal ? ` title="Score: ${score}"` : ''}>${stage.n}</span></div>${(cadenceBadge || fuBadge || provenanceBadge || silentBadge) ? `<div class="job-followup-row">${cadenceBadge}${fuBadge}${provenanceBadge}${silentBadge}</div>` : ''}<div class="meta">${prMark(app.priority)}<span class="pr-lbl">${PR[app.priority]}</span>${app.platform?`<span class="tag">${esc(app.platform)}</span>`:''}${app.area?`<span class="tag tag-skill" style="--c:${alive(S.skills).find(s=>s.n===app.area)?.color||'var(--mu)'}">${esc(app.area)}</span>`:''}${app.subarea?`<span class="tag tag-sub">${esc(app.subarea)}</span>`:''}${app.ticket?`<span class="tag">${fmtBRL(app.ticket)}</span>`:''}${!terminal && days>0?`<span class="tag">${days}d na fase</span>`:''}${timeInvested?`<span class="tag tag-time">${ico('timer')} ${fmtMin(timeInvested)}</span>`:''}${app.url?`<a class="tag" href="${esc(app.url)}" target="_blank" rel="noopener noreferrer">vaga ↗</a>`:''}${projectBadge}</div>${contactRow}${app.notes ? `<div class="tdesc">${esc(app.notes)}</div>` : ''}${prospectCta}<div class="acts job-acts-desktop">${!app.url?`<button data-a="jobAddLink" data-id="${app.id}" title="Colar o link desta vaga" aria-label="Adicionar link">+ link</button>`:''}${app.stage==='prospect' && app.url?`<button class="primary" data-a="jobOpenApply" data-id="${app.id}">Abrir e aplicar ↗</button>`:''}${canDoFu?`<button class="primary" data-a="jobOpenFu" data-id="${app.id}">${nextFuLabel}</button>`:''}${!terminal && app.stage==='applied'?`<button data-a="jobQuickResponded" data-id="${app.id}">Respondeu</button>`:''}${canDoFu?`<button data-a="jobSnoozeQuick" data-id="${app.id}" data-days="3" title="Adiar follow-up em 3 dias">Adiar +3d</button>`:''}${app.stage==='ghosted'?`<button class="primary" data-a="jobOpenFu" data-id="${app.id}" data-mode="responded">Respondeu / Reabrir</button>`:''}<select class="postpone-sel" data-a="jobStage" data-id="${app.id}"><option value="">${terminal?'Reabrir em…':'→ estágio'}</option>${JOB_STAGES.filter(s => s.id !== app.stage).map(s => `<option value="${s.id}">${s.n}</option>`).join('')}</select>${canDoFu && !app.linkedTaskId?`<button data-a="jobCreateTask" data-id="${app.id}">+ Tarefa</button>`:''}${canConvert?`<button data-a="jobConvert" data-id="${app.id}" style="background:var(--ok);color:var(--on-ac,var(--bg))">→ Virou projeto</button>`:''}<button data-a="jobDel" data-id="${app.id}" aria-label="Excluir vaga" title="Excluir vaga">${ico('x')}</button></div><div class="job-acts-mobile">${mobilePrimary}<button type="button" class="job-more-btn" data-a="jobOpenFu" data-id="${app.id}" aria-label="Mais ações para ${esc(app.client)}">Ações</button></div><details data-eid="${app.id}" ${openEdits.has(app.id)?'open':''}><summary>Editar</summary>${jobEditFormHtml(app)}${historyHtml}</details></div>`;
 }
 
 let projAddOpen = false;
@@ -2899,6 +3291,55 @@ function fmtStudyNum(n) {
   const r = Math.round(num(n) * 10) / 10;
   return Number.isInteger(r) ? String(r) : r.toFixed(1).replace('.', ',');
 }
+function projectAddFormHtml(isCourse, clients) {
+  if (isCourse) {
+    return `<div class="form">
+      <label class="full">Nome<input id="cn" placeholder="Ex.: Cálculo II"></label>
+      <label>Instituição<input id="cinst" list="courseInstList" placeholder="Ex.: UFMG"></label>
+      <label>Tipo<select id="ctype">${STUDY_TYPES.map(x => `<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label>
+      <label>Período<input id="cterm" placeholder="Ex.: 2026/2"></label>
+      <label>Professor (opcional)<input id="cteacher"></label>
+    </div>
+    <button class="es-primary-btn" data-a="paddCourse" style="margin-top:8px">${ico('plus')} Criar disciplina</button>`;
+  }
+  return `<div class="form"><label>Nome<input id="pn"></label><label>Área<select id="pa">${getAreas().map(a=>`<option value="${esc(a.id)}">${esc(a.n)}</option>`).join('')}</select></label><label>Cliente<select id="pclient"><option value="">—</option>${clients.map(c => `<option value="${c.id}">${esc(c.n)}</option>`).join('')}</select></label><label>Prazo<input id="pdu" type="date"></label><label>Recompensa<input id="prw"></label></div>
+    <button class="es-primary-btn" data-a="padd" style="margin-top:8px">${ico('plus')} Criar projeto</button>`;
+}
+function courseEditFieldsHtml(p, st) {
+  const study = (p.study && typeof p.study === 'object') ? p.study : mkStudy();
+  const k = f => `projects:${p.id}:${f}`;
+  return `<div class="form">
+    <label class="full">Nome<input data-p="${esc(k('n'))}" value="${esc(p.n)}"></label>
+    <label>Instituição<input data-p="${esc(k('study.inst'))}" list="courseInstList" value="${esc(study.inst||'')}"></label>
+    <label>Tipo<select data-p="${esc(k('study.type'))}">${selOptions(STUDY_TYPES, study.type)}</select></label>
+    <label>Período<input data-p="${esc(k('study.term'))}" value="${esc(study.term||'')}" placeholder="Ex.: 2026/2"></label>
+    <label>Professor<input data-p="${esc(k('study.teacher'))}" value="${esc(study.teacher||'')}"></label>
+    <label>Nota total<input type="number" step="0.5" min="1" data-p="${esc(k('study.total'))}" value="${st.total}"></label>
+    <label>Nota mínima<input type="number" step="0.5" min="0" data-p="${esc(k('study.min'))}" value="${st.min}"></label>
+  </div>`;
+}
+function projectEditFieldsHtml(p, clients) {
+  const k = f => `projects:${p.id}:${f}`;
+  const cur = p.currency || 'BRL';
+  const valUnit = p.billingType === 'hourly' ? `${CURRENCIES[cur].sym}/h` : p.billingType === 'minute' ? `${CURRENCIES[cur].sym}/min` : CURRENCIES[cur].sym;
+  return `<div class="form">
+      <label class="full">Nome<input data-p="${esc(k('n'))}" value="${esc(p.n)}"></label>
+      <label>Área<select data-p="${esc(k('area'))}">${selOptions(getAreas().map(a=>[a.id,a.n]), p.area)}</select></label>
+      <label>Cliente<select data-p="${esc(k('clientId'))}"><option value="">—</option>${clients.map(c => `<option value="${c.id}" ${p.clientId===c.id?'selected':''}>${esc(c.n)}</option>`).join('')}</select></label>
+      <label>Prazo<input type="date" data-p="${esc(k('due'))}" value="${esc(p.due||'')}"></label>
+    </div>
+    <details class="form-sub-details" style="margin-top:8px">
+      <summary>Financeiro e horas</summary>
+      <div class="form" style="margin-top:8px">
+        <label>Cobrança<select data-p="${esc(k('billingType'))}">${selOptions(BILLING_TYPES, p.billingType)}</select></label>
+        <label>Moeda<select data-p="${esc(k('currency'))}">${selOptions(Object.keys(CURRENCIES).map(c=>[c,CURRENCIES[c].sym+' '+c]), cur)}</select></label>
+        <label>Valor (${valUnit})<input type="number" step="0.01" data-p="${esc(k('billingValue'))}" value="${p.billingValue||0}"></label>
+        <label>Valor real (override)<input type="number" step="0.01" data-p="${esc(k('actualValue'))}" value="${p.actualValue ?? ''}"></label>
+        <label>Horas manuais (override)<input type="number" step="0.1" data-p="${esc(k('manualHours'))}" value="${p.manualHours ?? ''}"></label>
+        <label>Recompensa<input data-p="${esc(k('reward'))}" value="${esc(p.reward||'')}"></label>
+      </div>
+    </details>`;
+}
 function viewProjects() {
   const allAlive = alive(S.projects);
   const allProjects = allAlive.filter(p => p.kind !== 'course');
@@ -2906,6 +3347,7 @@ function viewProjects() {
   const isCourse = projView === 'course';
   const activeProjCount = allProjects.filter(p => !p.archived).length;
   const activeCourseCount = allCourses.filter(p => !p.archived).length;
+  const newProjInSheet = !!(entitySheet && entitySheet.kind === 'newProject');
   const seg = `<div class="view-toggle proj-seg" role="tablist" aria-label="Projetos ou disciplinas"><button type="button" role="tab" aria-selected="${!isCourse}" class="${!isCourse ? 'on' : ''}" data-a="projView" data-kind="project">${ico('briefcase')} Projetos <span class="count">${activeProjCount}</span></button><button type="button" role="tab" aria-selected="${isCourse}" class="${isCourse ? 'on' : ''}" data-a="projView" data-kind="course">${ico('flag')} Disciplinas <span class="count">${activeCourseCount}</span></button></div>`;
   if (isCourse) {
     const active = allCourses.filter(p => !p.archived);
@@ -2921,18 +3363,9 @@ function viewProjects() {
       <datalist id="courseInstList">${insts.map(v => `<option value="${esc(v)}"></option>`).join('')}</datalist>
       <div class="card proj-add${projAddOpen ? ' open' : ''}">
         <button type="button" class="proj-add-toggle" data-a="toggleProjAdd" aria-expanded="${projAddOpen}" aria-controls="projAddBody">${ico(projAddOpen ? 'x' : 'plus')} ${projAddOpen ? 'Fechar' : 'Adicionar disciplina'}</button>
-        <div class="proj-add-body" id="projAddBody">
-          <div class="form">
-            <label class="full">Nome<input id="cn" placeholder="Ex.: Cálculo II"></label>
-            <label>Instituição<input id="cinst" list="courseInstList" placeholder="Ex.: UFMG"></label>
-            <label>Tipo<select id="ctype">${STUDY_TYPES.map(x => `<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label>
-            <label>Período<input id="cterm" placeholder="Ex.: 2026/2"></label>
-            <label>Professor (opcional)<input id="cteacher"></label>
-          </div>
-          <button data-a="paddCourse" style="margin-top:8px">Criar disciplina</button>
-        </div>
+        <div class="proj-add-body" id="projAddBody">${(projAddOpen && !newProjInSheet) ? projectAddFormHtml(true, []) : ''}</div>
       </div>
-      ${sorted.length ? sorted.map(projectCard).join('') : '<div class="msg">Nenhuma disciplina ativa. Use “Adicionar disciplina” acima.</div>'}
+      <div class="proj-list">${sorted.length ? sorted.map(projectCard).join('') : '<div class="msg">Nenhuma disciplina ativa.</div>'}</div>
       ${archived.length ? `<details class="proj-archived" data-eid="projArchived" ${openEdits.has('projArchived') ? 'open' : ''}><summary>Arquivados (${archived.length})</summary>${archived.map(projectCard).join('')}</details>` : ''}`;
   }
   const active = allProjects.filter(p => !p.archived);
@@ -2948,20 +3381,18 @@ function viewProjects() {
     const sa = statusById.get(a.id), sb = statusById.get(b.id);
     return (statusRank[sa.id] ?? 9) - (statusRank[sb.id] ?? 9) || String(a.due || '9999').localeCompare(String(b.due || '9999')) || (a.n || '').localeCompare(b.n || '', 'pt-BR');
   });
-  const summary = active.length ? `<div class="proj-summary" role="status" aria-label="Resumo dos projetos">
-    <span class="proj-chip proj-chip--active"><i></i>Em andamento <b>${nActive}</b></span>
-    <span class="proj-chip proj-chip--future"><i></i>Futuros <b>${nFuture}</b></span>
-    <span class="proj-chip proj-chip--soon" title="${nLate ? nLate + ' atrasado(s)' : 'Prazo de até 7 dias'}"><i></i>Prazo próximo <b>${nSoon}</b>${nLate ? `<em>${nLate} atrasado${nLate === 1 ? '' : 's'}</em>` : ''}</span>
-  </div>` : '';
+  const summaryChips = [
+    nActive > 0 ? `<span class="proj-chip proj-chip--active"><i></i>Em andamento <b>${nActive}</b></span>` : '',
+    nFuture > 0 ? `<span class="proj-chip proj-chip--future"><i></i>Futuros <b>${nFuture}</b></span>` : '',
+    nSoon > 0 ? `<span class="proj-chip proj-chip--soon" title="${nLate ? nLate + ' atrasado(s)' : 'Prazo de até 7 dias'}"><i></i>Prazo próximo <b>${nSoon}</b>${nLate ? `<em>${nLate} atrasado${nLate === 1 ? '' : 's'}</em>` : ''}</span>` : ''
+  ].filter(Boolean);
+  const summary = (summaryChips.length >= 2 || nSoon > 0) ? `<div class="proj-summary" role="status" aria-label="Resumo dos projetos">${summaryChips.join('')}</div>` : '';
   return `${seg}<div class="card proj-add${projAddOpen ? ' open' : ''}">
     <button type="button" class="proj-add-toggle" data-a="toggleProjAdd" aria-expanded="${projAddOpen}" aria-controls="projAddBody">${ico(projAddOpen ? 'x' : 'plus')} ${projAddOpen ? 'Fechar' : 'Adicionar projeto'}</button>
-    <div class="proj-add-body" id="projAddBody">
-      <div class="form"><label>Nome<input id="pn"></label><label>Área<select id="pa">${getAreas().map(a=>`<option value="${esc(a.id)}">${esc(a.n)}</option>`).join('')}</select></label><label>Cliente<select id="pclient"><option value="">—</option>${clients.map(c => `<option value="${c.id}">${esc(c.n)}</option>`).join('')}</select></label><label>Prazo<input id="pdu" type="date"></label><label>Recompensa<input id="prw"></label></div>
-      <button data-a="padd" style="margin-top:8px">Criar projeto</button>
-    </div>
+    <div class="proj-add-body" id="projAddBody">${(projAddOpen && !newProjInSheet) ? projectAddFormHtml(false, clients) : ''}</div>
   </div>
     ${summary}
-    ${sorted.length ? sorted.map(projectCard).join('') : '<div class="msg">Nenhum projeto ativo. Use “Adicionar projeto” acima.</div>'}
+    <div class="proj-list">${sorted.length ? sorted.map(projectCard).join('') : '<div class="msg">Nenhum projeto ativo.</div>'}</div>
     ${archived.length ? `<details class="proj-archived" data-eid="projArchived" ${openEdits.has('projArchived') ? 'open' : ''}><summary>Arquivados (${archived.length})</summary>${archived.map(projectCard).join('')}</details>` : ''}`;
 }
 function renderProjectGoals(p, flat) {
@@ -2973,7 +3404,7 @@ function renderProjectGoals(p, flat) {
       <span class="sub-txt ${g.d ? 'x' : ''}" contenteditable="true" data-pgedit="${p.id}:${g.id}">${esc(g.t)}</span>
       <button class="btn-sm" data-a="pgup" data-id="${p.id}" data-g="${g.id}" data-i="${i}" title="Subir" aria-label="Subir etapa">${ico('arrow-up')}</button>
       <button class="btn-sm" data-a="pgdown" data-id="${p.id}" data-g="${g.id}" data-i="${i}" title="Descer" aria-label="Descer etapa">${ico('arrow-down')}</button>
-      <button class="btn-sm" data-a="pgdel" data-id="${p.id}" data-g="${g.id}" title="Excluir" aria-label="Excluir etapa">${ico('x')}</button>
+      <button class="btn-sm sub-del" data-a="pgdel" data-id="${p.id}" data-g="${g.id}" title="Excluir" aria-label="Excluir etapa">${ico('x')}</button>
     </div>`).join('');
   const body = `${total ? `<div class="subs">${rows}</div>` : '<div class="msg" style="margin:6px 0">Nenhuma etapa ainda.</div>'}
     <div class="add" style="margin-top:8px">
@@ -3063,9 +3494,19 @@ function courseCard(p, today) {
     }
     summaryText = `${ico('alert')} ${fmtStudyNum(st.atual)}/${fmtStudyNum(st.total)}${nextPart}${weightNote}`;
   }
-  const k = f => `projects:${p.id}:${f}`;
   const instTerm = [study.inst ? `<span>${ico('briefcase')} ${esc(study.inst)}</span>` : '', study.term ? `<span>${ico('calendar')} ${esc(study.term)}</span>` : ''].filter(Boolean).join('');
-  return `<div class="card proj-card proj-card--course proj-card--${st.state}" style="--c:${sm.color};--pc:${sm.color}">
+  const inSheet = !!(entitySheet && entitySheet.kind === 'project' && entitySheet.id === p.id);
+  const editHtml = inSheet ? '' : `<details class="proj-edit" data-eid="pe_${p.id}" ${openEdits.has('pe_' + p.id) ? 'open' : ''}>
+      <summary>${ico('chevron-down','proj-edit-chev')} Editar disciplina</summary>
+      ${courseEditFieldsHtml(p, st)}
+      ${renderCourseEvals(p, st)}
+      ${renderProjectGoals(p, true)}
+      <div class="acts proj-edit-actions">
+        <button data-a="parch" data-id="${p.id}">${p.archived?'Restaurar':'Arquivar'}</button>
+        <button data-a="pdel" data-id="${p.id}" class="proj-del" aria-label="Excluir disciplina" title="Excluir disciplina">${ico('x')} Excluir</button>
+      </div>
+    </details>`;
+  return `<div class="card proj-card proj-card--course proj-card--${st.state}" data-proj-card="${p.id}" style="--c:${sm.color};--pc:${sm.color}">
     <div class="proj-card-head">
       <div class="proj-heading">
         <div class="proj-title-row">
@@ -3075,7 +3516,7 @@ function courseCard(p, today) {
         </div>
         <div class="proj-meta">
           ${instTerm}
-          <span class="course-hours">${ico('clock')} ${mins ? fmtMin(mins) : '0min'}</span>
+          ${mins > 0 ? `<span class="course-hours">${ico('clock')} ${fmtMin(mins)}</span>` : ''}
           ${stepsTotal ? `<span>${ico('flag')} ${stepsLabel} ${stepsDone}/${stepsTotal}</span>` : ''}
         </div>
         <div class="course-summary">${summaryText}</div>
@@ -3085,24 +3526,7 @@ function courseCard(p, today) {
       <div class="proj-pct-bar"><i style="width:${pct}%"></i></div>
       <span class="proj-pct">${pct}%</span>
     </div>
-    <details class="proj-edit" data-eid="pe_${p.id}" ${openEdits.has('pe_' + p.id) ? 'open' : ''}>
-      <summary>${ico('chevron-down','proj-edit-chev')} Editar disciplina</summary>
-      <div class="form">
-        <label class="full">Nome<input data-p="${esc(k('n'))}" value="${esc(p.n)}"></label>
-        <label>Instituição<input data-p="${esc(k('study.inst'))}" list="courseInstList" value="${esc(study.inst||'')}"></label>
-        <label>Tipo<select data-p="${esc(k('study.type'))}">${selOptions(STUDY_TYPES, study.type)}</select></label>
-        <label>Período<input data-p="${esc(k('study.term'))}" value="${esc(study.term||'')}" placeholder="Ex.: 2026/2"></label>
-        <label>Professor<input data-p="${esc(k('study.teacher'))}" value="${esc(study.teacher||'')}"></label>
-        <label>Nota total<input type="number" step="0.5" min="1" data-p="${esc(k('study.total'))}" value="${st.total}"></label>
-        <label>Nota mínima<input type="number" step="0.5" min="0" data-p="${esc(k('study.min'))}" value="${st.min}"></label>
-      </div>
-      ${renderCourseEvals(p, st)}
-      ${renderProjectGoals(p, true)}
-      <div class="acts proj-edit-actions">
-        <button data-a="parch" data-id="${p.id}">${p.archived?'Restaurar':'Arquivar'}</button>
-        <button data-a="pdel" data-id="${p.id}" class="proj-del" aria-label="Excluir disciplina" title="Excluir disciplina">${ico('x')} Excluir</button>
-      </div>
-    </details>
+    ${editHtml}
   </div>`;
 }
 function projectCard(p) {
@@ -3118,25 +3542,39 @@ function projectCard(p) {
   const pct = isComplete ? 100 : (stepsTotal ? Math.round(stepsDone / stepsTotal * 100) : 0);
   const color = areaColor(p.area);
   const status = projectStatus(p);
-  const k = f => `projects:${p.id}:${f}`;
   const earnings = projectEarnings(p);
   const clients = alive(S.clients);
   const client = p.clientId ? clients.find(c => c.id === p.clientId) : null;
-  const clientName = (client && client.n) || p.client || 'Sem cliente';
+  const clientName = (client && client.n) || p.client || '';
   const cur = p.currency || 'BRL';
-  const valUnit = p.billingType === 'hourly' ? `${CURRENCIES[cur].sym}/h` : p.billingType === 'minute' ? `${CURRENCIES[cur].sym}/min` : CURRENCIES[cur].sym;
   const hasBilling = earnings.total > 0 || Number(p.billingValue) > 0;
   const moneyText = earnings.total > 0
     ? fmtMoney(earnings.total, cur)
     : (Number(p.billingValue) > 0 ? `${fmtMoney(p.billingValue, cur)}${p.billingType === 'hourly' ? '/h' : p.billingType === 'minute' ? '/min' : ''}` : '');
   const moneyHtml = hasBilling
     ? `<span class="proj-money">${ico('wallet')} ${moneyText}</span>${p.reward ? `<span class="proj-reward">${ico('sparkle')} ${esc(p.reward)}</span>` : ''}`
-    : (p.reward ? `<span class="proj-money proj-reward">${ico('sparkle')} ${esc(p.reward)}</span>` : `<span class="proj-money proj-money--empty">—</span>`);
-  const dueLabel = p.due ? fmtDate(p.due) : 'Sem prazo';
+    : (p.reward ? `<span class="proj-money proj-reward">${ico('sparkle')} ${esc(p.reward)}</span>` : '');
+  const metaItems = [
+    clientName ? `<span class="proj-client">${ico('user')} ${esc(clientName)}</span>` : '',
+    p.due ? `<span class="proj-due">${ico('calendar')} ${esc(fmtDate(p.due))}</span>` : '',
+    stepsTotal > 0 ? `<span>${ico('flag')} ${stepsLabel} ${stepsDone}/${stepsTotal}</span>` : '',
+    moneyHtml
+  ].filter(Boolean).join('');
   const completeBtn = isComplete
     ? `<button type="button" class="proj-done-btn is-done" data-a="puncomplete" data-id="${p.id}" title="Reabrir projeto">${ico('repeat')} Reabrir</button>`
     : `<button type="button" class="proj-done-btn" data-a="pcomplete" data-id="${p.id}" title="Marcar projeto como concluído">${ico('check')} Concluir</button>`;
-  return `<div class="card proj-card proj-card--${status.id}" style="--c:${color};--pc:${status.color}">
+  const inSheet = !!(entitySheet && entitySheet.kind === 'project' && entitySheet.id === p.id);
+  const editHtml = inSheet ? '' : `<details class="proj-edit" data-eid="pe_${p.id}" ${openEdits.has('pe_' + p.id) ? 'open' : ''}>
+      <summary>${ico('chevron-down','proj-edit-chev')} Editar projeto</summary>
+      ${projectEditFieldsHtml(p, clients)}
+      ${renderProjectGoals(p, true)}
+      <div class="acts proj-edit-actions">
+        ${p.reward && pct===100 ? (p.claimed ? `<span class="badge">${ico('check')} ${esc(p.reward)}</span>` : `<button data-a="claim" data-id="${p.id}" style="background:var(--ac);color:var(--on-ac,#000)">Resgatar</button>`) : (p.reward ? `<span class="badge">${ico('flag')} ${esc(p.reward)}</span>` : '')}
+        <button data-a="parch" data-id="${p.id}">${p.archived?'Restaurar':'Arquivar'}</button>
+        <button data-a="pdel" data-id="${p.id}" class="proj-del" aria-label="Excluir projeto" title="Excluir projeto">${ico('x')} Excluir</button>
+      </div>
+    </details>`;
+  return `<div class="card proj-card proj-card--${status.id}" data-proj-card="${p.id}" style="--c:${color};--pc:${status.color}">
     <div class="proj-card-head">
       <div class="proj-heading">
         <div class="proj-title-row">
@@ -3144,12 +3582,7 @@ function projectCard(p) {
           <span class="proj-status"><i></i>${status.label}</span>
           ${isComplete ? `<span class="proj-status-note">${fmtDate(iso(new Date(p.completedAt)))}</span>` : ''}
         </div>
-        <div class="proj-meta">
-          <span class="proj-client">${ico('user')} ${esc(clientName)}</span>
-          <span class="proj-due">${ico('calendar')} ${esc(dueLabel)}</span>
-          <span>${ico('flag')} ${stepsLabel} ${stepsDone}/${stepsTotal}</span>
-          ${moneyHtml}
-        </div>
+        ${metaItems ? `<div class="proj-meta">${metaItems}</div>` : ''}
       </div>
       ${completeBtn}
     </div>
@@ -3157,27 +3590,7 @@ function projectCard(p) {
       <div class="proj-pct-bar"><i style="width:${pct}%"></i></div>
       <span class="proj-pct">${pct}%</span>
     </div>
-    <details class="proj-edit" data-eid="pe_${p.id}" ${openEdits.has('pe_' + p.id) ? 'open' : ''}>
-      <summary>${ico('chevron-down','proj-edit-chev')} Editar projeto</summary>
-      <div class="form">
-        <label class="full">Nome<input data-p="${esc(k('n'))}" value="${esc(p.n)}"></label>
-        <label>Área<select data-p="${esc(k('area'))}">${selOptions(getAreas().map(a=>[a.id,a.n]), p.area)}</select></label>
-        <label>Cliente<select data-p="${esc(k('clientId'))}"><option value="">—</option>${clients.map(c => `<option value="${c.id}" ${p.clientId===c.id?'selected':''}>${esc(c.n)}</option>`).join('')}</select></label>
-        <label>Prazo<input type="date" data-p="${esc(k('due'))}" value="${esc(p.due||'')}"></label>
-        <label>Cobrança<select data-p="${esc(k('billingType'))}">${selOptions(BILLING_TYPES, p.billingType)}</select></label>
-        <label>Moeda<select data-p="${esc(k('currency'))}">${selOptions(Object.keys(CURRENCIES).map(c=>[c,CURRENCIES[c].sym+' '+c]), cur)}</select></label>
-        <label>Valor (${valUnit})<input type="number" step="0.01" data-p="${esc(k('billingValue'))}" value="${p.billingValue||0}"></label>
-        <label>Valor real (override)<input type="number" step="0.01" data-p="${esc(k('actualValue'))}" value="${p.actualValue ?? ''}"></label>
-        <label>Horas manuais (override)<input type="number" step="0.1" data-p="${esc(k('manualHours'))}" value="${p.manualHours ?? ''}"></label>
-        <label>Recompensa<input data-p="${esc(k('reward'))}" value="${esc(p.reward||'')}"></label>
-      </div>
-      ${renderProjectGoals(p, true)}
-      <div class="acts proj-edit-actions">
-        ${p.reward && pct===100 ? (p.claimed ? `<span class="badge">${ico('check')} ${esc(p.reward)}</span>` : `<button data-a="claim" data-id="${p.id}" style="background:var(--ac);color:#000">Resgatar</button>`) : (p.reward ? `<span class="badge">${ico('flag')} ${esc(p.reward)}</span>` : '')}
-        <button data-a="parch" data-id="${p.id}">${p.archived?'Restaurar':'Arquivar'}</button>
-        <button data-a="pdel" data-id="${p.id}" class="proj-del" aria-label="Excluir projeto" title="Excluir projeto">${ico('x')} Excluir</button>
-      </div>
-    </details>
+    ${editHtml}
   </div>`;
 }
 
@@ -3376,7 +3789,7 @@ function goalMatchesFilter(g) {
   }
   return true;
 }
-function goalComposerHtml(allGoals) {
+function goalComposerHtml(allGoals, inSheet) {
   const curY = new Date().getFullYear();
   const gdv = (k, def) => draftHas('goal:' + k) ? draftGet('goal:' + k) : (def == null ? '' : String(def));
   const dk = gdv('kind', goalDraftKind || 'milestone') || 'milestone';
@@ -3426,11 +3839,11 @@ function goalComposerHtml(allGoals) {
     typeFields = `<label class="full">Primeiros marcos (1 por linha)<textarea id="gInitMilestones" data-draft="goal:milestones" rows="2" placeholder="Definir escopo&#10;Entregar versão inicial">${esc(msVal)}</textarea></label>`;
   }
 
-  return `<div class="card goal-composer">
-    <div class="goal-composer-head">
-      <div><b>Nova meta</b><span class="goal-composer-tip">Clareza (Locke &amp; Latham) + plano Se–Então (WOOP) · rascunho salvo automaticamente</span></div>
+  const head = inSheet ? '' : `<div class="goal-composer-head">
+      <div><b>Nova meta</b></div>
       <button type="button" class="btn-sm" data-a="goalToggleAdd" aria-label="Recolher criação de meta" title="Recolher (rascunho fica salvo)">${ico('x')}</button>
-    </div>
+    </div>`;
+  const inner = `${head}
     <div class="goal-kind-picker" role="group" aria-label="Tipo de meta">${kindBtns}</div>
     <div class="form">
       <label class="full">Título claro e específico<input id="gn" data-draft="goal:t" value="${esc(titleVal)}" placeholder="${dk === 'purchase' ? 'Ex.: Comprar monitor 4K para edição' : dk === 'habit' ? 'Ex.: Praticar portfólio toda semana' : dk === 'numeric' ? 'Ex.: Fechar 5 clientes recorrentes' : 'Ex.: Lançar portfólio 2026 atualizado'}"></label>
@@ -3441,7 +3854,7 @@ function goalComposerHtml(allGoals) {
       ${typeFields}
     </div>
     <details class="goal-woop-details" data-eid="goalWoopComposer"${openEdits.has('goalWoopComposer') ? ' open' : ''}>
-      <summary>${ico('sparkle')} Tornar científica (WOOP + ritmo semanal)</summary>
+      <summary>${ico('sparkle')} WOOP e ritmo semanal</summary>
       <div class="form" style="margin-top:8px">
         <label class="full">Resultado desejado (por que importa?)<input id="gOutcome" data-draft="goal:outcome" value="${esc(outcomeVal)}" placeholder="O que melhora de verdade quando você conseguir?"></label>
         <label class="full">Principal obstáculo interno/externo<input id="gObstacle" data-draft="goal:obstacle" value="${esc(obstacleVal)}" placeholder="Ex.: Cansaço no fim do dia, falta de foco..."></label>
@@ -3452,9 +3865,214 @@ function goalComposerHtml(allGoals) {
       </div>
     </details>
     <div class="acts" style="margin-top:10px">
-      <button type="button" class="goal-btn-primary" data-a="gadd">${ico('plus')} Criar meta</button>
-      <button type="button" data-a="goalToggleAdd">Recolher</button>
+      <button type="button" class="goal-btn-primary${inSheet ? ' es-primary-btn' : ''}" data-a="gadd">${ico('plus')} Criar meta</button>
+      ${inSheet ? '' : `<button type="button" data-a="goalToggleAdd">Recolher</button>`}
       ${hasDraft ? `<button type="button" class="goal-clear-link" data-a="goalDiscardDraft">Limpar rascunho</button>` : ''}
+    </div>`;
+  return inSheet ? inner : `<div class="card goal-composer">${inner}</div>`;
+}
+function buildGoalsCtx() {
+  const allGoals = alive(S.goals).map(g => normalizeGoal(g)).filter(Boolean);
+  const byId = {}, childrenOf = {}, projById = {}, skillById = {}, taskById = {};
+  allGoals.forEach(g => { byId[g.id] = g; });
+  allGoals.forEach(g => { if (g.parentId && byId[g.parentId]) (childrenOf[g.parentId] = childrenOf[g.parentId] || []).push(g); });
+  const allProjs = alive(S.projects).filter(p => !p.archived && p.kind !== 'course');
+  allProjs.forEach(p => { projById[p.id] = p; });
+  const allSkills = alive(S.skills).filter(s => !s.archived);
+  allSkills.forEach(s => { skillById[s.id] = s; });
+  alive(S.tasks).forEach(t => { taskById[t.id] = t; });
+  return {byId, childrenOf, allGoals, allProjs, allSkills, projById, skillById, taskById};
+}
+function goalProgressBlockHtml(g, prog, isDone) {
+  const safeUrl = safeGoalUrl(g.url);
+  const leadDone = g.leadAction ? goalWeekLeadCount(g) : 0;
+  if (g.kind === 'habit') {
+    const cons = goalWeeklyConsistency(g, 6);
+    const target = Math.max(1, cons.target);
+    const dots = Array.from({length: Math.min(target, 10)}, (_, i) => `<i class="goal-week-dot${i < leadDone ? ' hit' : ''}"></i>`).join('');
+    const hist = cons.series.map(s => `<span class="goal-cons-bar${s.hit ? ' hit' : ''}${s.isCurrent ? ' cur' : ''}" title="${esc(fmtDate(s.week))}: ${s.count}/${s.target}"><i style="height:${Math.min(100, Math.round((s.count / s.target) * 100))}%"></i></span>`).join('');
+    return `<div class="goal-habit-row">
+      <div class="goal-habit-main">
+        <div class="goal-week-dots" aria-label="${leadDone} de ${target} esta semana">${dots}<span class="goal-prog-label">${esc(prog.label)}</span></div>
+        <div class="goal-prog-sub">${esc(prog.sublabel)}</div>
+      </div>
+      <div class="goal-cons-chart" aria-label="Consistência das últimas 6 semanas">${hist}</div>
+      ${!isDone ? `<button type="button" class="goal-quick-plus" data-a="glead" data-id="${esc(g.id)}" title="Registrar +1 execução esta semana">${ico('plus')} 1</button>` : ''}
+    </div>`;
+  }
+  const subWithPct = prog.sublabel ? `${prog.sublabel} · ${prog.pct}%` : `${prog.pct}%`;
+  let out = `<div class="goal-prog-head"><span class="goal-prog-label">${esc(prog.label)}</span><span class="goal-prog-sub">${esc(subWithPct)}</span></div>
+    ${bar(prog.pct, '', '')}`;
+  if (!isDone && g.kind === 'purchase') {
+    const openContrib = goalContribId === g.id;
+    out += `<div class="goal-inline-ctrl">
+      <button type="button" class="btn-sm" data-a="gcontrib" data-id="${esc(g.id)}" data-amt="100">+100</button>
+      <button type="button" class="btn-sm" data-a="gcontrib" data-id="${esc(g.id)}" data-amt="500">+500</button>
+      <button type="button" class="btn-sm" data-a="goalOpenContrib" data-id="${esc(g.id)}">${openContrib ? 'Fechar aporte' : '+ Aporte'}</button>
+      ${safeUrl ? `<a class="btn-sm goal-ext-link" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">Ver produto ↗</a>` : ''}
+    </div>
+    ${openContrib ? `<div class="goal-inline-form">
+      <input id="gcAmt_${esc(g.id)}" data-draft="goalcard:cAmt:${esc(g.id)}" value="${esc(draftGet('goalcard:cAmt:' + g.id))}" type="number" step="0.01" placeholder="Valor (${esc(g.currency)})" aria-label="Valor do aporte">
+      <input id="gcNote_${esc(g.id)}" data-draft="goalcard:cNote:${esc(g.id)}" value="${esc(draftGet('goalcard:cNote:' + g.id))}" type="text" placeholder="Nota (opcional)" aria-label="Nota do aporte">
+      <button type="button" class="goal-btn-primary" data-a="gcontrib" data-id="${esc(g.id)}">Salvar</button>
+    </div>` : ''}`;
+  } else if (!isDone && g.kind === 'numeric') {
+    out += `<div class="goal-inline-ctrl">
+      <button type="button" class="btn-sm" data-a="gstep" data-id="${esc(g.id)}" data-delta="-1" aria-label="Diminuir 1">−1</button>
+      <button type="button" class="btn-sm" data-a="gstep" data-id="${esc(g.id)}" data-delta="1" aria-label="Aumentar 1">+1</button>
+      <button type="button" class="btn-sm" data-a="gstep" data-id="${esc(g.id)}" data-delta="5" aria-label="Aumentar 5">+5</button>
+    </div>`;
+  } else if (!isDone && prog.mode === 'manual') {
+    out += `<input type="range" min="0" max="100" step="5" value="${g.p}" data-p="goals:${esc(g.id)}:p" aria-label="Progresso de ${esc(g.t)}">`;
+  }
+  return out;
+}
+function goalWoopSummaryHtml(g) {
+  const obsTrim = (g.obstacle || '').trim();
+  const ifTrim = (g.ifThen || '').trim();
+  if (obsTrim && ifTrim) {
+    if (/^se\b/i.test(ifTrim)) {
+      return `<div class="goal-woop-strip"><b>Obstáculo:</b> ${esc(obsTrim)} · <b>Plano:</b> ${esc(ifTrim)}</div>`;
+    }
+    const obsClean = obsTrim.replace(/^se\s+/i, '');
+    const ifClean = ifTrim.replace(/^ent[aã]o\s+/i, '');
+    return `<div class="goal-woop-strip"><b>Se</b> ${esc(obsClean)} <b>→ então</b> ${esc(ifClean)}</div>`;
+  }
+  if (obsTrim) return `<div class="goal-woop-strip"><b>Obstáculo:</b> ${esc(obsTrim)}</div>`;
+  if (ifTrim) return `<div class="goal-woop-strip"><b>Plano:</b> ${esc(ifTrim)}</div>`;
+  return '';
+}
+function goalDetailsBodyHtml(g, ctx, inSheet) {
+  const prog = goalProgress(g);
+  const clarity = goalClarity(g);
+  const yr = goalEffectiveYear(g);
+  const isDone = g.status === 'done';
+  const isPaused = g.status === 'paused';
+  const ms = (g.milestones || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+  const parent = g.parentId ? ctx.byId[g.parentId] : null;
+  const children = ctx.childrenOf[g.id] || [];
+  const linkedProjs = (g.projectIds || []).map(id => ctx.projById[id]).filter(Boolean);
+  const linkedSkills = (g.skillIds || []).map(id => ctx.skillById[id]).filter(Boolean);
+  const linkedTasks = (g.taskIds || []).map(id => ctx.taskById[id]).filter(Boolean);
+  const doneTasks = linkedTasks.filter(t => t.done).length;
+  const leadDone = g.leadAction ? goalWeekLeadCount(g) : 0;
+  const leadTarget = Math.max(0, Math.round(num(g.leadPerWeek)));
+  const woopHtml = goalWoopSummaryHtml(g);
+  const linksSummary = [
+    parent ? `<span class="tag">${ico('target')} ${esc(parent.t)}</span>` : '',
+    children.length ? `<span class="tag">${children.length} submeta${children.length === 1 ? '' : 's'}</span>` : '',
+    linkedProjs.length ? `<span class="tag">${ico('folder')} ${linkedProjs.length} projeto${linkedProjs.length === 1 ? '' : 's'}</span>` : '',
+    linkedSkills.length ? `<span class="tag">${ico('sparkle')} ${esc(linkedSkills[0].n)}${linkedSkills.length > 1 ? ' +' + (linkedSkills.length - 1) : ''}</span>` : '',
+    linkedTasks.length ? `<span class="tag">${ico('check')} ${doneTasks}/${linkedTasks.length} tarefas</span>` : '',
+    (g.checkIns || []).length ? `<span class="tag">${ico('checklist')} ${(g.checkIns || []).length} check-in${(g.checkIns || []).length === 1 ? '' : 's'}</span>` : ''
+  ].filter(Boolean).join('');
+  const msRows = ms.map((m, mi) => `<div class="sub">
+    <button type="button" class="chk s" data-a="gmtog" data-id="${esc(g.id)}" data-m="${esc(m.id)}" title="${m.d ? 'Reabrir marco' : 'Concluir marco'}">${m.d ? '✓' : ''}</button>
+    <span class="sub-txt${m.d ? ' x' : ''}" contenteditable="true" data-gmedit="${esc(g.id)}:${esc(m.id)}">${esc(m.t)}</span>
+    ${!m.d ? `<button type="button" class="btn-sm" data-a="gmToTask" data-id="${esc(g.id)}" data-m="${esc(m.id)}" title="Criar tarefa hoje">→ Hoje</button>` : ''}
+    <button type="button" class="btn-sm" data-a="gmup" data-id="${esc(g.id)}" data-m="${esc(m.id)}" data-i="${mi}" aria-label="Subir marco">${ico('arrow-up')}</button>
+    <button type="button" class="btn-sm" data-a="gmdown" data-id="${esc(g.id)}" data-m="${esc(m.id)}" data-i="${mi}" aria-label="Descer marco">${ico('arrow-down')}</button>
+    <button type="button" class="btn-sm sub-del" data-a="gmdel" data-id="${esc(g.id)}" data-m="${esc(m.id)}" aria-label="Excluir marco">${ico('x')}</button>
+  </div>`).join('');
+  const availableProjs = ctx.allProjs.filter(p => !(g.projectIds || []).includes(p.id));
+  const availableSkills = ctx.allSkills.filter(s => !(g.skillIds || []).includes(s.id));
+  const curY = new Date().getFullYear();
+  const yrOptions = [...new Set([curY, curY + 1, curY + 2].concat(yr ? [yr] : []))].sort((a, b) => a - b);
+  const editFieldsHtml = `<div class="form" style="margin-top:8px">
+    <label class="full">Título<input data-p="goals:${esc(g.id)}:t" value="${esc(g.t)}"></label>
+    <label>Tipo<select data-p="goals:${esc(g.id)}:kind">${selOptions(GOAL_KINDS.map(k => [k.id, k.n]), g.kind)}</select></label>
+    <label>Horizonte<select data-p="goals:${esc(g.id)}:horizon">${selOptions(GOAL_HORIZONS.map(h => [h.id, h.n]), g.horizon)}</select></label>
+    <label>Ano alvo<select data-p="goals:${esc(g.id)}:year"><option value="">Sem ano</option>${yrOptions.map(y => `<option value="${y}" ${yr === y ? 'selected' : ''}>${y}</option>`).join('')}</select></label>
+    <label>Área<select data-p="goals:${esc(g.id)}:area"><option value="">—</option>${selOptions(getAreas().map(a => [a.id, a.n]), g.area)}</select></label>
+    <label>Prazo<input type="date" data-p="goals:${esc(g.id)}:due" value="${esc(g.due || '')}"></label>
+    <label>Confiança<select data-p="goals:${esc(g.id)}:confidence">${selOptions(GOAL_CONFIDENCE.map(c => [c.id, c.n]), g.confidence)}</select></label>
+    ${g.kind === 'purchase' || g.kind === 'numeric' ? `<label>Alvo<input type="number" step="0.01" min="0" data-p="goals:${esc(g.id)}:targetVal" value="${g.targetVal || 0}"></label>
+    <label>Atual<input type="number" step="0.01" min="0" data-p="goals:${esc(g.id)}:currentVal" value="${g.currentVal || 0}"></label>` : ''}
+    ${g.kind === 'purchase' ? `<label>Moeda<select data-p="goals:${esc(g.id)}:currency">${selOptions(Object.keys(CURRENCIES).map(c => [c, CURRENCIES[c].sym + ' ' + c]), g.currency)}</select></label>
+    <label>Link<input type="url" data-p="goals:${esc(g.id)}:url" value="${esc(g.url || '')}" placeholder="https://..."></label>` : ''}
+    ${g.kind === 'numeric' ? `<label>Unidade<input data-p="goals:${esc(g.id)}:unit" value="${esc(g.unit || '')}" placeholder="clientes, livros..."></label>` : ''}
+    <label class="full">Resultado desejado (WOOP)<input data-p="goals:${esc(g.id)}:outcome" value="${esc(g.outcome || '')}" placeholder="Por que essa meta importa?"></label>
+    <label class="full">Obstáculo principal (WOOP)<input data-p="goals:${esc(g.id)}:obstacle" value="${esc(g.obstacle || '')}" placeholder="O que costuma te travar?"></label>
+    <label class="full">Plano Se–Então (WOOP)<input data-p="goals:${esc(g.id)}:ifThen" value="${esc(g.ifThen || '')}" placeholder="Se acontecer X, então farei Y."></label>
+    <label>Ação semanal (Lead)<input data-p="goals:${esc(g.id)}:leadAction" value="${esc(g.leadAction || '')}" placeholder="O que você faz toda semana"></label>
+    <label>Vezes/semana<input type="number" min="0" max="14" data-p="goals:${esc(g.id)}:leadPerWeek" value="${g.leadPerWeek || 0}"></label>
+    <label class="full">Meta maior (pai)<select data-p="goals:${esc(g.id)}:parentId"><option value="">— Independente —</option>${ctx.allGoals.filter(x => x.id !== g.id && !x.parentId).map(x => `<option value="${esc(x.id)}" ${g.parentId === x.id ? 'selected' : ''}>${esc(x.t)}</option>`).join('')}</select></label>
+  </div>`;
+  const leadExtra = (g.kind !== 'habit' && g.leadAction)
+    ? `<div class="goal-lead-strip"><span class="goal-lead-txt">${ico('repeat')} <b>${esc(g.leadAction)}</b> · ${leadDone}${leadTarget ? '/' + leadTarget : ''} esta semana</span>${!isDone ? `<button type="button" class="btn-sm" data-a="glead" data-id="${esc(g.id)}">+1</button>` : ''}</div>`
+    : '';
+  const summaryTop = [
+    g.outcome ? `<div class="goal-outcome" style="margin-top:0">${esc(g.outcome)}</div>` : '',
+    woopHtml,
+    leadExtra,
+    linksSummary ? `<div class="goal-links-row">${linksSummary}</div>` : ''
+  ].filter(Boolean).join('');
+  const milestonesSec = `<div class="goal-det-sec">
+    <div class="goal-subhead">${ico('flag')} Marcos (${prog.milestonesDone}/${ms.length})</div>
+    ${ms.length ? `<div class="subs">${msRows}</div>` : '<div class="msg">Quebre em passos pequenos e verificáveis.</div>'}
+    <div class="add" style="margin-top:6px">
+      <input data-gmadd="${esc(g.id)}" data-draft="goalcard:msAdd:${esc(g.id)}" value="${esc(draftGet('goalcard:msAdd:' + g.id))}" placeholder="Novo marco (Enter)">
+      <button type="button" data-a="gmadd" data-id="${esc(g.id)}" aria-label="Adicionar marco">${ico('plus')}</button>
+    </div>
+  </div>`;
+  const linksSec = `<div class="goal-det-sec">
+    <div class="goal-subhead">${ico('folder')} Vínculos</div>
+    <div class="goal-link-chips">
+      ${linkedProjs.map(p => `<span class="tag">${ico('folder')} ${esc(p.n)} <button type="button" class="goal-chip-x" data-a="gUnlinkProj" data-id="${esc(g.id)}" data-ref="${esc(p.id)}" aria-label="Remover projeto">×</button></span>`).join('')}
+      ${linkedSkills.map(s => `<span class="tag">${ico('sparkle')} ${esc(s.n)} <button type="button" class="goal-chip-x" data-a="gUnlinkSkill" data-id="${esc(g.id)}" data-ref="${esc(s.id)}" aria-label="Remover habilidade">×</button></span>`).join('')}
+    </div>
+    <div class="goal-link-pickers">
+      ${availableProjs.length ? `<select id="gAddProj_${esc(g.id)}" aria-label="Vincular projeto"><option value="">+ Projeto…</option>${availableProjs.map(p => `<option value="${esc(p.id)}">${esc(p.n)}</option>`).join('')}</select><button type="button" class="btn-sm" data-a="gLinkProj" data-id="${esc(g.id)}">Ligar</button>` : ''}
+      ${availableSkills.length ? `<select id="gAddSkill_${esc(g.id)}" aria-label="Vincular habilidade"><option value="">+ Habilidade…</option>${availableSkills.map(s => `<option value="${esc(s.id)}">${esc(s.n)}</option>`).join('')}</select><button type="button" class="btn-sm" data-a="gLinkSkill" data-id="${esc(g.id)}">Ligar</button>` : ''}
+    </div>
+  </div>`;
+  const contribsSec = (g.contributions || []).length ? `<div class="goal-det-sec">
+    <div class="goal-subhead">${ico('wallet')} Aportes (${g.contributions.length})</div>
+    <div class="goal-mini-list">${g.contributions.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 6).map(c => `<div class="goal-mini-row"><span>${esc(fmtDate(c.date))} ${c.note ? '· ' + esc(c.note) : ''}</span><b>${esc(fmtMoney(c.amount, g.currency))}</b></div>`).join('')}</div>
+  </div>` : '';
+  const checkInsSec = (g.checkIns || []).length ? `<div class="goal-det-sec">
+    <div class="goal-subhead">${ico('history')} Check-ins (${g.checkIns.length})</div>
+    <div class="goal-mini-list">${g.checkIns.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 6).map(c => {
+      const liveMins = (c && c.taskId && ctx.taskById[c.taskId] && typeof taskMinutesForGoal === 'function')
+        ? taskMinutesForGoal(ctx.taskById[c.taskId])
+        : Math.max(0, Math.round(num(c && c.minutes) || 0));
+      const durTxt = (liveMins > 0 && typeof fmtHoursMin === 'function') ? ' · ' + fmtHoursMin(liveMins) : '';
+      return `<div class="goal-mini-row"><span>${new Date(c.at).toLocaleDateString('pt-BR')} · ${esc(goalConfMeta(c.confidence).n)}${durTxt}${c.note ? ' — ' + esc(c.note) : ''}</span><b>${c.p}%</b></div>`;
+    }).join('')}</div>
+  </div>` : '';
+  const claritySec = `<div class="goal-clarity-box">
+    <div class="goal-subhead">${ico('sparkle')} Checklist científico (${clarity.score}/5)</div>
+    <div class="goal-clarity-grid">${clarity.items.map(it => `<div class="goal-cl-item${it.ok ? ' ok' : ''}" title="${esc(it.tip)}">${ico(it.ok ? 'check' : 'alert')}<span>${esc(it.label)}</span></div>`).join('')}</div>
+  </div>`;
+  if (inSheet) {
+    return `${summaryTop ? `<div class="es-section">${summaryTop}</div>` : ''}
+      <div class="es-section">${milestonesSec}</div>
+      <div class="es-section">${linksSec}</div>
+      ${contribsSec ? `<div class="es-section">${contribsSec}</div>` : ''}
+      ${checkInsSec ? `<div class="es-section">${checkInsSec}</div>` : ''}
+      <div class="es-section">${claritySec}</div>
+      <details class="es-edit-details" data-eid="ge_${esc(g.id)}" ${openEdits.has('ge_' + g.id) ? 'open' : ''}>
+        <summary>${ico('edit')} Editar campos da meta</summary>
+        ${editFieldsHtml}
+      </details>
+      <div class="es-footer-acts">
+        ${!isDone ? `<button type="button" class="es-sec" data-a="gpause" data-id="${esc(g.id)}">${isPaused ? 'Retomar' : 'Pausar'}</button>` : ''}
+        <button type="button" class="es-sec" data-a="garch" data-id="${esc(g.id)}">${g.status === 'archived' ? 'Restaurar' : 'Arquivar'}</button>
+        <button type="button" class="btn-danger-ghost" data-a="gdel" data-id="${esc(g.id)}" aria-label="Excluir meta">${ico('trash')} Excluir</button>
+      </div>`;
+  }
+  return `<div class="goal-det-body">
+    ${summaryTop}
+    ${claritySec}
+    ${editFieldsHtml}
+    ${milestonesSec}
+    ${linksSec}
+    ${contribsSec}
+    ${checkInsSec}
+    <div class="acts goal-det-acts">
+      ${!isDone ? `<button type="button" data-a="gpause" data-id="${esc(g.id)}">${isPaused ? 'Retomar' : 'Pausar'}</button>` : ''}
+      <button type="button" data-a="garch" data-id="${esc(g.id)}">${g.status === 'archived' ? 'Restaurar' : 'Arquivar'}</button>
+      <button type="button" class="proj-del" data-a="gdel" data-id="${esc(g.id)}" aria-label="Excluir meta">${ico('trash')} Excluir</button>
     </div>
   </div>`;
 }
@@ -3469,15 +4087,8 @@ function goalCardHtml(g, ctx) {
   const isDone = g.status === 'done';
   const isPaused = g.status === 'paused';
   const aCol = g.area ? areaColor(g.area) : 'var(--ac)';
-  const safeUrl = safeGoalUrl(g.url);
   const ms = (g.milestones || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
   const nextMs = ms.find(m => !m.d) || null;
-  const parent = g.parentId ? ctx.byId[g.parentId] : null;
-  const children = ctx.childrenOf[g.id] || [];
-  const linkedProjs = (g.projectIds || []).map(id => ctx.projById[id]).filter(Boolean);
-  const linkedSkills = (g.skillIds || []).map(id => ctx.skillById[id]).filter(Boolean);
-  const linkedTasks = (g.taskIds || []).map(id => ctx.taskById[id]).filter(Boolean);
-  const doneTasks = linkedTasks.filter(t => t.done).length;
   const leadDone = g.leadAction ? goalWeekLeadCount(g) : 0;
   const leadTarget = Math.max(0, Math.round(num(g.leadPerWeek)));
   const dueBadge = (!isDone && g.due && isIsoDate(g.due))
@@ -3486,48 +4097,7 @@ function goalCardHtml(g, ctx) {
         return `<span class="badge ${d < 0 ? 'late' : d <= 14 ? 'soon' : ''}">${d < 0 ? 'atrasada ' + (-d) + 'd' : d === 0 ? 'vence hoje' : fmtDate(g.due) + ' (' + d + 'd)'}</span>`;
       })()
     : (g.due ? `<span class="badge">${fmtDate(g.due)}</span>` : '');
-
-  let bodyProgress = '';
-  if (g.kind === 'habit') {
-    const cons = goalWeeklyConsistency(g, 6);
-    const target = Math.max(1, cons.target);
-    const dots = Array.from({length: Math.min(target, 10)}, (_, i) => `<i class="goal-week-dot${i < leadDone ? ' hit' : ''}"></i>`).join('');
-    const hist = cons.series.map(s => `<span class="goal-cons-bar${s.hit ? ' hit' : ''}${s.isCurrent ? ' cur' : ''}" title="${esc(fmtDate(s.week))}: ${s.count}/${s.target}"><i style="height:${Math.min(100, Math.round((s.count / s.target) * 100))}%"></i></span>`).join('');
-    bodyProgress = `<div class="goal-habit-row">
-      <div class="goal-habit-main">
-        <div class="goal-week-dots" aria-label="${leadDone} de ${target} esta semana">${dots}<span class="goal-prog-label">${esc(prog.label)}</span></div>
-        <div class="goal-prog-sub">${esc(prog.sublabel)}</div>
-      </div>
-      <div class="goal-cons-chart" aria-label="Consistência das últimas 6 semanas">${hist}</div>
-      ${!isDone ? `<button type="button" class="goal-quick-plus" data-a="glead" data-id="${esc(g.id)}" title="Registrar +1 execução esta semana">${ico('plus')} 1</button>` : ''}
-    </div>`;
-  } else {
-    bodyProgress = `<div class="goal-prog-head"><span class="goal-prog-label">${esc(prog.label)}</span><span class="goal-prog-sub">${esc(prog.sublabel)}</span></div>
-      ${bar(prog.pct, prog.pct + '%', '')}`;
-    if (!isDone && g.kind === 'purchase') {
-      const openContrib = goalContribId === g.id;
-      bodyProgress += `<div class="goal-inline-ctrl">
-        <button type="button" class="btn-sm" data-a="gcontrib" data-id="${esc(g.id)}" data-amt="100">+100</button>
-        <button type="button" class="btn-sm" data-a="gcontrib" data-id="${esc(g.id)}" data-amt="500">+500</button>
-        <button type="button" class="btn-sm" data-a="goalOpenContrib" data-id="${esc(g.id)}">${openContrib ? 'Fechar aporte' : '+ Aporte'}</button>
-        ${safeUrl ? `<a class="btn-sm goal-ext-link" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">Ver produto ↗</a>` : ''}
-      </div>
-      ${openContrib ? `<div class="goal-inline-form">
-        <input id="gcAmt_${esc(g.id)}" data-draft="goalcard:cAmt:${esc(g.id)}" value="${esc(draftGet('goalcard:cAmt:' + g.id))}" type="number" step="0.01" placeholder="Valor (${esc(g.currency)})" aria-label="Valor do aporte">
-        <input id="gcNote_${esc(g.id)}" data-draft="goalcard:cNote:${esc(g.id)}" value="${esc(draftGet('goalcard:cNote:' + g.id))}" type="text" placeholder="Nota (opcional)" aria-label="Nota do aporte">
-        <button type="button" class="goal-btn-primary" data-a="gcontrib" data-id="${esc(g.id)}">Salvar</button>
-      </div>` : ''}`;
-    } else if (!isDone && g.kind === 'numeric') {
-      bodyProgress += `<div class="goal-inline-ctrl">
-        <button type="button" class="btn-sm" data-a="gstep" data-id="${esc(g.id)}" data-delta="-1" aria-label="Diminuir 1">−1</button>
-        <button type="button" class="btn-sm" data-a="gstep" data-id="${esc(g.id)}" data-delta="1" aria-label="Aumentar 1">+1</button>
-        <button type="button" class="btn-sm" data-a="gstep" data-id="${esc(g.id)}" data-delta="5" aria-label="Aumentar 5">+5</button>
-      </div>`;
-    } else if (!isDone && prog.mode === 'manual') {
-      bodyProgress += `<input type="range" min="0" max="100" step="5" value="${g.p}" data-p="goals:${esc(g.id)}:p" aria-label="Progresso de ${esc(g.t)}">`;
-    }
-  }
-
+  const bodyProgress = goalProgressBlockHtml(g, prog, isDone);
   const nextMsHtml = (!isDone && nextMs)
     ? `<div class="goal-next-ms">
         <button type="button" class="chk s" data-a="gmtog" data-id="${esc(g.id)}" data-m="${esc(nextMs.id)}" aria-label="Concluir próximo marco"></button>
@@ -3535,40 +4105,13 @@ function goalCardHtml(g, ctx) {
         <button type="button" class="btn-sm" data-a="gmToTask" data-id="${esc(g.id)}" data-m="${esc(nextMs.id)}" title="Mandar marco para Hoje">→ Hoje</button>
       </div>`
     : '';
-
   const leadStrip = (g.kind !== 'habit' && g.leadAction)
     ? `<div class="goal-lead-strip">
         <span class="goal-lead-txt">${ico('repeat')} <b>${esc(g.leadAction)}</b> · ${leadDone}${leadTarget ? '/' + leadTarget : ''} esta semana</span>
         ${!isDone ? `<button type="button" class="btn-sm" data-a="glead" data-id="${esc(g.id)}">+1</button>` : ''}
       </div>`
     : '';
-
-  const obsTrim = (g.obstacle || '').trim();
-  const ifTrim = (g.ifThen || '').trim();
-  let woopHtml = '';
-  if (obsTrim && ifTrim) {
-    if (/^se\b/i.test(ifTrim)) {
-      woopHtml = `<div class="goal-woop-strip"><b>Obstáculo:</b> ${esc(obsTrim)} · <b>Plano:</b> ${esc(ifTrim)}</div>`;
-    } else {
-      const obsClean = obsTrim.replace(/^se\s+/i, '');
-      const ifClean = ifTrim.replace(/^ent[aã]o\s+/i, '');
-      woopHtml = `<div class="goal-woop-strip"><b>Se</b> ${esc(obsClean)} <b>→ então</b> ${esc(ifClean)}</div>`;
-    }
-  } else if (obsTrim) {
-    woopHtml = `<div class="goal-woop-strip"><b>Obstáculo:</b> ${esc(obsTrim)}</div>`;
-  } else if (ifTrim) {
-    woopHtml = `<div class="goal-woop-strip"><b>Plano:</b> ${esc(ifTrim)}</div>`;
-  }
-
-  const linksSummary = [
-    parent ? `<span class="tag">${ico('target')} ${esc(parent.t)}</span>` : '',
-    children.length ? `<span class="tag">${children.length} submeta${children.length === 1 ? '' : 's'}</span>` : '',
-    linkedProjs.length ? `<span class="tag">${ico('folder')} ${linkedProjs.length} projeto${linkedProjs.length === 1 ? '' : 's'}</span>` : '',
-    linkedSkills.length ? `<span class="tag">${ico('sparkle')} ${esc(linkedSkills[0].n)}${linkedSkills.length > 1 ? ' +' + (linkedSkills.length - 1) : ''}</span>` : '',
-    linkedTasks.length ? `<span class="tag">${ico('check')} ${doneTasks}/${linkedTasks.length} tarefas</span>` : '',
-    (g.checkIns || []).length ? `<span class="tag">${ico('checklist')} ${(g.checkIns || []).length} check-in${(g.checkIns || []).length === 1 ? '' : 's'}</span>` : ''
-  ].filter(Boolean).join('');
-
+  const oneStrip = nextMsHtml || leadStrip;
   const checkInOpen = goalCheckInId === g.id;
   const checkInHtml = checkInOpen ? `<div class="goal-inline-form goal-checkin-form">
     <select id="gciConf_${esc(g.id)}" aria-label="Confiança na meta">${GOAL_CONFIDENCE.map(c => `<option value="${esc(c.id)}" ${g.confidence === c.id ? 'selected' : ''}>${esc(c.n)}</option>`).join('')}</select>
@@ -3576,22 +4119,12 @@ function goalCardHtml(g, ctx) {
     <button type="button" class="goal-btn-primary" data-a="gcheckin" data-id="${esc(g.id)}">Registrar</button>
     <button type="button" class="btn-sm" data-a="goalCloseInline">Cancelar</button>
   </div>` : '';
-
-  const msRows = ms.map((m, mi) => `<div class="sub">
-    <button type="button" class="chk s" data-a="gmtog" data-id="${esc(g.id)}" data-m="${esc(m.id)}" title="${m.d ? 'Reabrir marco' : 'Concluir marco'}">${m.d ? '✓' : ''}</button>
-    <span class="sub-txt${m.d ? ' x' : ''}" contenteditable="true" data-gmedit="${esc(g.id)}:${esc(m.id)}">${esc(m.t)}</span>
-    ${!m.d ? `<button type="button" class="btn-sm" data-a="gmToTask" data-id="${esc(g.id)}" data-m="${esc(m.id)}" title="Criar tarefa hoje">→ Hoje</button>` : ''}
-    <button type="button" class="btn-sm" data-a="gmup" data-id="${esc(g.id)}" data-m="${esc(m.id)}" data-i="${mi}" aria-label="Subir marco">${ico('arrow-up')}</button>
-    <button type="button" class="btn-sm" data-a="gmdown" data-id="${esc(g.id)}" data-m="${esc(m.id)}" data-i="${mi}" aria-label="Descer marco">${ico('arrow-down')}</button>
-    <button type="button" class="btn-sm" data-a="gmdel" data-id="${esc(g.id)}" data-m="${esc(m.id)}" aria-label="Excluir marco">${ico('x')}</button>
-  </div>`).join('');
-
-  const availableProjs = ctx.allProjs.filter(p => !(g.projectIds || []).includes(p.id));
-  const availableSkills = ctx.allSkills.filter(s => !(g.skillIds || []).includes(s.id));
-  const curY = new Date().getFullYear();
-  const yrOptions = [...new Set([curY, curY + 1, curY + 2].concat(yr ? [yr] : []))].sort((a, b) => a - b);
-
-  return `<article class="card goal-card${isDone ? ' is-done' : ''}${isPaused ? ' is-paused' : ''}${g.pinned && !isDone ? ' is-pinned' : ''}" style="--c:${aCol}">
+  const inSheet = !!(entitySheet && entitySheet.kind === 'goal' && entitySheet.id === g.id);
+  const detailsHtml = inSheet ? '' : `<details class="goal-details" data-eid="ge_${esc(g.id)}" ${openEdits.has('ge_' + g.id) ? 'open' : ''}>
+      <summary>${ico('chevron-down', 'goal-det-chev')} Detalhes, marcos e ciência (${clarity.score}/5)</summary>
+      ${goalDetailsBodyHtml(g, ctx, false)}
+    </details>`;
+  return `<article class="card goal-card${isDone ? ' is-done' : ''}${isPaused ? ' is-paused' : ''}${g.pinned && !isDone ? ' is-pinned' : ''}" data-goal-card="${esc(g.id)}" style="--c:${aCol}">
     <div class="goal-card-head">
       <div class="goal-card-title-wrap">
         <h3 class="goal-title">${esc(g.t || '(Sem título)')}</h3>
@@ -3600,11 +4133,9 @@ function goalCardHtml(g, ctx) {
           <span class="tag">${esc(hm.short)}${yr ? ' · ' + yr : ''}</span>
           ${g.area ? `<span class="tag tag-area" style="--c:${aCol}">${esc(areaLabel(g.area))}</span>` : ''}
           ${!isDone ? `<span class="goal-conf-pill" style="--gc:${cm.color}"><i></i>${esc(cm.n)}</span>` : '<span class="goal-conf-pill" style="--gc:var(--ok)"><i></i>Concluída</span>'}
-          ${!isDone ? `<span class="goal-clarity-pill${clarity.score === 5 ? ' full' : ''}" title="Clareza científica: ${clarity.score}/5 critérios preenchidos">${clarity.score}/5</span>` : ''}
           ${dueBadge}
           ${stale >= 14 && !isDone ? `<span class="badge soon">${stale}d sem check-in</span>` : ''}
         </div>
-        ${g.outcome ? `<div class="goal-outcome">${esc(g.outcome)}</div>` : ''}
       </div>
       <div class="goal-head-acts">
         ${!isDone ? `<button type="button" class="goal-icon-btn${g.pinned ? ' on' : ''}" data-a="gpin" data-id="${esc(g.id)}" title="${g.pinned ? 'Tirar do foco' : 'Fixar no foco (até 3)'}" aria-label="${g.pinned ? 'Tirar do foco' : 'Fixar no foco'}">${ico('star', g.pinned ? 'ico--on' : '')}</button>` : ''}
@@ -3615,93 +4146,21 @@ function goalCardHtml(g, ctx) {
     </div>
     <div class="goal-body">
       ${bodyProgress}
-      ${leadStrip}
-      ${nextMsHtml}
-      ${woopHtml}
-      ${linksSummary ? `<div class="goal-links-row">${linksSummary}</div>` : ''}
+      ${oneStrip}
     </div>
     <div class="goal-card-foot">
       ${!isDone ? `<button type="button" class="btn-sm" data-a="gToTask" data-id="${esc(g.id)}">${ico('plus')} Tarefa hoje</button>` : ''}
       ${!isDone ? `<button type="button" class="btn-sm" data-a="goalOpenCheckIn" data-id="${esc(g.id)}">${ico('checklist')} Check-in</button>` : ''}
       <span class="goal-foot-spacer"></span>
+      <button type="button" class="btn-sm goal-mobile-det-btn" data-a="openGoalSheet" data-id="${esc(g.id)}">Detalhes</button>
     </div>
     ${checkInHtml}
-    <details class="goal-details" data-eid="ge_${esc(g.id)}" ${openEdits.has('ge_' + g.id) ? 'open' : ''}>
-      <summary>${ico('chevron-down', 'goal-det-chev')} Detalhes, marcos e ciência (${clarity.score}/5)</summary>
-      <div class="goal-det-body">
-        <div class="goal-clarity-box">
-          <div class="goal-subhead">${ico('sparkle')} Checklist científico (${clarity.score}/5)</div>
-          <div class="goal-clarity-grid">${clarity.items.map(it => `<div class="goal-cl-item${it.ok ? ' ok' : ''}" title="${esc(it.tip)}">${ico(it.ok ? 'check' : 'alert')}<span>${esc(it.label)}</span></div>`).join('')}</div>
-        </div>
-        <div class="form" style="margin-top:10px">
-          <label class="full">Título<input data-p="goals:${esc(g.id)}:t" value="${esc(g.t)}"></label>
-          <label>Tipo<select data-p="goals:${esc(g.id)}:kind">${selOptions(GOAL_KINDS.map(k => [k.id, k.n]), g.kind)}</select></label>
-          <label>Horizonte<select data-p="goals:${esc(g.id)}:horizon">${selOptions(GOAL_HORIZONS.map(h => [h.id, h.n]), g.horizon)}</select></label>
-          <label>Ano alvo<select data-p="goals:${esc(g.id)}:year"><option value="">Sem ano</option>${yrOptions.map(y => `<option value="${y}" ${yr === y ? 'selected' : ''}>${y}</option>`).join('')}</select></label>
-          <label>Área<select data-p="goals:${esc(g.id)}:area"><option value="">—</option>${selOptions(getAreas().map(a => [a.id, a.n]), g.area)}</select></label>
-          <label>Prazo<input type="date" data-p="goals:${esc(g.id)}:due" value="${esc(g.due || '')}"></label>
-          <label>Confiança<select data-p="goals:${esc(g.id)}:confidence">${selOptions(GOAL_CONFIDENCE.map(c => [c.id, c.n]), g.confidence)}</select></label>
-          ${g.kind === 'purchase' || g.kind === 'numeric' ? `<label>Alvo<input type="number" step="0.01" min="0" data-p="goals:${esc(g.id)}:targetVal" value="${g.targetVal || 0}"></label>
-          <label>Atual<input type="number" step="0.01" min="0" data-p="goals:${esc(g.id)}:currentVal" value="${g.currentVal || 0}"></label>` : ''}
-          ${g.kind === 'purchase' ? `<label>Moeda<select data-p="goals:${esc(g.id)}:currency">${selOptions(Object.keys(CURRENCIES).map(c => [c, CURRENCIES[c].sym + ' ' + c]), g.currency)}</select></label>
-          <label>Link<input type="url" data-p="goals:${esc(g.id)}:url" value="${esc(g.url || '')}" placeholder="https://..."></label>` : ''}
-          ${g.kind === 'numeric' ? `<label>Unidade<input data-p="goals:${esc(g.id)}:unit" value="${esc(g.unit || '')}" placeholder="clientes, livros..."></label>` : ''}
-          <label class="full">Resultado desejado (WOOP)<input data-p="goals:${esc(g.id)}:outcome" value="${esc(g.outcome || '')}" placeholder="Por que essa meta importa?"></label>
-          <label class="full">Obstáculo principal (WOOP)<input data-p="goals:${esc(g.id)}:obstacle" value="${esc(g.obstacle || '')}" placeholder="O que costuma te travar?"></label>
-          <label class="full">Plano Se–Então (WOOP)<input data-p="goals:${esc(g.id)}:ifThen" value="${esc(g.ifThen || '')}" placeholder="Se acontecer X, então farei Y."></label>
-          <label>Ação semanal (Lead)<input data-p="goals:${esc(g.id)}:leadAction" value="${esc(g.leadAction || '')}" placeholder="O que você faz toda semana"></label>
-          <label>Vezes/semana<input type="number" min="0" max="14" data-p="goals:${esc(g.id)}:leadPerWeek" value="${g.leadPerWeek || 0}"></label>
-          <label class="full">Meta maior (pai)<select data-p="goals:${esc(g.id)}:parentId"><option value="">— Independente —</option>${ctx.allGoals.filter(x => x.id !== g.id && !x.parentId).map(x => `<option value="${esc(x.id)}" ${g.parentId === x.id ? 'selected' : ''}>${esc(x.t)}</option>`).join('')}</select></label>
-        </div>
-
-        <div class="goal-det-sec">
-          <div class="goal-subhead">${ico('flag')} Marcos (${prog.milestonesDone}/${ms.length})</div>
-          ${ms.length ? `<div class="subs">${msRows}</div>` : '<div class="msg">Quebre em passos pequenos e verificáveis.</div>'}
-          <div class="add" style="margin-top:6px">
-            <input data-gmadd="${esc(g.id)}" data-draft="goalcard:msAdd:${esc(g.id)}" value="${esc(draftGet('goalcard:msAdd:' + g.id))}" placeholder="Novo marco (Enter)">
-            <button type="button" data-a="gmadd" data-id="${esc(g.id)}" aria-label="Adicionar marco">${ico('plus')}</button>
-          </div>
-        </div>
-
-        <div class="goal-det-sec">
-          <div class="goal-subhead">${ico('folder')} Vínculos</div>
-          <div class="goal-link-chips">
-            ${linkedProjs.map(p => `<span class="tag">${ico('folder')} ${esc(p.n)} <button type="button" class="goal-chip-x" data-a="gUnlinkProj" data-id="${esc(g.id)}" data-ref="${esc(p.id)}" aria-label="Remover projeto">×</button></span>`).join('')}
-            ${linkedSkills.map(s => `<span class="tag">${ico('sparkle')} ${esc(s.n)} <button type="button" class="goal-chip-x" data-a="gUnlinkSkill" data-id="${esc(g.id)}" data-ref="${esc(s.id)}" aria-label="Remover habilidade">×</button></span>`).join('')}
-          </div>
-          <div class="goal-link-pickers">
-            ${availableProjs.length ? `<select id="gAddProj_${esc(g.id)}" aria-label="Vincular projeto"><option value="">+ Projeto…</option>${availableProjs.map(p => `<option value="${esc(p.id)}">${esc(p.n)}</option>`).join('')}</select><button type="button" class="btn-sm" data-a="gLinkProj" data-id="${esc(g.id)}">Ligar</button>` : ''}
-            ${availableSkills.length ? `<select id="gAddSkill_${esc(g.id)}" aria-label="Vincular habilidade"><option value="">+ Habilidade…</option>${availableSkills.map(s => `<option value="${esc(s.id)}">${esc(s.n)}</option>`).join('')}</select><button type="button" class="btn-sm" data-a="gLinkSkill" data-id="${esc(g.id)}">Ligar</button>` : ''}
-          </div>
-        </div>
-
-        ${(g.contributions || []).length ? `<div class="goal-det-sec">
-          <div class="goal-subhead">${ico('wallet')} Aportes (${g.contributions.length})</div>
-          <div class="goal-mini-list">${g.contributions.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 6).map(c => `<div class="goal-mini-row"><span>${esc(fmtDate(c.date))} ${c.note ? '· ' + esc(c.note) : ''}</span><b>${esc(fmtMoney(c.amount, g.currency))}</b></div>`).join('')}</div>
-        </div>` : ''}
-
-        ${(g.checkIns || []).length ? `<div class="goal-det-sec">
-          <div class="goal-subhead">${ico('history')} Check-ins (${g.checkIns.length})</div>
-          <div class="goal-mini-list">${g.checkIns.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 6).map(c => {
-            const liveMins = (c && c.taskId && ctx.taskById[c.taskId] && typeof taskMinutesForGoal === 'function')
-              ? taskMinutesForGoal(ctx.taskById[c.taskId])
-              : Math.max(0, Math.round(num(c && c.minutes) || 0));
-            const durTxt = (liveMins > 0 && typeof fmtHoursMin === 'function') ? ' · ' + fmtHoursMin(liveMins) : '';
-            return `<div class="goal-mini-row"><span>${new Date(c.at).toLocaleDateString('pt-BR')} · ${esc(goalConfMeta(c.confidence).n)}${durTxt}${c.note ? ' — ' + esc(c.note) : ''}</span><b>${c.p}%</b></div>`;
-          }).join('')}</div>
-        </div>` : ''}
-
-        <div class="acts goal-det-acts">
-          ${!isDone ? `<button type="button" data-a="gpause" data-id="${esc(g.id)}">${isPaused ? 'Retomar' : 'Pausar'}</button>` : ''}
-          <button type="button" data-a="garch" data-id="${esc(g.id)}">${g.status === 'archived' ? 'Restaurar' : 'Arquivar'}</button>
-          <button type="button" class="proj-del" data-a="gdel" data-id="${esc(g.id)}" aria-label="Excluir meta">${ico('trash')} Excluir</button>
-        </div>
-      </div>
-    </details>
+    ${detailsHtml}
   </article>`;
 }
 function viewGoals() {
-  const allGoals = alive(S.goals).map(g => normalizeGoal(g)).filter(Boolean);
+  const ctx = buildGoalsCtx();
+  const allGoals = ctx.allGoals;
   const f = goalFilter || {year:'all', horizon:'all', kind:'all', area:'', status:'active', text:''};
   const years = goalYearsList(allGoals);
   const activeAll = allGoals.filter(g => g.status !== 'done' && g.status !== 'archived');
@@ -3710,16 +4169,6 @@ function viewGoals() {
   const attentionCount = activeAll.filter(g => g.confidence !== 'on_track').length;
   const doneCount = allGoals.filter(g => g.status === 'done').length;
   const weekLeadTotal = activeAll.reduce((sum, g) => sum + goalWeekLeadCount(g), 0);
-
-  const byId = {}, childrenOf = {}, projById = {}, skillById = {}, taskById = {};
-  allGoals.forEach(g => { byId[g.id] = g; });
-  allGoals.forEach(g => { if (g.parentId && byId[g.parentId]) (childrenOf[g.parentId] = childrenOf[g.parentId] || []).push(g); });
-  const allProjs = alive(S.projects).filter(p => !p.archived && p.kind !== 'course');
-  allProjs.forEach(p => { projById[p.id] = p; });
-  const allSkills = alive(S.skills).filter(s => !s.archived);
-  allSkills.forEach(s => { skillById[s.id] = s; });
-  alive(S.tasks).forEach(t => { taskById[t.id] = t; });
-  const ctx = {byId, childrenOf, allGoals, allProjs, allSkills, projById, skillById, taskById};
 
   const filtered = allGoals.filter(goalMatchesFilter);
   const filteredPinned = f.status === 'active' ? filtered.filter(g => g.pinned && g.status !== 'done' && g.status !== 'archived') : [];
@@ -3994,30 +4443,11 @@ function viewContacts(type, segHtml) {
   const filtersWrap = `<div class="contact-filters${showContactFilters ? ' open' : ''}" id="contactFilters_${type}">${filterPills}${discreet ? '' : tagFilter}</div>`;
   const scopeTotal = all.filter(c => filt.status === 'archived' ? c.archived : !c.archived).length;
   const resultSummary = filtCount ? `<div class="contact-filter-summary" role="status" aria-live="polite">${filtered.length} de ${scopeTotal} contato${scopeTotal === 1 ? '' : 's'} passam nos filtros atuais</div>` : '';
-  const dcKey = k => draftGet('contact:' + type + ':' + k);
-  const dc = k => esc(dcKey(k));
-  const socialPh = isPro ? '@usuario ou URL (LinkedIn, Behance, IG…)' : '@usuario ou URL (Instagram, X, WhatsApp…)';
-  const contextPh = isPro ? 'Como conheceu / relação profissional' : 'De onde conhece / fase da vida';
-  const notesPh = isPro ? 'Briefing, referências, projetos ou detalhes livres' : 'Assuntos, gostos e detalhes para lembrar';
-  const form = `<details class="contact-add" data-eid="contactForm_${type}" ${openEdits.has('contactForm_' + type) ? 'open' : ''}>
+  const formOpen = openEdits.has('contactForm_' + type);
+  const newContactInSheet = !!(entitySheet && entitySheet.kind === 'newContact');
+  const form = `<details class="contact-add" data-eid="contactForm_${type}" ${formOpen ? 'open' : ''}>
     <summary>${ico('plus')} ${isPro ? 'Novo contato' : 'Nova pessoa'}</summary>
-    <div class="card" style="margin-top:8px"><div class="form">
-      <label>Nome<input id="cN_${type}" data-draft="contact:${type}:cN" value="${dc('cN')}"></label>
-      <label>Categoria<select id="cCat_${type}" data-draft="contact:${type}:cCat">${categories.map(c=>`<option ${dcKey('cCat')===c?'selected':''}>${c}</option>`).join('')}</select></label>
-      <label>Investimento<select id="cPriority_${type}" data-draft="contact:${type}:cPriority">${invOpts.map(m => `<option value="${m.level}" ${(dcKey('cPriority') || '1') === String(m.level) ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select></label>
-      <label>${isPro ? 'Onde / Canal' : 'Onde se falam'}<input id="cWhere_${type}" data-draft="contact:${type}:cWhere" value="${dc('cWhere')}" placeholder="${isPro ? 'LinkedIn, evento, indicação…' : 'WhatsApp, faculdade, grupo…'}"></label>
-      <label class="full">Rede social<input id="cUrl_${type}" data-draft="contact:${type}:cUrl" value="${dc('cUrl')}" placeholder="${socialPh}"></label>
-      ${isPro
-        ? `<label>Cargo<input id="cRole_${type}" data-draft="contact:${type}:cRole" value="${dc('cRole')}"></label>`
-        : `<label>Aniversário<input id="cBirthday_${type}" type="date" data-draft="contact:${type}:cBirthday" value="${dc('cBirthday')}"></label>`}
-      <label>Cadência (dias)<input id="cCadence_${type}" type="number" data-draft="contact:${type}:cCadence" value="${dc('cCadence') || (isPro?30:21)}"></label>
-      <label class="full">Contexto<input id="cContext_${type}" data-draft="contact:${type}:cContext" value="${dc('cContext')}" placeholder="${contextPh}"></label>
-      ${isPro ? '' : `<label class="full">Interesses / Assuntos<input id="cInterests_${type}" data-draft="contact:${type}:cInterests" value="${dc('cInterests')}" placeholder="Cinema, música, jogos, viagens…"></label>`}
-      <label class="full">Próximo passo<input id="cNextAction_${type}" data-draft="contact:${type}:cNextAction" value="${dc('cNextAction')}" placeholder="${isPro ? 'Enviar portfólio / propor call na terça' : 'Chamar para um café no fim de semana'}"></label>
-      <label class="full">Última conversa<input id="cLastConv_${type}" data-draft="contact:${type}:cLastConv" value="${dc('cLastConv')}" placeholder="Falou que estava mudando pra Berlim"></label>
-      <label class="full">Tags (vírgula, minúsculas)<input id="cTags_${type}" data-draft="contact:${type}:cTags" list="contactTags" placeholder="${isPro ? 'motion, direção, estúdio' : 'bh, faculdade, música'}" value="${dc('cTags')}"></label>
-      <label class="full">Notas<textarea id="cNotes_${type}" rows="2" data-draft="contact:${type}:cNotes" placeholder="${notesPh}">${dc('cNotes')}</textarea></label>
-    </div><button data-a="cAdd" data-type="${type}" style="margin-top:8px">Adicionar</button></div>
+    ${newContactInSheet ? '' : `<div class="card" style="margin-top:8px">${contactAddFormFieldsHtml(type, false)}<button data-a="cAdd" data-type="${type}" style="margin-top:8px">Adicionar</button></div>`}
   </details>`;
   // O5 — no Orbit, a tag ativa não remove os nós: acende os que batem e apaga
   // os demais por opacidade. Na lista, o filtro continua removendo.
@@ -4025,11 +4455,56 @@ function viewContacts(type, segHtml) {
   const orbitKeep = (view === 'orbit' && filt.tags.length) ? new Set(filtered.map(c => c.id)) : null;
   const cardsHtml = view === 'orbit' ? renderOrbit(type, orbitContacts, orbitKeep) : scored.map(({c, score}) => contactCard(c, score, type)).join('');
   const head = segHtml || `<h3 style="margin-top:0">${isPro ? 'Rede profissional' : 'Amizades e vínculos'}</h3>`;
-  const shownCount = (view === 'orbit' && filt.tags.length) ? orbitContacts.length : filtered.length;
-  const subtitle = isPro
-    ? 'Carreira e oportunidades · priorize quem gera retorno, parcerias ou aprendizado.'
-    : 'Vínculos e presença · cuide de quem importa sem cobrança (score gentil × 0.75).';
-  return `${discreet ? '' : tagDatalist}${head}<div class="msg">${subtitle}</div>${kpis}${investBar}${controls}${filtersWrap}${resultSummary}${form}<h3>${isPro ? 'Contatos' : 'Pessoas'} <span class="count">(${shownCount})</span></h3>${cardsHtml || '<div class="msg">Nenhum contato ainda. Use o botão acima para adicionar.</div>'}`;
+  return `${discreet ? '' : tagDatalist}${head}${kpis}${investBar}${controls}${filtersWrap}${resultSummary}${form}<div class="contact-list">${cardsHtml || '<div class="msg">Nenhum contato ainda.</div>'}</div>`;
+}
+function contactAddFormFieldsHtml(type, compact) {
+  const isPro = type === 'pro';
+  const categories = isPro ? CAT_PRO : CAT_PERSONAL;
+  const invOpts = [0, 1, 2].map(lvl => contactInvestMeta(lvl, type));
+  const dcKey = k => draftGet('contact:' + type + ':' + k);
+  const dc = k => esc(dcKey(k));
+  const socialPh = isPro ? '@usuario ou URL (LinkedIn, Behance, IG…)' : '@usuario ou URL (Instagram, X, WhatsApp…)';
+  const contextPh = isPro ? 'Como conheceu / relação profissional' : 'De onde conhece / fase da vida';
+  const notesPh = isPro ? 'Briefing, referências, projetos ou detalhes livres' : 'Assuntos, gostos e detalhes para lembrar';
+  const coreFields = `<div class="form">
+    <label class="${compact ? 'full' : ''}">Nome<input id="cN_${type}" data-draft="contact:${type}:cN" value="${dc('cN')}"></label>
+    <label>Categoria<select id="cCat_${type}" data-draft="contact:${type}:cCat">${categories.map(c=>`<option ${dcKey('cCat')===c?'selected':''}>${c}</option>`).join('')}</select></label>
+    <label>Investimento<select id="cPriority_${type}" data-draft="contact:${type}:cPriority">${invOpts.map(m => `<option value="${m.level}" ${(dcKey('cPriority') || '1') === String(m.level) ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select></label>
+    <label class="${compact ? 'full' : ''}">${isPro ? 'Onde / Canal' : 'Onde se falam'}<input id="cWhere_${type}" data-draft="contact:${type}:cWhere" value="${dc('cWhere')}" placeholder="${isPro ? 'LinkedIn, evento, indicação…' : 'WhatsApp, faculdade, grupo…'}"></label>
+    <label class="full">Próximo passo<input id="cNextAction_${type}" data-draft="contact:${type}:cNextAction" value="${dc('cNextAction')}" placeholder="${isPro ? 'Enviar portfólio / propor call na terça' : 'Chamar para um café no fim de semana'}"></label>
+  </div>`;
+  const extraFields = `<div class="form">
+    <label class="full">Rede social<input id="cUrl_${type}" data-draft="contact:${type}:cUrl" value="${dc('cUrl')}" placeholder="${socialPh}"></label>
+    ${isPro
+      ? `<label>Cargo<input id="cRole_${type}" data-draft="contact:${type}:cRole" value="${dc('cRole')}"></label>`
+      : `<label>Aniversário<input id="cBirthday_${type}" type="date" data-draft="contact:${type}:cBirthday" value="${dc('cBirthday')}"></label>`}
+    <label>Cadência (dias)<input id="cCadence_${type}" type="number" data-draft="contact:${type}:cCadence" value="${dc('cCadence') || (isPro?30:21)}"></label>
+    <label class="full">Contexto<input id="cContext_${type}" data-draft="contact:${type}:cContext" value="${dc('cContext')}" placeholder="${contextPh}"></label>
+    ${isPro ? '' : `<label class="full">Interesses / Assuntos<input id="cInterests_${type}" data-draft="contact:${type}:cInterests" value="${dc('cInterests')}" placeholder="Cinema, música, jogos, viagens…"></label>`}
+    <label class="full">Última conversa<input id="cLastConv_${type}" data-draft="contact:${type}:cLastConv" value="${dc('cLastConv')}" placeholder="Falou que estava mudando pra Berlim"></label>
+    <label class="full">Tags (vírgula, minúsculas)<input id="cTags_${type}" data-draft="contact:${type}:cTags" list="contactTags" placeholder="${isPro ? 'motion, direção, estúdio' : 'bh, faculdade, música'}" value="${dc('cTags')}"></label>
+    <label class="full">Notas<textarea id="cNotes_${type}" rows="2" data-draft="contact:${type}:cNotes" placeholder="${notesPh}">${dc('cNotes')}</textarea></label>
+  </div>`;
+  if (compact) {
+    return `${coreFields}<details class="form-sub-details"><summary>Mais campos</summary>${extraFields}</details>`;
+  }
+  return `${coreFields}<details class="form-sub-details" style="margin-top:8px"><summary>Mais campos (contexto, tags, notas)</summary>${extraFields}</details>`;
+}
+function contactEditFormHtml(c, type, inSheet) {
+  const isPro = type !== 'personal';
+  const k = f => `contacts:${c.id}:${f}`;
+  const invOpts = [0, 1, 2].map(lvl => [lvl, contactInvestMeta(lvl, type).label]);
+  const isSnoozed = c.snoozedUntil && c.snoozedUntil > iso(new Date());
+  const socialPh = isPro ? '@usuario ou URL (LinkedIn, Behance, IG…)' : '@usuario ou URL (Instagram, X, WhatsApp…)';
+  const recentInter = (c.interactions || []).slice(0, 3);
+  const inlineBlocks = inSheet ? '' : [
+    c.context ? `<div class="contact-context"><span class="contact-field-lbl">Contexto</span><span>${esc(c.context)}</span></div>` : '',
+    (!isPro && c.interests) ? `<div class="contact-interests"><span class="contact-field-lbl">Interesses</span><span>${esc(c.interests)}</span></div>` : '',
+    c.notes ? `<div class="contact-notes"><span class="contact-field-lbl">Notas</span><span>${esc(c.notes)}</span></div>` : '',
+    recentInter.length ? `<div class="contact-inter-inline"><div class="contact-field-lbl" style="margin-bottom:4px">Interações (${(c.interactions||[]).length})</div>${recentInter.map(i => {const it = INTERACTION_TYPES.find(t => t.id === i.type) || INTERACTION_TYPES[0]; return `<div class="interaction-row"><span class="dir ${i.direction}">${i.direction==='out'?ico('arrow-up'):ico('arrow-down')}</span><span style="flex:none">${ico(INTERACTION_ICON[it.id] || 'more')} ${it.n}</span><span class="note">${esc(i.note || '')}</span><span style="color:var(--mu);font-size:10px">${fmtDate(iso(new Date(i.at)))}</span></div>`;}).join('')}</div>` : ''
+  ].filter(Boolean).join('');
+  const acts = inSheet ? '' : `<div class="acts" style="margin-top:8px"><button data-a="contactLog" data-id="${c.id}">${ico('plus')} Log</button>${c.waitingFor?`<button data-a="contactClearWaiting" data-id="${c.id}">Cancelar aguardando</button>`:''}${isSnoozed?`<button data-a="contactUnsnooze" data-id="${c.id}">Cancelar adiamento</button>`:''}<button data-a="cArchive" data-id="${c.id}">${c.archived?'Restaurar':'Arquivar'}</button><button data-a="cDel" data-id="${c.id}" aria-label="Excluir contato" title="Excluir contato">${ico('x')} Excluir</button></div>`;
+  return `${inlineBlocks}<div class="form"><label class="full">Nome<input data-p="${esc(k('n'))}" value="${esc(c.n)}"></label><label>Categoria<select data-p="${esc(k('cat'))}">${selOptions((isPro?CAT_PRO:CAT_PERSONAL).map(x=>[x,x]), c.cat)}</select></label><label>Investimento<select data-p="${esc(k('priority'))}">${selOptions(invOpts, c.priority)}</select></label><label>Cadência (dias)<input type="number" data-p="${esc(k('cadence'))}" value="${c.cadence||30}"></label><label>Último<input type="date" data-p="${esc(k('lastContact'))}" value="${esc(c.lastContact||'')}"></label><label>Próximo<input type="date" data-p="${esc(k('nextContact'))}" value="${esc(c.nextContact||'')}"></label><label class="full">Próximo passo<input data-p="${esc(k('nextAction'))}" value="${esc(c.nextAction||'')}" placeholder="${isPro ? 'Enviar portfólio / propor call na terça' : 'Chamar para um café no fim de semana'}"></label><label>${isPro ? 'Onde / Canal' : 'Onde se falam'}<input data-p="${esc(k('where'))}" value="${esc(c.where||'')}"></label><label class="full">Rede social<input data-p="${esc(k('url'))}" value="${esc(c.url||'')}" placeholder="${socialPh}"></label>${isPro ? `<label>Cargo<input data-p="${esc(k('role'))}" value="${esc(c.role||'')}"></label>` : `<label>Aniversário<input type="date" data-p="${esc(k('birthday'))}" value="${esc(c.birthday||'')}"></label>`}${isPro ? `<label>Aniversário<input type="date" data-p="${esc(k('birthday'))}" value="${esc(c.birthday||'')}"></label>` : ''}<label class="full">Contexto<input data-p="${esc(k('context'))}" value="${esc(c.context||'')}" placeholder="${isPro ? 'Como conheceu / relação profissional' : 'De onde conhece / fase da vida'}"></label>${isPro ? '' : `<label class="full">Interesses / Assuntos<input data-p="${esc(k('interests'))}" value="${esc(c.interests||'')}" placeholder="Cinema, música, jogos, viagens…"></label>`}<label class="full">Última conversa<input data-p="${esc(k('lastConversation'))}" value="${esc(c.lastConversation||'')}"></label><label class="full">Tags<input data-p="${esc(k('tagsStr'))}" list="contactTags" value="${esc(tagList(c.tags).join(', '))}"></label><label class="full">Notas<textarea data-p="${esc(k('notes'))}" rows="3" placeholder="${isPro ? 'Briefing, referências, projetos ou detalhes livres' : 'Assuntos, gostos e detalhes para lembrar'}">${esc(c.notes||'')}</textarea></label></div>${acts}`;
 }
 /* v137 — aba Pessoas: um ponto de entrada, listas separadas por tipo (score e categorias continuam próprios). */
 function viewPeople() {
@@ -4051,16 +4526,14 @@ function maskContactName(n) {
 }
 function contactCard(c, score, type) {
   const isPro = type !== 'personal';
-  const status = contactStatus(c); const scCls = scoreClass(score);
+  const status = contactStatus(c);
   const days = c.lastContact ? daysBetween(c.lastContact, iso(new Date())) : null;
   const rate = contactResponseRate(c); const rateCls = rate == null ? '' : rate >= 0.6 ? 'good' : rate < 0.2 ? 'bad' : '';
-  const depth = connectionDepth(c); const fav = isOrbitFavorite(c.id); const k = f => `contacts:${c.id}:${f}`;
+  const depth = connectionDepth(c); const fav = isOrbitFavorite(c.id);
   const inv = contactInvestMeta(c.priority, type);
-  const invOpts = [0, 1, 2].map(lvl => [lvl, contactInvestMeta(lvl, type).label]);
   const isSnoozed = c.snoozedUntil && c.snoozedUntil > iso(new Date());
   const cls = (isSnoozed ? 'snoozed' : status.k === 'atrasado' ? 'overdue' : status.k === 'hoje' ? 'due' : c.waitingFor ? 'waiting' : '') + (inv.level === 2 ? ' low-invest' : '');
   const depthLabel = ['', '· interno', '· regular', '· distante'][depth];
-  const recentInter = (c.interactions || []).slice(0, 3);
   const linkedClient = isPro && c.clientId ? clientById(c.clientId) : null;
   const hidden = discreet && !revealedContacts.has(c.id);
   // v139 — no modo discreto o conteúdo sensível não é renderizado (não é só CSS).
@@ -4073,12 +4546,13 @@ function contactCard(c, score, type) {
       : `<span class="contact-social-handle">${esc(social.label)}</span>`}<button type="button" class="contact-social-copy" data-a="contactCopySocial" data-id="${c.id}" title="Copiar rede social" aria-label="Copiar rede social">${ico('copy')}</button></span>`
     : '';
   const investBtn = vis(`<button type="button" class="contact-invest contact-invest--${inv.level}" data-a="contactCycleInvest" data-id="${c.id}" title="${esc(inv.hint)} (clique para alternar)">${prMark(inv.level)}<span>${esc(inv.short)}</span></button>`);
-  const contextHtml = vis(c.context ? `<div class="contact-context"><span class="contact-field-lbl">Contexto</span><span>${esc(c.context)}</span></div>` : '');
-  const notesHtml = vis(c.notes ? `<div class="contact-notes"><span class="contact-field-lbl">Notas</span><span>${esc(c.notes)}</span></div>` : '');
-  const interestsHtml = !isPro ? vis(c.interests ? `<div class="contact-interests"><span class="contact-field-lbl">Interesses</span><span>${esc(c.interests)}</span></div>` : '') : '';
   const bdayTag = !isPro && c.birthday ? vis(`<span class="tag tag-extra">${ico('calendar')} ${esc(fmtDate(c.birthday))}</span>`) : '';
-  const socialPh = isPro ? '@usuario ou URL (LinkedIn, Behance, IG…)' : '@usuario ou URL (Instagram, X, WhatsApp…)';
-  return `<div class="contact-card ${cls}${hidden ? ' discreet' : ''}" data-cid="${c.id}" style="--c:${themeColor(status.color)}"><div class="big" style="margin-bottom:2px"><input data-p="${esc(k('n'))}" value="${esc(hidden ? maskContactName(c.n) : c.n)}"${hidden ? ' readonly aria-label="Nome resumido"' : ''} style="font-weight:600;flex:1;min-width:0">${investBtn}${hidden ? '' : `<span class="contact-score ${scCls}" title="${esc(contactScoreBreakdown(c))}">${score >= 0 ? score : '—'}</span>`}<span class="badge" style="color:${themeColor(status.color)}">${hidden ? (STATUS_SHORT[status.k] || 'Em dia') : status.label}</span><button type="button" class="contact-fav ${fav ? 'on' : ''}" data-a="contactOrbitFav" data-id="${c.id}" aria-pressed="${fav}" title="${fav ? 'Remover favorito' : 'Favoritar'}" aria-label="${fav ? 'Remover favorito' : 'Favoritar'}">${fav ? '★' : '☆'}</button>${discreet ? `<button class="contact-reveal" data-a="contactReveal" data-id="${c.id}" title="${hidden ? 'Ver detalhes' : 'Ocultar'}" aria-label="${hidden ? 'Ver detalhes do contato' : 'Ocultar contato'}">${ico(hidden ? 'more' : 'x')}</button>` : ''}</div><div class="meta">${hidden ? '' : `<span class="tag">${esc(c.cat)}</span>`}${vis(c.where?`<span class="tag tag-extra">${esc(c.where)}</span>`:'')}${isPro ? vis(c.role?`<span class="tag tag-extra">${esc(c.role)}</span>`:'') : bdayTag}${hidden ? '' : (days != null?`<span class="tag">${days}d atrás</span>`:'<span class="tag">sem contato</span>')}${c.waitingFor?`<span class="waiting-pill">${ico('clock')} ${!hidden && c.waitingSince ? Math.floor((Date.now()-c.waitingSince)/86400000)+'d' : ''}</span>`:''}${isSnoozed?`<span class="snoozed-pill">${ico('pause')} ${hidden ? '' : fmtDate(c.snoozedUntil)}</span>`:''}${isPro ? vis(rate != null?`<span class="response-rate ${rateCls} tag-extra" title="Taxa de resposta">${ico('repeat')} ${Math.round(rate*100)}%</span>`:'') : ''}${vis(depthLabel?`<span class="tag tag-extra" style="opacity:.7">${depthLabel}</span>`:'')}${vis(clientBadge)}${vis(socialChip)}</div>${vis((c.tags||[]).length?`<div class="meta contact-tags" style="margin-top:2px">${(c.tags||[]).map(t => `<span class="tag" style="background:color-mix(in srgb,var(--ac) 10%,var(--s2))">${esc(t)}</span>`).join('')}</div>`:'')}${contextHtml}${interestsHtml}${vis(c.lastConversation?`<div class="contact-last-conv">"${esc(c.lastConversation)}"</div>`:'')}${notesHtml}${vis(recentInter.length?`<details class="contact-inter"><summary>Interações (${(c.interactions||[]).length})</summary>${recentInter.map(i => {const it = INTERACTION_TYPES.find(t => t.id === i.type) || INTERACTION_TYPES[0]; return `<div class="interaction-row"><span class="dir ${i.direction}">${i.direction==='out'?ico('arrow-up'):ico('arrow-down')}</span><span style="flex:none">${ico(INTERACTION_ICON[it.id] || 'more')} ${it.n}</span><span class="note">${esc(i.note || '')}</span><span style="color:var(--mu);font-size:10px">${fmtDate(iso(new Date(i.at)))}</span></div>`;}).join('')}</details>`:'')}${vis(c.nextAction?`<div class="contact-next">${ico('flag')} ${esc(c.nextAction)}</div>`:'')}<div class="quick-actions"><button class="primary" data-a="contactSend" data-id="${c.id}">${ico('arrow-up')} Enviei</button><button class="secondary" data-a="contactReceive" data-id="${c.id}">${ico('arrow-down')} Recebi</button><button class="secondary" data-a="contactSnooze" data-id="${c.id}">${ico('pause')} ${isPro ? 'Adiar' : 'Pausar'}</button>${isPro && !c.clientId?`<button class="secondary" data-a="contactConvert" data-id="${c.id}">→ Virou cliente</button>`:''}</div>${hidden ? '' : `<details data-eid="${c.id}" ${openEdits.has(c.id)?'open':''}><summary>Editar</summary><div class="form"><label>Categoria<select data-p="${esc(k('cat'))}">${selOptions((isPro?CAT_PRO:CAT_PERSONAL).map(x=>[x,x]), c.cat)}</select></label><label>Investimento<select data-p="${esc(k('priority'))}">${selOptions(invOpts, c.priority)}</select></label><label>Cadência (dias)<input type="number" data-p="${esc(k('cadence'))}" value="${c.cadence||30}"></label><label>Último<input type="date" data-p="${esc(k('lastContact'))}" value="${esc(c.lastContact||'')}"></label><label>Próximo<input type="date" data-p="${esc(k('nextContact'))}" value="${esc(c.nextContact||'')}"></label><label class="full">Próximo passo<input data-p="${esc(k('nextAction'))}" value="${esc(c.nextAction||'')}" placeholder="${isPro ? 'Enviar portfólio / propor call na terça' : 'Chamar para um café no fim de semana'}"></label><label>${isPro ? 'Onde / Canal' : 'Onde se falam'}<input data-p="${esc(k('where'))}" value="${esc(c.where||'')}"></label><label class="full">Rede social<input data-p="${esc(k('url'))}" value="${esc(c.url||'')}" placeholder="${socialPh}"></label>${isPro ? `<label>Cargo<input data-p="${esc(k('role'))}" value="${esc(c.role||'')}"></label>` : `<label>Aniversário<input type="date" data-p="${esc(k('birthday'))}" value="${esc(c.birthday||'')}"></label>`}${isPro ? `<label>Aniversário<input type="date" data-p="${esc(k('birthday'))}" value="${esc(c.birthday||'')}"></label>` : ''}<label class="full">Contexto<input data-p="${esc(k('context'))}" value="${esc(c.context||'')}" placeholder="${isPro ? 'Como conheceu / relação profissional' : 'De onde conhece / fase da vida'}"></label>${isPro ? '' : `<label class="full">Interesses / Assuntos<input data-p="${esc(k('interests'))}" value="${esc(c.interests||'')}" placeholder="Cinema, música, jogos, viagens…"></label>`}<label class="full">Última conversa<input data-p="${esc(k('lastConversation'))}" value="${esc(c.lastConversation||'')}"></label><label class="full">Tags<input data-p="${esc(k('tagsStr'))}" list="contactTags" value="${esc(tagList(c.tags).join(', '))}"></label><label class="full">Notas<textarea data-p="${esc(k('notes'))}" rows="3" placeholder="${isPro ? 'Briefing, referências, projetos ou detalhes livres' : 'Assuntos, gostos e detalhes para lembrar'}">${esc(c.notes||'')}</textarea></label></div><div class="acts" style="margin-top:8px"><button data-a="contactLog" data-id="${c.id}">${ico('plus')} Log</button>${c.waitingFor?`<button data-a="contactClearWaiting" data-id="${c.id}">Cancelar aguardando</button>`:''}${isSnoozed?`<button data-a="contactUnsnooze" data-id="${c.id}">Cancelar adiamento</button>`:''}<button data-a="cArchive" data-id="${c.id}">${c.archived?'Restaurar':'Arquivar'}</button><button data-a="cDel" data-id="${c.id}" aria-label="Excluir contato" title="Excluir contato">${ico('x')} Excluir</button></div></details>`}</div>`;
+  const oneHighlight = vis(c.nextAction
+    ? `<div class="contact-next">${ico('flag')} ${esc(c.nextAction)}</div>`
+    : (c.lastConversation ? `<div class="contact-last-conv">"${esc(c.lastConversation)}"</div>` : ''));
+  const inSheet = !!(entitySheet && entitySheet.kind === 'contact' && entitySheet.id === c.id);
+  const detailsHtml = (hidden || inSheet) ? '' : `<details data-eid="${c.id}" ${openEdits.has(c.id)?'open':''}><summary>Detalhes e edição</summary>${contactEditFormHtml(c, type, false)}</details>`;
+  return `<div class="contact-card ${cls}${hidden ? ' discreet' : ''}" data-cid="${c.id}" data-contact-card="${c.id}" style="--c:${themeColor(status.color)}"><div class="big" style="margin-bottom:2px"><span class="contact-name">${esc(hidden ? maskContactName(c.n) : c.n)}</span>${investBtn}<span class="badge" style="color:${themeColor(status.color)}"${hidden ? '' : ` title="${esc(contactScoreBreakdown(c))}"`}>${hidden ? (STATUS_SHORT[status.k] || 'Em dia') : status.label}</span><button type="button" class="contact-fav ${fav ? 'on' : ''}" data-a="contactOrbitFav" data-id="${c.id}" aria-pressed="${fav}" title="${fav ? 'Remover favorito' : 'Favoritar'}" aria-label="${fav ? 'Remover favorito' : 'Favoritar'}">${fav ? '★' : '☆'}</button>${discreet ? `<button class="contact-reveal" data-a="contactReveal" data-id="${c.id}" title="${hidden ? 'Ver detalhes' : 'Ocultar'}" aria-label="${hidden ? 'Ver detalhes do contato' : 'Ocultar contato'}">${ico(hidden ? 'more' : 'x')}</button>` : ''}</div><div class="meta">${hidden ? '' : `<span class="tag">${esc(c.cat)}</span>`}${vis(c.where?`<span class="tag tag-extra">${esc(c.where)}</span>`:'')}${isPro ? vis(c.role?`<span class="tag tag-extra">${esc(c.role)}</span>`:'') : bdayTag}${hidden ? '' : (days != null?`<span class="tag">${days}d atrás</span>`:'<span class="tag">sem contato</span>')}${c.waitingFor?`<span class="waiting-pill">${ico('clock')} ${!hidden && c.waitingSince ? Math.floor((Date.now()-c.waitingSince)/86400000)+'d' : ''}</span>`:''}${isSnoozed?`<span class="snoozed-pill">${ico('pause')} ${hidden ? '' : fmtDate(c.snoozedUntil)}</span>`:''}${isPro ? vis(rate != null?`<span class="response-rate ${rateCls} tag-extra" title="Taxa de resposta">${ico('repeat')} ${Math.round(rate*100)}%</span>`:'') : ''}${vis(depthLabel?`<span class="tag tag-extra" style="opacity:.7">${depthLabel}</span>`:'')}${vis(clientBadge)}${vis(socialChip)}</div>${vis((c.tags||[]).length?`<div class="meta contact-tags" style="margin-top:2px">${(c.tags||[]).map(t => `<span class="tag" style="background:color-mix(in srgb,var(--ac) 10%,var(--s2))">${esc(t)}</span>`).join('')}</div>`:'')}${oneHighlight}<div class="quick-actions"><button class="primary" data-a="contactSend" data-id="${c.id}">${ico('arrow-up')} Enviei</button><button class="secondary" data-a="contactReceive" data-id="${c.id}">${ico('arrow-down')} Recebi</button><button class="secondary" data-a="contactSnooze" data-id="${c.id}">${ico('pause')} ${isPro ? 'Adiar' : 'Pausar'}</button>${isPro && !c.clientId?`<button class="secondary" data-a="contactConvert" data-id="${c.id}">→ Virou cliente</button>`:''}</div>${detailsHtml}</div>`;
 }
 /* v139 — teto por anel. Nó-aresta perde legibilidade com muita gente (Dunbar: camadas
    de ~5/15/50/150); o excedente vira um "+N" que abre a lista. */
@@ -4599,14 +5073,24 @@ function openJobFollowUpSheet(jobId, initialMode) {
         <button type="button" class="jfu-del-btn" data-a="jobDel" data-id="${app.id}" aria-label="Excluir vaga" title="Excluir vaga">${ico('trash')}</button>
       </div>
     </div>
+    <details class="jfu-edit-details" id="jfuEditDetails" data-eid="jfue_${app.id}" ${openEdits.has('jfue_' + app.id) ? 'open' : ''}>
+      <summary>${ico('edit')} Editar dados da vaga</summary>
+      ${jobEditFormHtml(app)}
+    </details>
     ${histSection}
   </div>`;
   document.body.appendChild(el);
+  const panel = el.querySelector('.job-fu-sheet');
+  if (panel && typeof bindSheetDragToClose === 'function') bindSheetDragToClose(panel, '.jfu-head', closeJobFollowUpSheet);
+  if (typeof syncBodySheetClass === 'function') syncBodySheetClass();
   if (initialMode === 'responded') {
     setTimeout(() => { el.querySelector('.jfu-resp-cta')?.focus(); }, 20);
   }
 }
-function closeJobFollowUpSheet() {document.getElementById('jobFollowUpSheet')?.remove();}
+function closeJobFollowUpSheet() {
+  document.getElementById('jobFollowUpSheet')?.remove();
+  if (typeof syncBodySheetClass === 'function') syncBodySheetClass();
+}
 
 /* --- TIMER (widget do topo + barra flutuante mobile) --- */
 function renderMobileTimerBar(label) {

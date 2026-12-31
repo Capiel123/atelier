@@ -6,7 +6,7 @@
 
 /* --- AÇÕES QUE MUTAM S (disparam snapshot para Ctrl+Z) --- */
 // 💡 Se criar uma nova ação que altere S, adicione o nome aqui — senão o undo não pega.
-const MUTATING_ACTIONS = new Set(['tog','stog','log','del','sdel','subUp','subDown','cp','clrDone','focusCompleteYes','focusDone','padd','paddCourse','evalAdd','evalDel','pdel','gadd','gdel','gpin','gdone','greopen','gpause','garch','gstep','gcontrib','glead','gcheckin','gmadd','gmtog','gmdel','gmup','gmdown','gmToTask','gToTask','gLinkProj','gUnlinkProj','gLinkSkill','gUnlinkSkill','taskLinkGoal','taskUnlinkGoal','gTemplate','skillAdd','skillArch','skillRestore','cAdd','cDel','cArchive','cmdAdd','cmdAddFull','cmdDel','cmdUp','cmdDown','setTaskColor','setnext','moveUp','moveDown','setEnergy','postpone','sheetPostpone','moveToDay','qa','qaSheetSubmit','bulk','bulkSheetSubmit','qaJob','jobAddFull','jobAreaAdd','jobAreaDel','jobSubareaAdd','jobSubareaDel','jobPlatformAdd','jobPlatformDel','jobStage','jobApply','jobFollowUp','jobFollowUpSubmit','jobSnooze','jobSnoozeQuick','jobResponded','jobSheetStage','jobOpenApply','jobBulkAdd','jobCreateTask','jobDel','reviewJobFollowUp','reviewJobSnooze','reviewComplete','reviewArchive','reviewArchiveProj','reviewContactDone','reviewContactSnooze','reviewSavePriority','contactSend','contactReceive','contactSnooze','contactUnsnooze','contactClearWaiting','contactLog','contactOrbitFav','contactCycleInvest','snoozeApply','toggleTagFilter','clearTagFilter','setTheme','clearCustomAccent','logoRemove','focusDurAdd','focusDurRem','clientAdd','clientDel','pcomplete','puncomplete','histReopen','histCopy','histDel','workLogSave','pgadd','pgtog','pgdel','pgup','pgdown','areaAdd','areaArch','trashRestore','trashDelete','trashEmpty','contactConvert','jobConvert','contactsCompact','closeFocusStop','closeFocusConfirm','focusStopAndStartHere','toggleSection','resetXp','aiTaskSave','showClearedDone','completeActiveTask','pasteTask','pasteThisDay','setRepeat','applyRepeat','stopRepeat']);
+const MUTATING_ACTIONS = new Set(['tog','stog','log','del','sdel','subUp','subDown','cp','clrDone','focusCompleteYes','focusDone','padd','paddCourse','evalAdd','evalDel','pdel','gadd','gdel','gpin','gdone','greopen','gpause','garch','gstep','gcontrib','glead','gcheckin','gmadd','gmtog','gmdel','gmup','gmdown','gmToTask','gToTask','gLinkProj','gUnlinkProj','gLinkSkill','gUnlinkSkill','taskLinkGoal','taskUnlinkGoal','gTemplate','skillAdd','skillArch','skillRestore','cAdd','cDel','cArchive','cmdAdd','cmdAddFull','cmdDel','cmdUp','cmdDown','setTaskColor','setnext','moveUp','moveDown','setEnergy','postpone','sheetPostpone','moveToDay','qa','qaSheetSubmit','bulk','bulkSheetSubmit','qaJob','qaJobSheet','jobAddFull','jobSheetAddFull','jobAreaAdd','jobAreaDel','jobSubareaAdd','jobSubareaDel','jobPlatformAdd','jobPlatformDel','jobStage','jobApply','jobFollowUp','jobFollowUpSubmit','jobSnooze','jobSnoozeQuick','jobResponded','jobSheetStage','jobOpenApply','jobBulkAdd','jobSheetBulkAdd','jobCreateTask','jobDel','reviewJobFollowUp','reviewJobSnooze','reviewComplete','reviewArchive','reviewArchiveProj','reviewContactDone','reviewContactSnooze','reviewSavePriority','contactSend','contactReceive','contactSnooze','contactUnsnooze','contactClearWaiting','contactLog','contactOrbitFav','contactCycleInvest','snoozeApply','toggleTagFilter','clearTagFilter','setTheme','clearCustomAccent','logoRemove','focusDurAdd','focusDurRem','clientAdd','clientDel','pcomplete','puncomplete','histReopen','histCopy','histDel','workLogSave','pgadd','pgtog','pgdel','pgup','pgdown','areaAdd','areaArch','trashRestore','trashDelete','trashEmpty','contactConvert','jobConvert','contactsCompact','closeFocusStop','closeFocusConfirm','focusStopAndStartHere','toggleSection','resetXp','aiTaskSave','showClearedDone','completeActiveTask','pasteTask','pasteThisDay','setRepeat','applyRepeat','stopRepeat']);
 
 function isMobileViewport() {
   return typeof window !== 'undefined' && window.innerWidth <= 640;
@@ -186,7 +186,9 @@ document.addEventListener('click', ev => {
       window.__focusCompletePausedTimer = false;
       try { resumeTimer(); } catch (e) {}
     }
-    ev.target.remove(); return;
+    ev.target.remove();
+    if (typeof syncBodySheetClass === 'function') syncBodySheetClass();
+    return;
   }
   if (ev.target.classList.contains('search-modal')) {closeSearch(); return;}
   if (ev.target.classList.contains('more-sheet')) {hideMoreSheet(); return;}
@@ -194,6 +196,7 @@ document.addEventListener('click', ev => {
     if (ev.target.id === 'taskSheet') closeTaskSheet();
     else if (ev.target.id === 'quickAddSheet') closeQuickAddSheet();
     else if (ev.target.id === 'weekFilterSheet') closeWeekFilterSheet();
+    else if (ev.target.id === 'entitySheet') closeEntitySheet();
     return;
   }
   if (!ev.target.closest || !ev.target.closest('details.act-menu')) {
@@ -204,7 +207,18 @@ document.addEventListener('click', ev => {
   if (ev.target.closest && ev.target.closest('input.inline-edit, textarea.inline-edit')) return;
 
   const btn = ev.target.closest('[data-a]');
-  if (!btn || btn.tagName === 'INPUT' || btn.tagName === 'SELECT') return;
+  if (!btn || btn.tagName === 'INPUT' || btn.tagName === 'SELECT') {
+    // v206 — no mobile, tocar no corpo do card em Pessoas, Projetos ou Metas abre o #entitySheet.
+    if (isMobileViewport() && ev.target.closest && !ev.target.closest('button, a, input, select, textarea, label, summary, details, [contenteditable="true"], [data-a], #entitySheet, #taskSheet, #jobFollowUpSheet')) {
+      const cc = ev.target.closest('.contact-card[data-contact-card]');
+      if (cc) { openEntitySheet('contact', cc.dataset.contactCard); return; }
+      const pc = ev.target.closest('.proj-card[data-proj-card]');
+      if (pc) { openEntitySheet('project', pc.dataset.projCard); return; }
+      const gc = ev.target.closest('.goal-card[data-goal-card]');
+      if (gc) { openEntitySheet('goal', gc.dataset.goalCard); return; }
+    }
+    return;
+  }
   const a = btn.dataset.a; const id = btn.dataset.id; const i = btn.dataset.i; const sub = btn.dataset.sub;
   // detail 0 = clique gerado por teclado (Enter/Espaço): as fileiras são recriadas
   // pelo render, então devolvemos o foco ao item ativo equivalente.
@@ -312,6 +326,57 @@ document.addEventListener('click', ev => {
     case 'closeQuickAddSheet': closeQuickAddSheet(); return;
     case 'openWeekFilterSheet': openWeekFilterSheet(); return;
     case 'closeWeekFilterSheet': closeWeekFilterSheet(); return;
+    case 'closeEntitySheet': closeEntitySheet(); return;
+    case 'openContactSheet': if (id) openEntitySheet('contact', id); return;
+    case 'openProjectSheet': if (id) openEntitySheet('project', id); return;
+    case 'openGoalSheet': if (id) openEntitySheet('goal', id); return;
+    case 'qaJobSheet': {
+      const inp = document.getElementById('qaJobSheet');
+      const raw = inp ? inp.value.trim() : '';
+      if (!raw) { if (undoStack.length) undoStack.pop(); return; }
+      const res = addJobFromInput(raw);
+      if (!res.ok) {
+        if (undoStack.length) undoStack.pop();
+        if (res.reason === 'dupe') toast('Essa vaga já está na lista', true);
+        else if (res.reason === 'urlOnly') {
+          inp.value = '';
+          const uEl = document.getElementById('jsUrl');
+          if (uEl) uEl.value = res.url;
+          const det = document.querySelector('#entitySheet details.qa-sheet-more');
+          if (det) det.open = true;
+          toast('Link guardado — falta cliente e vaga');
+        }
+        return;
+      }
+      inp.value = '';
+      closeEntitySheet(true);
+      save(); render();
+      toast(res.warnings.length ? res.warnings[0] : 'Vaga adicionada' + (res.job.url ? ' · link ✓' : ''), res.warnings.length > 0);
+      return;
+    }
+    case 'jobSheetAddFull': {
+      const client = V('jsClient');
+      if (!client) { if (undoStack.length) undoStack.pop(); toast('Cliente obrigatório', true); return; }
+      S.applications.push(mkJob({
+        client, role: V('jsRole'), url: V('jsUrl'), platform: V('jsPlatform'),
+        area: V('jsArea'), subarea: V('jsSubarea'), ticket: +V('jsTicket') || 0,
+        priority: +V('jsPriority') || 1, contactName: V('jsContact'),
+        contactInfo: V('jsContactInfo'), notes: V('jsNotes')
+      }));
+      closeEntitySheet(true);
+      toast('Vaga adicionada');
+      break;
+    }
+    case 'jobSheetBulkAdd': {
+      const parsed = parseJobLines(V('jobBulkSheetText'));
+      const add = parsed.filter(r => r.job && !r.dupe && !r.error);
+      const skipped = parsed.length - add.length;
+      if (!add.length) { if (undoStack.length) undoStack.pop(); toast('Nada para adicionar', true); return; }
+      add.forEach(r => S.applications.push(r.job));
+      closeEntitySheet(true);
+      toast(add.length + ' vaga' + (add.length > 1 ? 's' : '') + ' adicionada' + (add.length > 1 ? 's' : '') + (skipped ? ' · ' + skipped + ' ignorada' + (skipped > 1 ? 's' : '') : ''));
+      break;
+    }
     case 'openActiveTimerFocus': if (S.timer && S.timer.taskId) openFocus(S.timer.taskId); return;
     case 'qaToken': {
       const inp = document.getElementById('qaSheetInput');
@@ -781,10 +846,12 @@ document.addEventListener('click', ev => {
     case 'puncomplete': {const p = S.projects.find(x => x.id === id); if (p) {p.completedAt = null; touch(p); toast('Reaberto');} break;}
     case 'pgadd': {
       const p = S.projects.find(x => x.id === id); if (!p) break;
-      const inp = document.querySelector('[data-pgadd="' + id + '"]');
+      const scope = (btn.closest && btn.closest('#entitySheet')) || document;
+      const inp = scope.querySelector('[data-pgadd="' + id + '"]');
       const txt = ((inp && inp.value) || '').trim(); if (!txt) break;
       p.goals = p.goals || [];
       p.goals.push({id: uid(), t: txt, d: false, order: p.goals.length});
+      if (inp) inp.value = '';
       touch(p);
       break;
     }
@@ -1223,6 +1290,14 @@ document.addEventListener('click', ev => {
       return;
     }
     case 'jobAddContactFocus': {
+      const sheetDet = document.querySelector('#jobFollowUpSheet #jfuEditDetails');
+      if (sheetDet && id) {
+        sheetDet.open = true;
+        openEdits.add('jfue_' + id);
+        const el = sheetDet.querySelector('[data-p="applications:' + id + ':contactInfo"]');
+        if (el) { try { el.focus({preventScroll:true}); } catch (e) { el.focus(); } if (el.scrollIntoView) el.scrollIntoView({block:'center', behavior:'smooth'}); }
+        return;
+      }
       closeJobFollowUpSheet();
       if (!id) return;
       openEdits.add(id); render();
@@ -1231,6 +1306,13 @@ document.addEventListener('click', ev => {
       return;
     }
     case 'jobFuEditDetails': {
+      const sheetDet = document.querySelector('#jobFollowUpSheet #jfuEditDetails');
+      if (sheetDet && id) {
+        sheetDet.open = true;
+        openEdits.add('jfue_' + id);
+        if (sheetDet.scrollIntoView) sheetDet.scrollIntoView({block:'start', behavior:'smooth'});
+        return;
+      }
       closeJobFollowUpSheet();
       if (!id) return;
       openEdits.add(id); render();
@@ -1353,7 +1435,7 @@ document.addEventListener('click', ev => {
       contactFilterState[tp] = {text:'', cat:'', status:'all', tags:[], sort:'score', priority:'all', fav:false};
       render(); return;
     }
-    case 'cAdd': {const type = btn.dataset.type; const n = V('cN_' + type); if (!n) {toast('Nome obrigatório', true); return;} const cad = +V('cCadence_' + type) || (type === 'pro' ? 30 : 21); const tags = tagList(V('cTags_' + type) || ''); const prioRaw = V('cPriority_' + type); const priority = ['0','1','2'].includes(String(prioRaw)) ? +prioRaw : 1; S.contacts.push(mkContact({n, type, cat: V('cCat_' + type) || (type === 'pro' ? 'Prospect' : 'Conhecido'), priority, where: V('cWhere_' + type), url: V('cUrl_' + type), role: V('cRole_' + type), birthday: V('cBirthday_' + type), interests: V('cInterests_' + type), context: V('cContext_' + type), notes: V('cNotes_' + type), lastConversation: V('cLastConv_' + type), nextAction: V('cNextAction_' + type), cadence: cad, tags})); if (window.__atelierDraftClear) window.__atelierDraftClear('contact:' + type + ':'); break;}
+    case 'cAdd': {const type = btn.dataset.type; const n = V('cN_' + type); if (!n) {toast('Nome obrigatório', true); return;} const cad = +V('cCadence_' + type) || (type === 'pro' ? 30 : 21); const tags = tagList(V('cTags_' + type) || ''); const prioRaw = V('cPriority_' + type); const priority = ['0','1','2'].includes(String(prioRaw)) ? +prioRaw : 1; S.contacts.push(mkContact({n, type, cat: V('cCat_' + type) || (type === 'pro' ? 'Prospect' : 'Conhecido'), priority, where: V('cWhere_' + type), url: V('cUrl_' + type), role: V('cRole_' + type), birthday: V('cBirthday_' + type), interests: V('cInterests_' + type), context: V('cContext_' + type), notes: V('cNotes_' + type), lastConversation: V('cLastConv_' + type), nextAction: V('cNextAction_' + type), cadence: cad, tags})); if (window.__atelierDraftClear) window.__atelierDraftClear('contact:' + type + ':'); if (typeof entitySheet !== 'undefined' && entitySheet && entitySheet.kind === 'newContact') closeEntitySheet(true); toast(type === 'pro' ? 'Contato adicionado' : 'Pessoa adicionada'); break;}
     case 'contactSend': {if (!c) break; logInteraction(c, 'out', 'msg', ''); toast('Enviei · +' + (c.cadence || 30) + 'd'); break;}
     case 'contactReceive': {if (!c) break; logInteraction(c, 'in', 'msg', ''); toast('Resposta registrada'); break;}
     case 'contactConvert': {
@@ -1409,7 +1491,7 @@ document.addEventListener('click', ev => {
       }, 0);
       return;
     }
-    case 'cDel': if (!confirm('Excluir contato? Ele vai para o lixo.')) return; softDelete('contacts', id); break;
+    case 'cDel': if (!confirm('Excluir contato? Ele vai para o lixo.')) return; softDelete('contacts', id); if (typeof entitySheet !== 'undefined' && entitySheet && entitySheet.kind === 'contact' && entitySheet.id === id) closeEntitySheet(true); break;
     case 'cArchive': {if (!c) break; c.archived = !c.archived; touch(c); toast(c.archived ? 'Contato arquivado' : 'Contato restaurado'); break;}
     case 'projView': {
       projView = btn.dataset.kind === 'course' ? 'course' : 'project';
@@ -1423,7 +1505,7 @@ document.addEventListener('click', ev => {
       if (projAddOpen && projView !== 'course') setTimeout(() => {const el = document.getElementById('pn'); if (el) {try {el.focus({preventScroll:true});} catch (e) {el.focus();}}}, 0);
       return;
     }
-    case 'padd': {const n = V('pn'); if (!n) break; S.projects.push(mkProject({n, area: V('pa') || 'Carreira', due: V('pdu'), reward: V('prw'), clientId: V('pclient') || ''})); projAddOpen = false; break;}
+    case 'padd': {const n = V('pn'); if (!n) break; S.projects.push(mkProject({n, area: V('pa') || 'Carreira', due: V('pdu'), reward: V('prw'), clientId: V('pclient') || ''})); projAddOpen = false; if (typeof entitySheet !== 'undefined' && entitySheet && entitySheet.kind === 'newProject') closeEntitySheet(true); toast('Projeto criado'); break;}
     case 'paddCourse': {
       const n = V('cn'); if (!n) break;
       const type = ['grad','free','self'].includes(V('ctype')) ? V('ctype') : 'grad';
@@ -1432,6 +1514,8 @@ document.addEventListener('click', ev => {
         study: mkStudy({inst: V('cinst'), type, term: V('cterm'), teacher: V('cteacher')})
       }));
       projAddOpen = false;
+      if (typeof entitySheet !== 'undefined' && entitySheet && entitySheet.kind === 'newProject') closeEntitySheet(true);
+      toast('Disciplina criada');
       break;
     }
     case 'evalAdd': {
@@ -1458,6 +1542,7 @@ document.addEventListener('click', ev => {
       const isCourse = p && p.kind === 'course';
       if (!confirm(isCourse ? 'Excluir disciplina? Ela vai para o lixo.' : 'Excluir projeto? Ele vai para o lixo.')) return;
       softDelete('projects', id);
+      if (typeof entitySheet !== 'undefined' && entitySheet && entitySheet.kind === 'project' && entitySheet.id === id) closeEntitySheet(true);
       break;
     }
     case 'claim': {const p = S.projects.find(x => x.id === id); if (p) {p.claimed = true; touch(p);} break;}
@@ -1481,6 +1566,7 @@ document.addEventListener('click', ev => {
       goalDraftKind = btn.dataset.kind || 'milestone';
       if (typeof draftSet === 'function') draftSet('goal:kind', goalDraftKind);
       render();
+      if (typeof entitySheet !== 'undefined' && entitySheet && entitySheet.kind === 'newGoal') renderEntitySheet(true, true);
       return;
     }
     case 'goalDiscardDraft': {
@@ -1489,6 +1575,7 @@ document.addEventListener('click', ev => {
       openEdits.delete('goalWoopComposer');
       toast('Rascunho limpo');
       render();
+      if (typeof entitySheet !== 'undefined' && entitySheet && entitySheet.kind === 'newGoal') renderEntitySheet(true, true);
       return;
     }
     case 'goalFilterYear': goalFilter.year = btn.dataset.v || 'all'; render(); return;
@@ -1542,12 +1629,13 @@ document.addEventListener('click', ev => {
         if (goalFilter.kind !== 'all' && gNew.kind !== goalFilter.kind) goalFilter.kind = 'all';
         if (goalFilter.area && gNew.area !== goalFilter.area) goalFilter.area = '';
       }
+      if (typeof entitySheet !== 'undefined' && entitySheet && entitySheet.kind === 'newGoal') closeEntitySheet(true);
       toast('Meta criada');
       save(); render();
       if (typeof celebrate === 'function') celebrate('goalStep', { label: 'Nova meta criada!' });
       return;
     }
-    case 'gdel': if (!confirm('Excluir meta? Ela vai para o lixo.')) return; softDelete('goals', id); break;
+    case 'gdel': if (!confirm('Excluir meta? Ela vai para o lixo.')) return; softDelete('goals', id); if (typeof entitySheet !== 'undefined' && entitySheet && entitySheet.kind === 'goal' && entitySheet.id === id) closeEntitySheet(true); break;
     case 'gpin': {
       const g = (S.goals || []).find(x => x.id === id); if (!g) break;
       if (!g.pinned && goalPinnedCount() >= 3) { toast('Máximo de 3 metas em foco (ciência: menos metas = mais execução)', true); return; }
@@ -1600,11 +1688,14 @@ document.addEventListener('click', ev => {
     }
     case 'gcontrib': {
       const g = (S.goals || []).find(x => x.id === id); if (!g) break;
-      const amtRaw = btn.dataset.amt != null ? btn.dataset.amt : ((document.getElementById('gcAmt_' + id) || {}).value || '');
+      const scope = (btn.closest && btn.closest('#entitySheet')) || document;
+      const amtEl = scope.querySelector('#gcAmt_' + id) || document.getElementById('gcAmt_' + id);
+      const amtRaw = btn.dataset.amt != null ? btn.dataset.amt : ((amtEl || {}).value || '');
       const amt = Number(String(amtRaw).replace(',', '.'));
       if (!isFinite(amt) || amt === 0) { toast('Informe um valor válido para o aporte', true); return; }
       const orig = (typeof fxOrigin === 'function') ? fxOrigin(btn) : {};
-      const note = ((document.getElementById('gcNote_' + id) || {}).value || '').trim();
+      const noteEl = scope.querySelector('#gcNote_' + id) || document.getElementById('gcNote_' + id);
+      const note = ((noteEl || {}).value || '').trim();
       g.contributions = Array.isArray(g.contributions) ? g.contributions : [];
       g.contributions.push({id: uid(), date: iso(new Date()), amount: amt, note});
       g.currentVal = Math.max(0, num(g.currentVal) + amt);
@@ -1630,9 +1721,12 @@ document.addEventListener('click', ev => {
     }
     case 'gcheckin': {
       const g = (S.goals || []).find(x => x.id === id); if (!g) break;
+      const scope = (btn.closest && btn.closest('#entitySheet')) || document;
       const orig = (typeof fxOrigin === 'function') ? fxOrigin(btn) : {};
-      const conf = (document.getElementById('gciConf_' + id) || {}).value || 'on_track';
-      const note = ((document.getElementById('gciNote_' + id) || {}).value || '').trim();
+      const confEl = scope.querySelector('#gciConf_' + id) || document.getElementById('gciConf_' + id);
+      const noteEl = scope.querySelector('#gciNote_' + id) || document.getElementById('gciNote_' + id);
+      const conf = (confEl || {}).value || 'on_track';
+      const note = ((noteEl || {}).value || '').trim();
       g.confidence = conf;
       goalSyncProgressField(g);
       g.checkIns = Array.isArray(g.checkIns) ? g.checkIns : [];
@@ -1646,7 +1740,8 @@ document.addEventListener('click', ev => {
     }
     case 'gmadd': {
       const g = (S.goals || []).find(x => x.id === id); if (!g) break;
-      const inp = document.querySelector('[data-gmadd="' + id + '"]');
+      const scope = (btn.closest && btn.closest('#entitySheet')) || document;
+      const inp = scope.querySelector('[data-gmadd="' + id + '"]') || document.querySelector('[data-gmadd="' + id + '"]');
       const txt = inp ? inp.value.trim() : ''; if (!txt) return;
       g.milestones = Array.isArray(g.milestones) ? g.milestones : [];
       g.milestones.push({id: uid(), t: txt, d: false, due: '', order: g.milestones.length, doneAt: null});
@@ -1706,7 +1801,8 @@ document.addEventListener('click', ev => {
     }
     case 'gLinkProj': {
       const g = (S.goals || []).find(x => x.id === id); if (!g) break;
-      const sel = document.getElementById('gAddProj_' + id);
+      const scope = (btn.closest && btn.closest('#entitySheet')) || document;
+      const sel = scope.querySelector('#gAddProj_' + id) || document.getElementById('gAddProj_' + id);
       const ref = sel ? sel.value : ''; if (!ref) return;
       g.projectIds = Array.isArray(g.projectIds) ? g.projectIds : [];
       if (!g.projectIds.includes(ref)) { g.projectIds.push(ref); g.linksAt = Date.now(); }
@@ -1722,7 +1818,8 @@ document.addEventListener('click', ev => {
     }
     case 'gLinkSkill': {
       const g = (S.goals || []).find(x => x.id === id); if (!g) break;
-      const sel = document.getElementById('gAddSkill_' + id);
+      const scope = (btn.closest && btn.closest('#entitySheet')) || document;
+      const sel = scope.querySelector('#gAddSkill_' + id) || document.getElementById('gAddSkill_' + id);
       const ref = sel ? sel.value : ''; if (!ref) return;
       g.skillIds = Array.isArray(g.skillIds) ? g.skillIds : [];
       if (!g.skillIds.includes(ref)) { g.skillIds.push(ref); g.linksAt = Date.now(); }
@@ -2031,7 +2128,15 @@ document.addEventListener('change', ev => {
       }
     }
     touch(proj);
-    save(); render();
+    save();
+    const inEntitySheet = !!(el.closest && el.closest('#entitySheet'));
+    const refocusEv = (document.activeElement === el && el.dataset && el.dataset.eval) ? el.dataset.eval : null;
+    render();
+    if (inEntitySheet && typeof renderEntitySheet === 'function') renderEntitySheet(true, true);
+    if (refocusEv) {
+      const nextEv = document.querySelector((inEntitySheet ? '#entitySheet ' : '') + '[data-eval="' + refocusEv.replace(/"/g, '\\"') + '"]');
+      if (nextEv && typeof nextEv.focus === 'function') { try { nextEv.focus({preventScroll: true}); } catch (e) {} }
+    }
     return;
   }
   if (el.dataset.taskGoalAdd) {
@@ -2121,11 +2226,17 @@ document.addEventListener('change', ev => {
   save();
   if (_pointerActionDown) _deferredBlurRender = true;
   else {
-    // K49: preserva o foco ao usar Tab/change dentro de formulários data-p.
+    // K49/v206: preserva o foco ao usar Tab/change dentro de formulários data-p (inclusive nos sheets).
+    const inEntitySheet = !!(el.closest && el.closest('#entitySheet'));
+    const inJobSheet = !!(el.closest && el.closest('#jobFollowUpSheet'));
     const refocusP = (document.activeElement === el && el.dataset && el.dataset.p) ? el.dataset.p : null;
     render();
+    if (inEntitySheet && typeof renderEntitySheet === 'function') renderEntitySheet(true, true);
     if (refocusP) {
-      const nextEl = document.querySelector('[data-p="' + refocusP.replace(/"/g, '\\"') + '"]');
+      const escP = refocusP.replace(/"/g, '\\"');
+      const nextEl = (inEntitySheet ? document.querySelector('#entitySheet [data-p="' + escP + '"]')
+        : inJobSheet ? document.querySelector('#jobFollowUpSheet [data-p="' + escP + '"]') : null)
+        || document.querySelector('[data-p="' + escP + '"]');
       if (nextEl && typeof nextEl.focus === 'function') { try { nextEl.focus({preventScroll: true}); } catch (e) {} }
     }
   }
@@ -2240,6 +2351,10 @@ document.addEventListener('keydown', ev => {
     const next = document.getElementById('qaJob');
     if (next) next.focus();
   }
+  else if (el.id === 'qaJobSheet') {
+    ev.preventDefault();
+    document.querySelector('#entitySheet [data-a="qaJobSheet"]')?.click();
+  }
   else if (el.id === 'clientN') {if (el.value.trim()) {snapshot(); S.clients.push(mkClient({n: el.value.trim()})); el.value=''; save(); render();} ev.preventDefault();}
   else if (el.dataset.a === 'sadd' && el.value.trim()) {
     const rawSub = el.value.trim();
@@ -2264,11 +2379,11 @@ document.addEventListener('keydown', ev => {
     }
     ev.preventDefault();
   }
-  else if (el.dataset.pgadd && el.value.trim()) {const p = S.projects.find(x => x.id === el.dataset.pgadd); if (p) {p.goals = p.goals || []; p.goals.push({id: uid(), t: el.value.trim(), d:false, order:p.goals.length}); touch(p); el.value = ''; save(); render();} ev.preventDefault();}
+  else if (el.dataset.pgadd && el.value.trim()) {const p = S.projects.find(x => x.id === el.dataset.pgadd); if (p) {snapshot(); p.goals = p.goals || []; p.goals.push({id: uid(), t: el.value.trim(), d:false, order:p.goals.length}); touch(p); el.value = ''; save(); render();} ev.preventDefault();}
   else if (el.dataset.gmadd && el.value.trim()) {const g = (S.goals || []).find(x => x.id === el.dataset.gmadd); if (g) {snapshot(); g.milestones = Array.isArray(g.milestones) ? g.milestones : []; g.milestones.push({id: uid(), t: el.value.trim(), d:false, due:'', order:g.milestones.length, doneAt:null}); if (typeof goalSyncProgressField === 'function') goalSyncProgressField(g); touch(g); if (window.__atelierDraftClear) window.__atelierDraftClear('goalcard:msAdd:' + el.dataset.gmadd); el.value = ''; save(); render();} ev.preventDefault();}
-  else if (el.id && (el.id.startsWith('gcAmt_') || el.id.startsWith('gcNote_'))) { ev.preventDefault(); const gid = el.id.split('_').slice(1).join('_'); const b = document.querySelector('[data-a="gcontrib"][data-id="' + gid + '"]:not([data-amt])'); if (b) b.click(); }
-  else if (el.id && el.id.startsWith('gciNote_')) { ev.preventDefault(); const gid = el.id.slice('gciNote_'.length); const b = document.querySelector('[data-a="gcheckin"][data-id="' + gid + '"]'); if (b) b.click(); }
-  else if (el.id === 'gn' && el.value.trim()) { ev.preventDefault(); const b = document.querySelector('.goal-composer [data-a="gadd"]'); if (b) b.click(); }
+  else if (el.id && (el.id.startsWith('gcAmt_') || el.id.startsWith('gcNote_'))) { ev.preventDefault(); const gid = el.id.split('_').slice(1).join('_'); const scope = (el.closest && el.closest('#entitySheet')) || document; const b = scope.querySelector('[data-a="gcontrib"][data-id="' + gid + '"]:not([data-amt])'); if (b) b.click(); }
+  else if (el.id && el.id.startsWith('gciNote_')) { ev.preventDefault(); const gid = el.id.slice('gciNote_'.length); const scope = (el.closest && el.closest('#entitySheet')) || document; const b = scope.querySelector('[data-a="gcheckin"][data-id="' + gid + '"]'); if (b) b.click(); }
+  else if (el.id === 'gn' && el.value.trim()) { ev.preventDefault(); const scope = (el.closest && el.closest('#entitySheet')) || document; const b = scope.querySelector('[data-a="gadd"]'); if (b) b.click(); }
 });
 
 /* --- ATALHOS GLOBAIS DE TECLADO ---
@@ -2297,11 +2412,13 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape' && document.getElementById('searchModal')) {ev.preventDefault(); closeSearch(); return;}
   // v160 — Esc fecha a prévia da IA mesmo com o foco no textarea.
   if (ev.key === 'Escape' && document.getElementById('aiTaskModal')) {ev.preventDefault(); closeAiTaskSheet(); return;}
-  // v205 — Esc fecha bottom sheets mesmo com foco em input interno (exceto quando edição inline/subtarefa já consumiu Esc).
+  // v205/v206 — Esc fecha bottom sheets e folha de follow-up mesmo com foco em input interno (exceto quando edição inline/subtarefa já consumiu Esc).
   if (ev.key === 'Escape' && !ev.defaultPrevented) {
     if (typeof quickAddSheetOpen !== 'undefined' && quickAddSheetOpen) {ev.preventDefault(); closeQuickAddSheet(); return;}
     if (typeof weekFilterSheetOpen !== 'undefined' && weekFilterSheetOpen) {ev.preventDefault(); closeWeekFilterSheet(); return;}
     if (typeof taskSheetId !== 'undefined' && taskSheetId) {ev.preventDefault(); closeTaskSheet(); return;}
+    if (typeof entitySheet !== 'undefined' && entitySheet) {ev.preventDefault(); closeEntitySheet(); return;}
+    if (document.getElementById('jobFollowUpSheet')) {ev.preventDefault(); closeJobFollowUpSheet(); return;}
   }
   if (isTyping) return;
   // v191 — Ctrl+C / Ctrl+V para tarefas (fora de campos de texto, sem overlay aberto).
@@ -2862,14 +2979,28 @@ window.__atelier = {get S(){return S}, save, render, migrate, seed, undo, contac
   f.setAttribute('aria-label', 'Nova tarefa');
   document.body.appendChild(f);
   const find = () => document.getElementById('qa') || document.getElementById('qaJob');
-  // v135 — Pessoas (Rede/Amizades) também tem captura rápida: o FAB abre o form de contato.
+  // v135/v206 — FAB contextual em Hoje, Fila, Pessoas, Projetos, Vagas e Metas.
   const isPeople = () => tab === 'rede' || tab === 'friends' || tab === 'people';
-  const canAdd = () => tab === 'week' || tab === 'q' || isPeople() || !!find();
+  const canAdd = () => tab === 'week' || tab === 'q' || isPeople() || tab === 'proj' || tab === 'jobs' || tab === 'goal' || !!find();
   const sync = () => {
     f.hidden = !canAdd();
-    f.setAttribute('aria-label', tab === 'jobs' ? 'Nova vaga' : isPeople() ? 'Novo contato' : 'Nova tarefa');
+    f.setAttribute('aria-label', tab === 'jobs' ? 'Nova vaga' : isPeople() ? 'Novo contato' : tab === 'proj' ? (projView === 'course' ? 'Nova disciplina' : 'Novo projeto') : tab === 'goal' ? 'Nova meta' : 'Nova tarefa');
   };
   f.addEventListener('click', () => {
+    if (isMobileViewport()) {
+      if (isPeople()) {
+        const ptype = (tab === 'friends' || (tab === 'people' && peopleMode === 'personal')) ? 'personal' : 'pro';
+        openEntitySheet('newContact', null, { contactType: ptype });
+        return;
+      }
+      if (tab === 'proj') { openEntitySheet('newProject', null, { kind: projView }); return; }
+      if (tab === 'jobs') { openEntitySheet('newJob'); return; }
+      if (tab === 'goal') { openEntitySheet('newGoal'); return; }
+      if (tab === 'week' || tab === 'q') {
+        openQuickAddSheet(tab === 'week' ? day : null);
+        return;
+      }
+    }
     if (isPeople()) {
       const ptype = (tab === 'friends' || (tab === 'people' && peopleMode === 'personal')) ? 'personal' : 'pro';
       openEdits.add('contactForm_' + ptype);
@@ -2881,8 +3012,16 @@ window.__atelier = {get S(){return S}, save, render, migrate, seed, undo, contac
       }
       return;
     }
-    if ((tab === 'week' || tab === 'q') && isMobileViewport()) {
-      openQuickAddSheet(tab === 'week' ? day : null);
+    if (tab === 'proj') {
+      projAddOpen = true; render();
+      const inp = document.getElementById(projView === 'course' ? 'cn' : 'pn');
+      if (inp) { try { inp.focus({ preventScroll: true }); } catch (e) { inp.focus(); } }
+      return;
+    }
+    if (tab === 'goal') {
+      goalAddOpen = true; render();
+      const inp = document.getElementById('gn');
+      if (inp) { try { inp.focus({ preventScroll: true }); } catch (e) { inp.focus(); } }
       return;
     }
     if (tab === 'week') {
