@@ -921,3 +921,172 @@ kbd{background:var(--s2);border:1px solid var(--bd);border-bottom-width:2px;bord
 .cmd-ex{margin-top:6px}
 .cmd-ex code{background:var(--s2);padding:3px 7px;border-radius:6px;font-family:ui-monospace,monospace;font-size:12px;display:inline-block;max-width:100%;overflow-wrap:anywhere}
 
+/* =========================================================
+   v208 — MODO FOCO v2: BARRA "ENTRAR EM FOCO", TEMPO EXATO,
+   JANELA FIXADA (PiP) E RESPONSIVIDADE POR LARGURA/ALTURA
+   ========================================================= */
+.quick-focus-bar{
+  display:flex;
+  align-items:stretch;
+  gap:6px;
+  margin:8px 0 10px;
+}
+.quick-focus-bar .qf-btn{
+  flex:1;
+  min-width:0;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  padding:10px 14px;
+  min-height:44px;
+  border-radius:var(--radius-sm,10px);
+  background:var(--surface-card,var(--s1));
+  border:1px solid color-mix(in srgb,var(--ac) 38%,var(--bd));
+  color:var(--tx);
+  font-size:13.5px;
+  font-weight:650;
+  cursor:pointer;
+  transition:background .16s,border-color .16s,transform .12s;
+}
+.quick-focus-bar .qf-btn:hover{
+  background:color-mix(in srgb,var(--ac) 12%,var(--s2));
+  border-color:var(--ac);
+}
+.quick-focus-bar .qf-btn.is-live{
+  border-color:var(--ac);
+  background:color-mix(in srgb,var(--ac) 14%,var(--s1));
+}
+.quick-focus-bar .qf-ico{display:inline-flex;color:var(--ac);flex:none}
+.quick-focus-bar .qf-label{flex:1;text-align:left;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.quick-focus-bar .qf-arrow{display:inline-flex;color:var(--mu);flex:none}
+.quick-focus-bar .qf-dur{
+  flex:none;
+  width:auto;
+  min-width:92px;
+  min-height:44px;
+  padding:8px 30px 8px 10px;
+  font-size:13px;
+  font-weight:600;
+  border-radius:var(--radius-sm,10px);
+  background:var(--surface-card,var(--s1));
+  border:1px solid var(--bd);
+  color:var(--tx);
+}
+
+.focus-topbar-acts{
+  position:absolute;
+  top:0;
+  right:0;
+  display:flex;
+  align-items:center;
+  gap:6px;
+  z-index:2;
+}
+.focus-topbar-acts .focus-close{position:static}
+.focus-pin{
+  background:transparent;
+  border:1px solid var(--bd);
+  border-radius:50%;
+  width:38px;
+  height:38px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  color:var(--mu);
+  padding:0;
+  cursor:pointer;
+}
+.focus-pin:hover,.focus-pin.on{
+  color:var(--ac);
+  border-color:var(--ac);
+  background:color-mix(in srgb,var(--ac) 12%,var(--s1));
+}
+.focus-content .focus-eyebrow{padding:0 88px}
+.focus-content .focus-title{padding:0 54px}
+
+.focus-durations-wrap{display:flex;flex-direction:column;align-items:center;gap:8px;margin:14px 0 6px}
+.focus-durations-wrap .focus-durations{margin:0}
+.focus-custom-dur{display:flex;align-items:center;justify-content:center;gap:6px}
+.focus-custom-dur input{
+  width:112px;
+  min-height:36px;
+  padding:6px 10px;
+  font-size:13px;
+  text-align:center;
+  border-radius:var(--radius-sm,8px);
+}
+.focus-custom-dur .focus-btn{padding:6px 12px;font-size:12.5px;min-height:36px}
+
+.focus-mini-bar{
+  display:none;
+  width:100%;
+  max-width:280px;
+  height:6px;
+  border-radius:999px;
+  background:var(--s2);
+  border:1px solid var(--bd);
+  overflow:hidden;
+  margin:8px auto 6px;
+}
+.focus-mini-bar>div{height:100%;background:var(--ac);border-radius:999px;transition:width .3s}
+.focus-mini-bar>div[data-phase="rest"]{background:var(--ok)}
+.focus-skip-rest{opacity:.82}
+
+/* --- Janela compacta (ex.: PWA redimensionada na lateral) --- */
+@media (max-width: 440px), (max-height: 660px) {
+  .focus-overlay{padding:12px}
+  .focus-content{padding:8px 0;max-width:420px}
+  .focus-topbar-acts .focus-close,
+  .focus-topbar-acts .focus-pin{width:34px;height:34px;min-width:34px;min-height:34px}
+  .focus-content .focus-eyebrow{font-size:10px;margin-bottom:4px;padding:0 78px}
+  .focus-content .focus-title{font-size:18px;margin:0 0 10px;padding:0 8px;line-height:1.25}
+  .focus-switch-row{margin:0 auto 10px;max-width:260px}
+  .focus-timer-wrap{width:176px;height:176px}
+  .focus-time{font-size:34px}
+  .focus-phase-label{margin-top:8px;font-size:11px}
+  .focus-spent{margin-top:3px;font-size:11.5px}
+  .focus-cycles{margin-top:4px;font-size:12px}
+  .focus-actions{margin-top:12px;gap:8px}
+  .focus-btn{padding:9px 16px;font-size:13.5px}
+  .focus-subs{margin-top:14px;padding:10px;max-height:190px;overflow-y:auto}
+  .focus-subs-title{margin-bottom:4px}
+}
+
+/* --- Janela mini (timer compacto estilo Windows) --- */
+@media (max-height: 400px), (max-width: 300px) {
+  .focus-overlay{padding:8px 10px;overflow:hidden;align-items:center;justify-content:center}
+  .focus-content{padding:0;width:100%;max-width:340px}
+  .focus-topbar-acts{top:0;right:0;gap:4px}
+  .focus-topbar-acts .focus-close,
+  .focus-topbar-acts .focus-pin{width:28px;height:28px;min-width:28px;min-height:28px}
+  .focus-content .focus-eyebrow{margin-bottom:2px;padding:0 66px 0 0;text-align:left;font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .focus-content .focus-title{
+    font-size:13px;
+    font-weight:600;
+    margin:0 66px 4px 0;
+    padding:0;
+    text-align:left;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+  }
+  .focus-timer-wrap{width:auto;height:auto;max-width:none;max-height:none;margin:0}
+  .focus-motif,.focus-circle,.focus-cycles,.focus-hint,.focus-subs,.focus-spent,.focus-durations-wrap,.focus-actions-utils{display:none !important}
+  .focus-time{
+    position:static;
+    font-size:38px;
+    line-height:1.05;
+    justify-content:flex-start;
+    margin:2px 0;
+  }
+  .focus-mini-bar{display:block;max-width:none;margin:6px 0}
+  .focus-phase-label{margin:0 0 6px;font-size:10px;text-align:left}
+  .focus-switch-row{margin:4px 0 6px;max-width:none}
+  .focus-switch-hide{display:none}
+  .focus-actions{margin-top:6px;gap:6px}
+  .focus-actions-primary{justify-content:flex-start}
+  .focus-btn{padding:6px 12px;font-size:12px}
+  .focus-done-btn{display:none}
+}
+
+

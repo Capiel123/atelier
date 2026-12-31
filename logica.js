@@ -1397,7 +1397,24 @@ function subElapsedSec() {
   const st = (S.timer.subStartedAt != null) ? S.timer.subStartedAt : (S.timer.startedAt || null);
   return acc + (st ? (Date.now() - st) / 1000 : 0);
 }
-function startTimer(taskId, subId, targetMin) {if (S.timer) {if (S.timer.taskId === taskId) {if (S.timer.paused) { resumeTimer(); return; } toast('Timer já rodando', true);} else if (S.timer.paused) toast('Timer pausado em outra tarefa. Pare-o antes de iniciar esta.', true); else toast('Timer ativo em outra tarefa. Pare-o antes de iniciar esta.', true); return;} const bank = ensureFocusBank(); S.timer = {taskId, subId: subId || null, startedAt: Date.now(), accumulated: 0, paused: false, targetMin: targetMin || null, phase: 'focus', focusMin: targetMin || null, restMin: S.cfg.brk || 5, cycleCount: 0, subStartedAt: Date.now(), subAccumulated: 0, bankBaseSec: bank.sec || 0, blockPoms: 0, updatedAt: Date.now()}; save(); renderTimer(); render(); if (targetMin) toast('▶ Bloco de ' + targetMin + 'min iniciado'); else toast('Timer iniciado');}
+const FREE_FOCUS_ID = '__free__';
+function startTimer(taskId, subId, targetMin) {
+  const normTaskId = (!taskId || taskId === FREE_FOCUS_ID) ? null : taskId;
+  if (S.timer) {
+    if ((S.timer.taskId || null) === normTaskId) {
+      if (S.timer.paused) { resumeTimer(); return; }
+      toast('Timer já rodando', true);
+    } else if (S.timer.paused) toast('Timer pausado em outra tarefa. Pare-o antes de iniciar esta.', true);
+    else toast('Timer ativo em outra tarefa. Pare-o antes de iniciar esta.', true);
+    return;
+  }
+  const bank = ensureFocusBank();
+  const tMin = targetMin ? Math.max(1, Math.round(+targetMin)) : null;
+  S.timer = {taskId: normTaskId, subId: normTaskId ? (subId || null) : null, startedAt: Date.now(), accumulated: 0, paused: false, targetMin: tMin, phase: 'focus', focusMin: tMin, restMin: S.cfg.brk || 5, cycleCount: 0, subStartedAt: Date.now(), subAccumulated: 0, bankBaseSec: bank.sec || 0, blockPoms: 0, updatedAt: Date.now()};
+  save(); renderTimer(); render();
+  if (tMin) toast('▶ ' + (normTaskId ? 'Bloco' : 'Foco livre') + ' de ' + tMin + 'min iniciado');
+  else toast(normTaskId ? 'Timer iniciado' : 'Foco livre iniciado');
+}
 function pauseTimer() {if (!S.timer || S.timer.paused) return; S.timer.accumulated = timerElapsedSec(); S.timer.subAccumulated = subElapsedSec(); S.timer.startedAt = null; S.timer.subStartedAt = null; S.timer.paused = true; S.timer.updatedAt = Date.now(); save(); renderTimer(); if (focusTaskId) renderFocus(); toast('⏸ Pausado');}
 function resumeTimer() {if (!S.timer || !S.timer.paused) return; S.timer.startedAt = Date.now(); S.timer.subStartedAt = Date.now(); S.timer.paused = false; S.timer.updatedAt = Date.now(); save(); renderTimer(); if (focusTaskId) renderFocus(); toast('▶ Retomado');}
 function advancePhase(isNatural = true) {
@@ -1406,9 +1423,11 @@ function advancePhase(isNatural = true) {
   // completeRest(). Evita que uma segunda chamada no mesmo instante inicie um
   // novo foco (e duplique Pomodoro).
   if (isNatural && S.timer.phase !== 'focus') return;
-  const t = S.tasks.find(x => x.id === S.timer.taskId);
+  const isFree = !S.timer.taskId;
+  const t = isFree ? null : S.tasks.find(x => x.id === S.timer.taskId);
   // v96: tarefa excluída durante o timer não pode gerar pomodoro/descanso órfãos.
-  if (!t || isDone(t)) { stopTimer(); return; }
+  // v208: foco livre (taskId null) segue normalmente sem ser interrompido.
+  if (!isFree && (!t || isDone(t))) { stopTimer(); return; }
   if (S.timer.phase !== 'focus') {
     // descanso (ou bloco encerrado) → foco novamente
     const fromReview = !!S.timer.restFromReview;
@@ -1480,24 +1499,27 @@ function startFocusFromRest(min) {
   toast('▶ Bloco de ' + target + 'min iniciado');
 }
 // Troca de tarefa no foco sem perder banco nem o segmento já trabalhado.
+// v208: aceita Livre ↔ Tarefa e Tarefa A ↔ Tarefa B.
 function switchTimerTask(nextTaskId) {
-  if (!S.timer || S.timer.phase !== 'focus' || !nextTaskId) return false;
-  if (S.timer.taskId === nextTaskId) return false;
-  const next = S.tasks.find(x => x.id === nextTaskId && !isDone(x) && !x.deletedAt);
-  if (!next) return false;
-  const cur = S.tasks.find(x => x.id === S.timer.taskId);
+  if (!S.timer || S.timer.phase !== 'focus') return false;
+  const toFree = !nextTaskId || nextTaskId === FREE_FOCUS_ID;
+  const targetId = toFree ? null : nextTaskId;
+  if ((S.timer.taskId || null) === targetId) return false;
+  const next = toFree ? null : S.tasks.find(x => x.id === targetId && !isDone(x) && !x.deletedAt);
+  if (!toFree && !next) return false;
+  const cur = S.timer.taskId ? S.tasks.find(x => x.id === S.timer.taskId) : null;
   const elapsed = Math.round(subElapsedSec() / 60);
   if (cur && elapsed > 0) recordTimerMinutes(cur, elapsed, S.timer.subId, '', S.timer);
-  const firstPending = activeSubs(next).filter(s => !s.d)[0];
-  S.timer.taskId = next.id;
+  const firstPending = next ? activeSubs(next).filter(s => !s.d)[0] : null;
+  S.timer.taskId = next ? next.id : null;
   S.timer.subId = firstPending ? firstPending.id : null;
   S.timer.subAccumulated = 0;
   S.timer.subStartedAt = S.timer.paused ? null : Date.now();
   S.timer.updatedAt = Date.now();
-  if (typeof focusTaskId !== 'undefined') focusTaskId = next.id;
+  if (typeof focusTaskId !== 'undefined') focusTaskId = next ? next.id : FREE_FOCUS_ID;
   save(); renderTimer();
   if (typeof renderFocus === 'function' && document.getElementById('focusOverlay')) renderFocus();
-  toast('⇄ ' + next.t.slice(0, 32));
+  toast(next ? ('⇄ ' + next.t.slice(0, 32) + (elapsed > 0 ? ' (+' + elapsed + 'min ant.)' : '')) : ('⇄ Foco livre' + (elapsed > 0 ? ' (+' + elapsed + 'min ant.)' : '')));
   return true;
 }
 
@@ -1544,7 +1566,7 @@ function stopTimer(override) {
   if (!S.timer) return;
   const phase = S.timer.phase;
   const elapsed = override != null ? override : Math.round(subElapsedSec() / 60);
-  const t = S.tasks.find(x => x.id === S.timer.taskId);
+  const t = S.timer.taskId ? S.tasks.find(x => x.id === S.timer.taskId) : null;
   // Só a fase de foco gera log. Em review/descanso os minutos já foram gravados.
   if (t && elapsed > 0 && phase === 'focus') { recordTimerMinutes(t, elapsed, S.timer.subId, '', S.timer); toast('+' + elapsed + 'min'); }
   if (phase === 'focus') commitFocusBank();
@@ -1555,7 +1577,7 @@ function stopTimer(override) {
 // Consistência timer × tarefa: se a tarefa vinculada ao timer foi concluída ou removida,
 // encerra o timer localmente (registra os minutos, sem duplicar) e desvincula a referência.
 function reconcileTimerTask() {
-  if (!S.timer) return;
+  if (!S.timer || !S.timer.taskId) return;
   const t = S.tasks.find(x => x.id === S.timer.taskId);
   if (!t || t.done) stopTimer();
 }
@@ -1632,9 +1654,9 @@ function completeTaskInFocus(t) {
     }
   } catch (e) {}
 }
-/* v145 — som do timer. Antes: um único tom 720 Hz em ganho 0.15 por 0.5 s, fácil de
-   perder no celular. Agora: padrões distintos, três notas e pico 0.5 (triângulo,
-   mais audível que senoide em volume baixo). Um único AudioContext é reaproveitado. */
+/* v208 — sino do Pomodoro reforçado. Fundamental (sine) + harmônico metálico
+   (triangle 2.756x) com pico mais alto e dois toques em focusEnd/pomo para
+   nunca passar batido. Um único AudioContext é reaproveitado. */
 let _audioCtx = null;
 function audioCtx() {
   try {
@@ -1646,11 +1668,11 @@ function audioCtx() {
   } catch (e) { return null; }
 }
 const BEEP_PATTERNS = {
-  pomo:      [[659.25, 0, 0.22], [880.0, 0.17, 0.22], [1174.66, 0.34, 0.50]],
-  focusEnd:  [[880.0, 0, 0.18], [1174.66, 0.18, 0.18], [1567.98, 0.36, 0.52]],
-  restStart: [[783.99, 0, 0.16], [587.33, 0.16, 0.34]],
-  restEnd:   [[987.77, 0, 0.16], [783.99, 0.16, 0.16], [659.25, 0.32, 0.46]],
-  done:      [[1046.5, 0, 0.14], [1318.51, 0.13, 0.34]]
+  pomo:      [[783.99, 0, 0.55, 0.9], [1046.5, 0.24, 0.72, 0.9], [1046.5, 0.85, 0.85, 0.85]],
+  focusEnd:  [[880.0, 0, 0.55, 0.95], [1318.51, 0.22, 0.75, 0.95], [880.0, 0.86, 0.55, 0.9], [1318.51, 1.08, 0.92, 0.9]],
+  restStart: [[783.99, 0, 0.24, 0.55], [587.33, 0.20, 0.45, 0.55]],
+  restEnd:   [[987.77, 0, 0.28, 0.8], [783.99, 0.22, 0.28, 0.8], [1046.5, 0.44, 0.65, 0.85]],
+  done:      [[1046.5, 0, 0.20, 0.65], [1318.51, 0.16, 0.44, 0.7]]
 };
 function beep(kind) {
   const ctx = audioCtx();
@@ -1658,16 +1680,26 @@ function beep(kind) {
   const seq = BEEP_PATTERNS[kind] || BEEP_PATTERNS.pomo;
   const t0 = ctx.currentTime + 0.02;
   seq.forEach(function (s) {
-    const freq = s[0], at = s[1], dur = s[2];
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.type = 'triangle';
-    o.frequency.value = freq;
+    const freq = s[0], at = s[1], dur = s[2], peak = s[3] || 0.85;
     const start = t0 + at;
-    g.gain.setValueAtTime(0.0001, start);
-    g.gain.exponentialRampToValueAtTime(0.5, start + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
-    o.connect(g); g.connect(ctx.destination);
-    o.start(start); o.stop(start + dur + 0.03);
+    // Fundamental (corpo quente do sino)
+    const o1 = ctx.createOscillator(), g1 = ctx.createGain();
+    o1.type = 'sine';
+    o1.frequency.value = freq;
+    g1.gain.setValueAtTime(0.0001, start);
+    g1.gain.exponentialRampToValueAtTime(peak, start + 0.014);
+    g1.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+    o1.connect(g1); g1.connect(ctx.destination);
+    o1.start(start); o1.stop(start + dur + 0.04);
+    // Harmônico metálico (brilho característico de sino de Pomodoro)
+    const o2 = ctx.createOscillator(), g2 = ctx.createGain();
+    o2.type = 'triangle';
+    o2.frequency.value = Math.min(4800, freq * 2.756);
+    g2.gain.setValueAtTime(0.0001, start);
+    g2.gain.exponentialRampToValueAtTime(peak * 0.34, start + 0.008);
+    g2.gain.exponentialRampToValueAtTime(0.0001, start + dur * 0.52);
+    o2.connect(g2); g2.connect(ctx.destination);
+    o2.start(start); o2.stop(start + dur * 0.55 + 0.03);
   });
 }
 

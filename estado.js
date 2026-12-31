@@ -8,10 +8,11 @@
 const VERSION = 15.11;
 /* Versão de entrega exibida em Config (independente do schema VERSION). */
 const APP_RELEASE = {
-  version: 'v207',
-  build: '2026-12-31.207',
+  version: 'v208',
+  build: '2026-12-31.208',
   date: '2026-12-31',
   changelog: [
+    'v208: Modo Foco v2 — botão direto "Entrar em foco" na aba Hoje (com seletor de duração e atalho F sem precisar de tarefa), foco livre com troca rápida de tarefa mantendo o Pomodoro e gravando minutos em cada tarefa automaticamente, campo de tempo exato (min), sino de Pomodoro mais forte e claro, botão discreto "Pular descanso", janela sempre no topo via Document Picture-in-Picture ("Fixar") e layout responsivo ao redimensionar (completo → compacto → mini).',
     'v207: Onda 3 de UX/UI — abas secundárias (Clientes, Rendimento, Histórico, Prazos, Habilidades, Estatísticas, Revisão, Comandos) e Configurações mais limpas com progressive disclosure, remoção de duplicações/textos tutoriais, barras de progresso lineares, cores 100% por tokens do tema e alvos ≥44px no mobile.',
     'v206: Onda 2 de UX/UI — Pessoas, Projetos/Disciplinas, Vagas e Metas mais limpas no desktop e nativas no mobile com bottom sheet universal (#entitySheet), FAB contextual em todas as abas de gestão, remoção de textos/scores/placeholders redundantes, edição da vaga dentro da folha de follow-up e progressive disclosure nos cards e formulários.',
     'v205: Onda 1 de UX/UI — mobile nativo com bottom sheets para tarefa (#taskSheet), captura rápida (#quickAddSheet) e filtros/energia/semana (#weekFilterSheet), barra flutuante do timer ativo acima da navegação inferior, header mobile com título da tela e Config no menu Mais, Fila limpa com agendamento real (moveToDay), Modo Foco com hierarquia calma e contraste corrigido nos temas claros, e desktop mais calmo (sem badge 10000, sem tempo duplicado e hover disclosure nas subtarefas).',

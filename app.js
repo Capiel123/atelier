@@ -1114,14 +1114,39 @@ document.addEventListener('click', ev => {
       toast('Timer continua em ' + lbl.slice(0,30) + ' · controle pela barra');
       return;
     }
+    case 'quickFocusStart': {
+      if (typeof audioCtx === 'function') audioCtx();
+      if (S.timer) {
+        openFocus(S.timer.taskId || (typeof FREE_FOCUS_ID !== 'undefined' ? FREE_FOCUS_ID : '__free__'));
+        return;
+      }
+      const durSel = document.getElementById('quickFocusDur');
+      const v = durSel ? durSel.value : '';
+      if (v && v !== 'custom') focusTargetMin = Math.max(1, Math.min(240, Math.round(+v || 25)));
+      openFocus(typeof FREE_FOCUS_ID !== 'undefined' ? FREE_FOCUS_ID : '__free__');
+      if (v !== 'custom') {
+        startTimer(null, null, focusTargetMin);
+        renderFocus();
+        beep('done');
+      } else {
+        setTimeout(() => { const inp = document.getElementById('focusCustomMin'); if (inp) { inp.focus(); inp.select?.(); } }, 60);
+      }
+      return;
+    }
     case 'focusStart': {
-      const task = T(focusTaskId);
-      if (!task) break;
-      const firstPending = (task.subs||[]).filter(s => !s.d && !s.deletedAt).sort((a,b) => (a.order||0)-(b.order||0))[0];
+      if (typeof audioCtx === 'function') audioCtx();
+      const customInp = document.getElementById('focusCustomMin');
+      if (customInp && customInp.value.trim()) {
+        const cv = Math.max(1, Math.min(240, Math.round(+customInp.value || 0)));
+        if (cv > 0) focusTargetMin = cv;
+      }
+      const isFreeStart = !focusTaskId || focusTaskId === (typeof FREE_FOCUS_ID !== 'undefined' ? FREE_FOCUS_ID : '__free__');
+      const task = isFreeStart ? null : T(focusTaskId);
+      if (!isFreeStart && !task) break;
+      const firstPending = task ? (task.subs||[]).filter(s => !s.d && !s.deletedAt).sort((a,b) => (a.order||0)-(b.order||0))[0] : null;
       const hadTimer = !!S.timer;
-      startTimer(task.id, firstPending ? firstPending.id : null, focusTargetMin);
+      startTimer(task ? task.id : null, firstPending ? firstPending.id : null, focusTargetMin);
       renderFocus();
-      // Feedback de início: 1 beep + pulso curto (CSS desativa sob reduced-motion).
       if (!hadTimer && S.timer && S.timer.targetMin > 0) {
         beep('done');
         const ft = document.getElementById('focusTime');
@@ -1135,14 +1160,16 @@ document.addEventListener('click', ev => {
       return;
     }
     case 'focusPause': pauseTimer(); return;
-    case 'focusResume': resumeTimer(); return;
-    case 'focusGoToActiveTimer': if (S.timer) openFocus(S.timer.taskId); return;
+    case 'focusResume': if (typeof audioCtx === 'function') audioCtx(); resumeTimer(); return;
+    case 'focusGoToActiveTimer': if (S.timer) openFocus(S.timer.taskId || (typeof FREE_FOCUS_ID !== 'undefined' ? FREE_FOCUS_ID : '__free__')); return;
     case 'focusStopAndStartHere': {
-      const task = T(focusTaskId);
-      if (!task) break;
+      if (typeof audioCtx === 'function') audioCtx();
+      const isFreeStart = !focusTaskId || focusTaskId === (typeof FREE_FOCUS_ID !== 'undefined' ? FREE_FOCUS_ID : '__free__');
+      const task = isFreeStart ? null : T(focusTaskId);
+      if (!isFreeStart && !task) break;
       stopTimer();
-      const firstPending = (task.subs||[]).filter(s => !s.d && !s.deletedAt).sort((a,b) => (a.order||0)-(b.order||0))[0];
-      startTimer(task.id, firstPending ? firstPending.id : null, focusTargetMin);
+      const firstPending = task ? (task.subs||[]).filter(s => !s.d && !s.deletedAt).sort((a,b) => (a.order||0)-(b.order||0))[0] : null;
+      startTimer(task ? task.id : null, firstPending ? firstPending.id : null, focusTargetMin);
       renderFocus();
       if (S.timer && S.timer.targetMin > 0) {
         beep('done');
@@ -1157,10 +1184,21 @@ document.addEventListener('click', ev => {
       return;
     }
     case 'focusSkip': advancePhase(false); return;
+    case 'focusSkipRest': advancePhase(false); return;
+    case 'focusPinPiP': if (typeof toggleFocusPiP === 'function') toggleFocusPiP(); return;
+    case 'focusSetCustomTarget': {
+      const inp = document.getElementById('focusCustomMin');
+      const cv = inp ? Math.round(+inp.value || 0) : 0;
+      if (cv < 1 || cv > 240) { toast('Informe entre 1 e 240 min', true); return; }
+      focusTargetMin = cv;
+      renderFocus();
+      toast('Duração: ' + cv + 'min');
+      return;
+    }
     case 'focusContinue': continueFocus(); return;
-    case 'focusStartFromRest': startFocusFromRest(+btn.dataset.m || 25); return;
+    case 'focusStartFromRest': if (typeof audioCtx === 'function') audioCtx(); startFocusFromRest(+btn.dataset.m || 25); return;
     case 'focusSwitchToggle': S.cfg.focusSwitchHidden = !S.cfg.focusSwitchHidden; save(); if (focusTaskId) renderFocus(); return;
-    case 'focusRest': startRest(btn.dataset.long === '1', +btn.dataset.min || 0); return;
+    case 'focusRest': if (typeof audioCtx === 'function') audioCtx(); startRest(btn.dataset.long === '1', +btn.dataset.min || 0); return;
     case 'focusStop': stopTimer(); if (focusTaskId) renderFocus(); return;
     case 'focusCompleteYes': {
       document.getElementById('focusCompleteModal')?.remove();
@@ -2065,6 +2103,17 @@ document.addEventListener('change', ev => {
   if (el.dataset.a === 'postpone') {const t = T(el.dataset.id); if (t && el.value) { if (el.value === 'custom') { const ans = (typeof window !== 'undefined' && window.prompt) ? window.prompt('Adiar para qual data? (dd/mm/aaaa)') : null; if (ans) { const isoD = parsePtBrDate(ans); if (isoD) { snapshot(); postponeTask(t, 'date:' + isoD); } else toast('Data inválida: use dd/mm/aaaa (ex.: 14/12/2026)', true); } } else { snapshot(); postponeTask(t, el.value); } } el.value = ''; return;}
   if (el.dataset.a === 'jobStage') {const app = S.applications.find(x => x.id === el.dataset.id); if (app && el.value) {snapshot(); changeJobStage(app, el.value); save(); render();} el.value = ''; return;}
   if (el.dataset.a === 'focusSwitch') {const nextId = el.value; el.value = ''; if (!nextId) return; if (S.timer) switchTimerTask(nextId); else {focusTaskId = nextId; renderFocus();} return;}
+  if (el.dataset.a === 'quickFocusDur') {
+    const v = el.value;
+    if (v === 'custom') {
+      openFocus(typeof FREE_FOCUS_ID !== 'undefined' ? FREE_FOCUS_ID : '__free__');
+      setTimeout(() => { const inp = document.getElementById('focusCustomMin'); if (inp) { inp.focus(); inp.select?.(); } }, 60);
+      return;
+    }
+    const m = Math.max(1, Math.min(240, Math.round(+v || 25)));
+    focusTargetMin = m;
+    return;
+  }
   if (el.dataset.a === 'focusSub') {
     const t = S.tasks.find(x => x.id === focusTaskId);
     if (t) {
@@ -2586,14 +2635,10 @@ document.addEventListener('keydown', ev => {
     // v94: não roubar o foco enquanto o usuário edita subtarefa/detalhes
     const ae = document.activeElement;
     if (ae && ae.closest && ae.closest('.sub, .subs, [data-eid], [contenteditable="true"]')) return;
-    // v146: F é "voltar ao foco", não "trocar de tarefa". Com o overlay aberto não
-    // mexe em nada; com timer ativo reabre a tarefa do timer, mesmo que o dia visível
-    // tenha mudado. A primeira pendente do dia só entra quando não há timer.
+    if (typeof audioCtx === 'function') audioCtx();
     if (focusTaskId && document.getElementById('focusOverlay')) return;
-    const timerTask = S.timer && S.timer.taskId ? T(S.timer.taskId) : null;
-    if (timerTask && !isDone(timerTask)) { openFocus(timerTask.id); return; }
-    const nt = firstPendingTaskInList();
-    if (nt) openFocus(nt.id); else toast('Sem tarefa pendente');
+    if (S.timer) { openFocus(S.timer.taskId || (typeof FREE_FOCUS_ID !== 'undefined' ? FREE_FOCUS_ID : '__free__')); return; }
+    openFocus(typeof FREE_FOCUS_ID !== 'undefined' ? FREE_FOCUS_ID : '__free__');
     return;
   }
   if ((ev.key === '[' || ev.key === ']') && focusTaskId && !isTyping && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {

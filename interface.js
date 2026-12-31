@@ -2321,8 +2321,24 @@ function viewWeek() {
     </div>
   </section>`;
 
+  const _qfDurs = [...new Set([...(typeof getFocusDurations === 'function' ? getFocusDurations() : [15, 25, 45, 50]), focusTargetMin].filter(Boolean))].sort((a, b) => a - b);
+  const _qfRunning = !!S.timer;
+  const _qfLabel = _qfRunning ? (S.timer.taskId ? 'Voltar ao foco' : 'Voltar ao foco livre') : 'Entrar em foco';
+  const quickFocusBar = `<div class="quick-focus-bar" role="group" aria-label="Modo foco rápido">
+    <button type="button" class="qf-btn${_qfRunning ? ' is-live' : ''}" data-a="quickFocusStart" title="Entrar em foco (atalho F)">
+      <span class="qf-ico" aria-hidden="true">${ico('focus')}</span>
+      <span class="qf-label">${_qfLabel}</span>
+      <span class="qf-arrow" aria-hidden="true">${ico('chevron-down', 'ico--next')}</span>
+    </button>
+    ${_qfRunning ? '' : `<select id="quickFocusDur" class="qf-dur" data-a="quickFocusDur" aria-label="Duração do foco" title="Duração do Pomodoro">
+      ${_qfDurs.map(m => `<option value="${m}"${focusTargetMin === m ? ' selected' : ''}>${m} min</option>`).join('')}
+      <option value="custom">Exato…</option>
+    </select>`}
+  </div>`;
+
   // Controles: Adicionar (primário) + Filtros + Auto (secundários), na mesma linha
   return `${dayHead}
+    ${quickFocusBar}
     ${nextCard}
     ${reviewHintHTML()}
     <div class="tasks-header">
@@ -5132,10 +5148,10 @@ function renderTimer() {
     renderMobileTimerBar('');
     return;
   }
-  const t = S.tasks.find(x => x.id === S.timer.taskId);
+  const t = S.timer.taskId ? S.tasks.find(x => x.id === S.timer.taskId) : null;
   el.classList.add('run');
   time.textContent = fmtClock(timerElapsedSec());
-  let label = t ? t.t : '—';
+  let label = t ? t.t : 'Foco livre';
   let prefix = '';
   if (S.timer.phase === 'rest') prefix = ico('tomato');
   else if (S.timer.paused) prefix = ico('pause');
@@ -5154,7 +5170,7 @@ function renderTimer() {
     pauseBtn.setAttribute('aria-label', pauseBtn.title);
   }
   if (completeBtn) {
-    completeBtn.style.display = '';
+    completeBtn.style.display = t ? '' : 'none';
     completeBtn.innerHTML = ico('check');
     completeBtn.title = 'Concluir tarefa';
     completeBtn.setAttribute('aria-label', completeBtn.title);
@@ -5167,23 +5183,153 @@ function renderTimer() {
   }
   renderMobileTimerBar(label);
   updateLiveTaskTime();
+  syncFocusPiP();
 }
 
-/* --- MODO FOCO (overlay fullscreen) --- */
+/* --- MODO FOCO (overlay fullscreen + foco livre + janela fixada PiP) --- */
+const _FREE_ID = () => (typeof FREE_FOCUS_ID !== 'undefined' ? FREE_FOCUS_ID : '__free__');
+let _focusPiPWin = null;
+
+function isFocusOnActiveTimer() {
+  if (!focusTaskId || !S.timer) return false;
+  const fid = focusTaskId === _FREE_ID() ? null : focusTaskId;
+  return (S.timer.taskId || null) === fid;
+}
+function getFocusCandidateTasks(excludeId) {
+  const tdDay = todayI();
+  return S.tasks
+    .filter(x => !x.deletedAt && !isDone(x) && x.id !== excludeId)
+    .sort((a, b) => {
+      const ad = a.day === tdDay ? 0 : (a.day != null ? 1 : 2);
+      const bd = b.day === tdDay ? 0 : (b.day != null ? 1 : 2);
+      if (ad !== bd) return ad - bd;
+      if (a.day !== b.day && a.day != null && b.day != null) return a.day - b.day;
+      return (a.order || 0) - (b.order || 0);
+    })
+    .slice(0, 50);
+}
+function closeFocusPiP() {
+  try { if (_focusPiPWin && !_focusPiPWin.closed) _focusPiPWin.close(); } catch (e) {}
+  _focusPiPWin = null;
+}
+function syncFocusPiP() {
+  if (!_focusPiPWin || _focusPiPWin.closed) { _focusPiPWin = null; return; }
+  const doc = _focusPiPWin.document;
+  if (!doc || !doc.body) return;
+  const t = S.timer && S.timer.taskId ? S.tasks.find(x => x.id === S.timer.taskId) : null;
+  const isFree = !S.timer || !S.timer.taskId;
+  const phase = (S.timer && S.timer.phase) || 'focus';
+  const paused = !S.timer || !!S.timer.paused;
+  const targetMin = (S.timer && S.timer.targetMin) ? S.timer.targetMin : focusTargetMin;
+  const elapsedSec = S.timer ? timerElapsedSec() : 0;
+  const hasTarget = !!(S.timer && S.timer.targetMin && phase !== 'review');
+  const remSec = hasTarget ? Math.max(0, targetMin * 60 - elapsedSec) : (S.timer ? elapsedSec : targetMin * 60);
+  const pct = (hasTarget && targetMin > 0) ? Math.min(100, Math.round((elapsedSec / (targetMin * 60)) * 100)) : 0;
+  const clockStr = (phase === 'rest' && paused && elapsedSec === 0) ? '✓' : fmtClock(remSec);
+  const titleStr = t ? t.t : 'Foco livre';
+  const phaseLbl = phase === 'rest' ? 'DESCANSO' : (phase === 'review' ? 'CONCLUÍDO' : (paused ? 'PAUSADO' : 'FOCO'));
+  const tEl = doc.getElementById('pipTime'); if (tEl) tEl.textContent = clockStr;
+  const nEl = doc.getElementById('pipTitle'); if (nEl) { nEl.textContent = titleStr; nEl.title = titleStr; }
+  const pEl = doc.getElementById('pipPhase'); if (pEl) { pEl.textContent = phaseLbl; pEl.dataset.phase = phase; }
+  const bEl = doc.getElementById('pipBar'); if (bEl) { bEl.style.width = pct + '%'; bEl.dataset.phase = phase; }
+  const pb = doc.getElementById('pipPlayPause');
+  if (pb) pb.textContent = !S.timer ? '▶ Iniciar' : (paused ? '▶ Retomar' : '⏸ Pausar');
+  const sel = doc.getElementById('pipSwitch');
+  if (sel && doc.activeElement !== sel) {
+    const curVal = isFree ? _FREE_ID() : (t ? t.id : _FREE_ID());
+    const opts = [`<option value="${_FREE_ID()}"${curVal === _FREE_ID() ? ' selected' : ''}>Foco livre</option>`]
+      .concat(getFocusCandidateTasks(null).map(x => `<option value="${esc(x.id)}"${curVal === x.id ? ' selected' : ''}>${esc(x.t.slice(0, 36))}</option>`))
+      .join('');
+    if (sel.dataset.sig !== opts) { sel.innerHTML = opts; sel.dataset.sig = opts; }
+    sel.value = curVal;
+  }
+}
+async function toggleFocusPiP() {
+  if (_focusPiPWin && !_focusPiPWin.closed) {
+    closeFocusPiP();
+    if (focusTaskId) renderFocus();
+    return;
+  }
+  if (!window.documentPictureInPicture || typeof window.documentPictureInPicture.requestWindow !== 'function') {
+    toast('Seu navegador não suporta janela fixa — redimensione a aba no modo foco para o formato mini.', true);
+    return;
+  }
+  try {
+    const pip = await window.documentPictureInPicture.requestWindow({ width: 270, height: 158 });
+    _focusPiPWin = pip;
+    const cs = getComputedStyle(document.documentElement);
+    const tok = k => cs.getPropertyValue(k).trim();
+    const bg = tok('--bg') || '#111';
+    const s1 = tok('--s1') || '#1a1a1f';
+    const bd = tok('--bd') || '#333';
+    const tx = tok('--tx') || '#eee';
+    const mu = tok('--mu') || '#999';
+    const ac = tok('--ac') || '#d4a84b';
+    const ok = tok('--ok') || '#5a9';
+    const onAc = tok('--on-ac') || bg;
+    const style = pip.document.createElement('style');
+    style.textContent = `
+      *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,sans-serif}
+      body{background:${bg};color:${tx};padding:10px 12px;display:flex;flex-direction:column;gap:7px;height:100vh;justify-content:center;overflow:hidden}
+      .top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+      #pipPhase{font-size:10px;font-weight:700;letter-spacing:.12em;color:${ac}}
+      #pipPhase[data-phase="rest"]{color:${ok}}
+      #pipTime{font-size:32px;font-weight:750;font-variant-numeric:tabular-nums;line-height:1}
+      #pipTitle{font-size:12px;color:${mu};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .track{height:5px;background:${s1};border:1px solid ${bd};border-radius:999px;overflow:hidden}
+      #pipBar{height:100%;width:0;background:${ac};transition:width .35s}
+      #pipBar[data-phase="rest"]{background:${ok}}
+      .row{display:flex;gap:6px;align-items:center}
+      button,select{background:${s1};color:${tx};border:1px solid ${bd};border-radius:8px;font-size:11.5px;font-weight:600;padding:5px 8px;cursor:pointer;min-height:30px}
+      #pipPlayPause{background:${ac};color:${onAc};border-color:${ac};flex:none}
+      #pipSwitch{flex:1;min-width:0;font-weight:500}
+      #pipClose{flex:none;padding:5px 7px;color:${mu}}
+    `;
+    pip.document.head.appendChild(style);
+    pip.document.body.innerHTML = `
+      <div class="top"><span id="pipPhase">FOCO</span><span id="pipTime">00:00</span></div>
+      <div id="pipTitle">Foco livre</div>
+      <div class="track"><div id="pipBar"></div></div>
+      <div class="row">
+        <button id="pipPlayPause" type="button">⏸ Pausar</button>
+        <select id="pipSwitch" aria-label="Trocar tarefa"></select>
+        <button id="pipClose" type="button" title="Fechar mini timer">✕</button>
+      </div>`;
+    pip.document.getElementById('pipPlayPause').addEventListener('click', () => {
+      if (typeof audioCtx === 'function') audioCtx();
+      if (!S.timer) startTimer(focusTaskId === _FREE_ID() ? null : focusTaskId, null, focusTargetMin);
+      else if (S.timer.paused) resumeTimer();
+      else pauseTimer();
+      syncFocusPiP();
+    });
+    pip.document.getElementById('pipSwitch').addEventListener('change', (ev) => {
+      const v = ev.target.value;
+      if (S.timer) switchTimerTask(v);
+      else { focusTaskId = v; if (document.getElementById('focusOverlay')) renderFocus(); }
+      syncFocusPiP();
+    });
+    pip.document.getElementById('pipClose').addEventListener('click', () => closeFocusPiP());
+    pip.addEventListener('pagehide', () => { _focusPiPWin = null; if (focusTaskId) renderFocus(); });
+    syncFocusPiP();
+    if (focusTaskId) renderFocus();
+  } catch (e) {
+    toast('Não foi possível fixar a janela agora', true);
+  }
+}
+
 /* v145 — abrir o foco em OUTRA tarefa com o timer rodando precisa mover o timer junto.
-   Antes, `openFocus` só trocava o overlay: o overlay mostrava B, o timer continuava em A
-   e, ao terminar o bloco, os minutos iam para A (o "tempo foi para a tarefa anterior"). */
+   v208 — aceita foco livre (sem tarefa) via !taskId ou FREE_FOCUS_ID. */
 function openFocus(taskId) {
-  const t = S.tasks.find(x => x.id === taskId);
-  if (!t || isDone(t)) return toast('Escolha uma tarefa pendente', true);
-  if (S.timer && S.timer.taskId !== taskId) {
+  const toFree = !taskId || taskId === _FREE_ID();
+  const t = toFree ? null : S.tasks.find(x => x.id === taskId);
+  if (!toFree && (!t || isDone(t))) return toast('Escolha uma tarefa pendente', true);
+  const nextFocusId = toFree ? _FREE_ID() : t.id;
+  if (S.timer && (S.timer.taskId || null) !== (toFree ? null : t.id)) {
     if (S.timer.phase === 'focus') {
-      // Registra o segmento já trabalhado na tarefa antiga e move o bloco para esta.
-      switchTimerTask(taskId);
+      switchTimerTask(nextFocusId);
     } else {
-      // Descanso/revisão: o bloco anterior já foi gravado. O próximo bloco é desta tarefa.
-      const sub = activeSubs(t).filter(s => !s.d)[0];
-      S.timer.taskId = t.id;
+      const sub = t ? activeSubs(t).filter(s => !s.d)[0] : null;
+      S.timer.taskId = t ? t.id : null;
       S.timer.subId = sub ? sub.id : null;
       S.timer.subAccumulated = 0;
       S.timer.subStartedAt = S.timer.paused ? null : Date.now();
@@ -5192,17 +5338,16 @@ function openFocus(taskId) {
     }
   }
   if (typeof closeAllAppSheets === 'function') closeAllAppSheets();
-  focusTaskId = taskId;
+  focusTaskId = nextFocusId;
   renderFocus();
 }
 function closeFocus() {
-  if (S.timer && S.timer.taskId === focusTaskId) {
-    // Se configurado "nunca parar", mantém o timer rodando e só fecha o overlay
+  if (isFocusOnActiveTimer()) {
     if (S.cfg.focusNoStop) {
-      const t = S.tasks.find(x => x.id === S.timer.taskId);
+      const t = S.timer.taskId ? S.tasks.find(x => x.id === S.timer.taskId) : null;
       const subId = S.timer.subId;
       const sub = subId && t?.subs.find(s => s.id === subId);
-      const lbl = sub ? sub.t : t?.t || 'tarefa';
+      const lbl = sub ? sub.t : (t ? t.t : 'foco livre');
       focusTaskId = null;
       document.getElementById('focusOverlay')?.remove();
       toast('Timer continua em ' + lbl.slice(0,30) + ' · controle pela barra');
@@ -5216,9 +5361,9 @@ function closeFocus() {
 }
 function showCloseFocusModal() {
   document.getElementById('closeFocusModal')?.remove();
-  const t = S.tasks.find(x => x.id === S.timer?.taskId);
+  const t = S.timer?.taskId ? S.tasks.find(x => x.id === S.timer.taskId) : null;
   const sub = S.timer?.subId && t?.subs.find(s => s.id === S.timer.subId);
-  const lbl = sub ? sub.t : t?.t || 'tarefa';
+  const lbl = sub ? sub.t : (t ? t.t : 'foco livre');
   const modal = document.createElement('div');
   modal.id = 'closeFocusModal';
   modal.className = 'shortcuts-modal';
@@ -5256,7 +5401,22 @@ function showFocusCompleteModal(t) {
   </div>`;
   document.body.appendChild(modal);
 }
-function updateFocusTimer() {if (!focusTaskId || !S.timer || S.timer.taskId !== focusTaskId) return; if (S.timer.paused) return; const elapsedSec = timerElapsedSec(); const targetMin = S.timer.targetMin || focusTargetMin; const remainingSec = Math.max(0, targetMin * 60 - elapsedSec); const te = document.getElementById('focusTime'); if (te) te.textContent = fmtClock(remainingSec); const prog = targetMin > 0 ? Math.min(1, (elapsedSec/60) / targetMin) : 0; const circ = 2 * Math.PI * 100; const c = document.querySelector('.focus-progress'); if (c) c.style.strokeDashoffset = circ * (1 - prog); const sp = document.getElementById('focusSpent'); if (sp) {const m = Math.floor(subElapsedSec() / 60); if (sp.dataset.m !== String(m)) {sp.dataset.m = String(m); sp.textContent = 'Sessão: ' + fmtMin(m);}}}
+function updateFocusTimer() {
+  syncFocusPiP();
+  if (!isFocusOnActiveTimer()) return;
+  if (S.timer.paused) return;
+  const elapsedSec = timerElapsedSec();
+  const targetMin = S.timer.targetMin || focusTargetMin;
+  const remainingSec = Math.max(0, targetMin * 60 - elapsedSec);
+  const str = S.timer.targetMin ? fmtClock(remainingSec) : fmtClock(elapsedSec);
+  const te = document.getElementById('focusTime'); if (te) te.textContent = str;
+  const prog = targetMin > 0 ? Math.min(1, (elapsedSec/60) / targetMin) : 0;
+  const circ = 2 * Math.PI * 100;
+  const c = document.querySelector('.focus-progress'); if (c) c.style.strokeDashoffset = circ * (1 - prog);
+  const mb = document.getElementById('focusMiniBarFill'); if (mb) mb.style.width = Math.round(prog * 100) + '%';
+  const sp = document.getElementById('focusSpent');
+  if (sp) {const m = Math.floor(subElapsedSec() / 60); if (sp.dataset.m !== String(m)) {sp.dataset.m = String(m); sp.textContent = 'Sessão: ' + fmtMin(m);}}
+}
 
 /* O2 — anel do foco com o visual da barra do tema, sem animação nova.
    Vitral vira panes duros; iris/neon usam o gradiente do tema; bronze e
@@ -5304,13 +5464,13 @@ function focusRingDefs(t) {
 
 function renderFocus() {
   if (!focusTaskId) return;
-  const t = S.tasks.find(x => x.id === focusTaskId);
-  if (!t || isDone(t)) return closeFocus();
+  const isFree = focusTaskId === _FREE_ID();
+  const t = isFree ? null : S.tasks.find(x => x.id === focusTaskId);
+  if (!isFree && (!t || isDone(t))) return closeFocus();
   let el = document.getElementById('focusOverlay');
   if (!el) {el = document.createElement('div'); el.id = 'focusOverlay'; el.className = 'focus-overlay'; document.body.appendChild(el);}
 
-  const timerOnThisTask = S.timer && S.timer.taskId === t.id;
-  // v97: "Pular" também aparece com o timer PAUSADO (só exige fase de foco com alvo).
+  const timerOnThisTask = isFocusOnActiveTimer();
   const isPomodoro = !!(S.timer && S.timer.phase === 'focus' && S.timer.targetMin);
   const bankNow = ensureFocusBank();
   const bankCount = Math.max(bankNow.count || 0, pomodorosTodayCount());
@@ -5318,6 +5478,7 @@ function renderFocus() {
   const isPaused = timerOnThisTask && S.timer.paused;
   const restPending = timerOnThisTask && phase === 'rest' && isPaused && (S.timer.accumulated || 0) === 0;
   const restDone = timerOnThisTask && phase === 'rest' && isPaused && (S.timer.accumulated || 0) > 0;
+  const restRunning = timerOnThisTask && phase === 'rest' && !isPaused;
   const reviewPending = timerOnThisTask && phase === 'review' && isPaused;
   const hasTarget = timerOnThisTask && S.timer.targetMin && !reviewPending;
   const elapsedSec = timerOnThisTask ? timerElapsedSec() : 0;
@@ -5329,14 +5490,16 @@ function renderFocus() {
   const timeStr = reviewPending ? fmtMin(S.timer.reviewMin || 0) : ((restPending || restDone) ? '✓' : (!timerOnThisTask ? fmtClock(targetMin * 60) : (!hasTarget ? fmtClock(elapsedSec) : fmtClock(remainingSec))));
   const spentMin = timerOnThisTask ? Math.floor(subElapsedSec() / 60) : 0;
   const durations = getFocusDurations();
-  const runningSubId = timerOnThisTask ? S.timer.subId : null;
+  const runningSubId = (timerOnThisTask && t) ? S.timer.subId : null;
   const runningSub = runningSubId ? t.subs.find(s => s.id === runningSubId) : null;
-  const firstPending = (t.subs||[]).filter(s => !s.d && !s.deletedAt).sort((a,b) => (a.order||0)-(b.order||0))[0];
-  const switchTasks = S.tasks.filter(x => !x.deletedAt && !isDone(x) && x.id !== t.id && x.day === t.day).sort((a,b) => (a.order||0)-(b.order||0)).slice(0, 40);
-  const switchHidden = !!S.cfg.focusSwitchHidden;
-  const canSwitch = (!S.timer || timerOnThisTask) && phase === 'focus' && switchTasks.length > 0;
+  const firstPending = t ? (t.subs||[]).filter(s => !s.d && !s.deletedAt).sort((a,b) => (a.order||0)-(b.order||0))[0] : null;
+  const switchTasks = getFocusCandidateTasks(t ? t.id : null);
+  const switchHidden = !isFree && !!S.cfg.focusSwitchHidden;
+  const canSwitch = (!S.timer || timerOnThisTask) && phase === 'focus' && (switchTasks.length > 0 || !isFree);
+  const freeOpt = !isFree ? `<option value="${_FREE_ID()}">○ Foco livre (sem tarefa)</option>` : '';
+  const switchLabel = isFree ? '⇄ Escolher tarefa…' : '⇄ Trocar tarefa';
   const switchHtml = (canSwitch && !switchHidden)
-    ? `<div class="focus-switch-row"><select class="focus-switch" data-a="focusSwitch" aria-label="Trocar tarefa no modo foco" title="Trocar tarefa (atalhos [ e ])"><option value="">⇄ Trocar tarefa</option>${switchTasks.map(x => `<option value="${esc(x.id)}">${esc(x.t.slice(0, 48))}</option>`).join('')}</select><button type="button" class="focus-switch-hide" data-a="focusSwitchToggle" aria-label="Ocultar troca de tarefa" title="Ocultar troca de tarefa">×</button></div>`
+    ? `<div class="focus-switch-row"><select class="focus-switch" data-a="focusSwitch" aria-label="Trocar tarefa no modo foco" title="Trocar tarefa (atalhos [ e ])"><option value="">${switchLabel}</option>${freeOpt}${switchTasks.map(x => `<option value="${esc(x.id)}">${esc(x.t.slice(0, 48))}</option>`).join('')}</select>${!isFree ? `<button type="button" class="focus-switch-hide" data-a="focusSwitchToggle" aria-label="Ocultar troca de tarefa" title="Ocultar troca de tarefa">×</button>` : ''}</div>`
     : '';
   const switchReveal = (canSwitch && switchHidden)
     ? `<button type="button" data-a="focusSwitchToggle" class="focus-btn ghost" title="Mostrar troca de tarefa">⇄ Trocar</button>`
@@ -5347,14 +5510,14 @@ function renderFocus() {
   const ringDefs = (timerOnThisTask && !isPaused && phase === 'focus') ? focusRingDefs(ringTheme) : '';
   const ringStroke = ringDefs ? 'url(#focusRingGrad)' : ringColor;
   let eyebrow;
-  if (!timerOnThisTask) eyebrow = 'Pronto para focar';
+  if (!timerOnThisTask) eyebrow = isFree ? 'Foco livre' : 'Pronto para focar';
   else if (reviewPending) eyebrow = 'Bloco concluído';
   else if (restDone) eyebrow = 'Descanso concluído';
   else if (restPending) eyebrow = 'Foco concluído';
   else if (runningSub) eyebrow = runningSub.t.slice(0, 32);
   else if (isPaused) eyebrow = 'Pausado';
   else if (phase === 'rest') eyebrow = 'Descanso';
-  else eyebrow = 'Foco';
+  else eyebrow = isFree ? 'Foco livre' : 'Foco';
 
   let primaryBtn;
   if (!timerOnThisTask) {
@@ -5364,7 +5527,14 @@ function renderFocus() {
   else primaryBtn = `<button data-a="focusPause" class="focus-btn pause">${ico('pause')} Pausar</button>`;
 
   const skipBtn = (timerOnThisTask && isPomodoro) ? `<button data-a="focusSkip" class="focus-btn ghost">${ico('chevron-down','ico--next')} Pular</button>` : '';
-  const durationsHtml = !timerOnThisTask ? `<div class="focus-durations">${durations.map(m => `<button data-a="focusSetTarget" data-m="${m}" class="${focusTargetMin===m?'on':''}">${m}min</button>`).join('')}</div>` : '';
+  const skipRestRunningBtn = restRunning ? `<button data-a="focusSkipRest" class="focus-btn ghost">${ico('chevron-down','ico--next')} Pular descanso</button>` : '';
+  const durationsHtml = !timerOnThisTask ? `<div class="focus-durations-wrap">
+    <div class="focus-durations">${durations.map(m => `<button data-a="focusSetTarget" data-m="${m}" class="${focusTargetMin===m?'on':''}">${m}min</button>`).join('')}</div>
+    <div class="focus-custom-dur">
+      <input type="number" id="focusCustomMin" min="1" max="240" inputmode="numeric" placeholder="Min exatos" value="${durations.includes(focusTargetMin) ? '' : focusTargetMin}" aria-label="Duração exata em minutos">
+      <button type="button" data-a="focusSetCustomTarget" class="focus-btn ghost">Definir</button>
+    </div>
+  </div>` : '';
   const cycleDots = bankCount > 0 ? `<div class="focus-cycles" title="${bankCount} pomodoro${bankCount === 1 ? '' : 's'} hoje">${ico('tomato').repeat(Math.min(bankCount, 8))}</div>` : '';
 
   let phaseSubtitle;
@@ -5381,10 +5551,10 @@ function renderFocus() {
   else if (S.timer.targetMin) phaseSubtitle = `${S.timer.targetMin}min · ${bankInBlock}/25 no bloco`;
   else phaseSubtitle = `Livre · ${bankInBlock}/25 no bloco`;
 
-  const hint = firstPending && !timerOnThisTask ? 'Inicia na primeira subtarefa pendente' : '';
+  const hint = (!timerOnThisTask && isFree) ? 'Comece agora e escolha a tarefa quando quiser' : (firstPending && !timerOnThisTask ? 'Inicia na primeira subtarefa pendente' : '');
 
-  const subs = activeSubs(t);
-  const subsHtml = `
+  const subs = t ? activeSubs(t) : [];
+  const subsHtml = t ? `
     <div class="focus-subs">
       <div class="focus-subs-title">Subtarefas (${subs.filter(s=>s.d).length}/${subs.length})</div>
       ${subs.map((s) => {
@@ -5397,18 +5567,18 @@ function renderFocus() {
         </div>`;
       }).join('')}
       <input data-a="sadd" data-id="${t.id}" placeholder="+ Adicionar subtarefa" style="margin-top:8px;width:100%">
-    </div>`;
+    </div>` : '';
 
   const spentHtml = timerOnThisTask
-    ? `<div class="focus-spent" id="focusSpent" data-m="${spentMin}">Sessão: ${fmtMin(spentMin)}</div>`
+    ? `<div class="focus-spent" id="focusSpent" data-m="${spentMin}">${t ? 'Sessão: ' + fmtMin(spentMin) : 'Bloco livre: ' + fmtMin(Math.floor(elapsedSec / 60))}</div>`
     : (S.timer ? '<div class="focus-spent">Timer ativo em outra tarefa</div>' : '');
 
   let elsewhereHtml = '';
-  if (S.timer && S.timer.taskId !== t.id) {
-    const tt = S.tasks.find(x => x.id === S.timer.taskId);
+  if (S.timer && !timerOnThisTask) {
+    const tt = S.timer.taskId ? S.tasks.find(x => x.id === S.timer.taskId) : null;
     const sub = S.timer.subId && tt ? (tt.subs || []).find(s => s.id === S.timer.subId) : null;
-    const lbl = (tt && tt.t) || 'outra tarefa';
-    const here = String(t.t || '');
+    const lbl = (tt && tt.t) || 'foco livre';
+    const here = t ? String(t.t || '') : 'foco livre';
     const cut = (v, n) => v.length > n ? v.slice(0, n - 1) + '…' : v;
     const secs = S.timer.targetMin ? Math.max(0, S.timer.targetMin * 60 - timerElapsedSec()) : timerElapsedSec();
     const what = (S.timer.paused ? 'Timer pausado em: ' : 'Timer ativo em: ') + lbl + (sub ? ' · ' + sub.t : '') + ' · ' + fmtClock(secs);
@@ -5437,7 +5607,7 @@ function renderFocus() {
     restChoiceHtml = `<div class="focus-rest-choice">
       <div class="focus-rest-choice-title">${poms > 0 ? poms + ' pomodoro' + (poms > 1 ? 's' : '') + ' batido' + (poms > 1 ? 's' : '') : 'Pausa escolhida'}</div>
       <button data-a="focusRest" data-min="${recommended}" class="focus-btn ${poms > 0 ? 'start' : 'ghost'}">${ico('timer')} ${poms > 0 ? 'Pausa recomendada' : 'Pausa (não recomendada)'} (${recommended}min)</button>
-      <button data-a="focusSkip" class="focus-btn ghost">${ico('chevron-down','ico--next')} Continuar sem pausa</button>
+      <button data-a="focusSkipRest" class="focus-btn ghost focus-skip-rest">${ico('chevron-down','ico--next')} Pular descanso</button>
       <button data-a="focusStop" class="focus-btn ghost">${ico('stop')} Encerrar</button>
     </div>`;
   } else if (restDone) {
@@ -5452,7 +5622,7 @@ function renderFocus() {
     </div>`;
   }
 
-  const canFinishNow = !!timerOnThisTask;
+  const canFinishNow = !!timerOnThisTask && !!t;
   const finishNowBtn = canFinishNow
     ? `<button data-a="focusDone" data-id="${t.id}" class="focus-btn ghost focus-done-btn" title="Concluir a tarefa e voltar para Hoje">${ico('check')} Concluir</button>`
     : '';
@@ -5465,18 +5635,24 @@ function renderFocus() {
         </div>
         <div class="focus-actions-utils">
           ${skipBtn}
+          ${skipRestRunningBtn}
           ${switchReveal}
-          <button data-a="log" data-id="${t.id}" data-m="-5" class="focus-btn ghost">−5m</button>
-          <button data-a="log" data-id="${t.id}" data-m="5" class="focus-btn ghost">+5m</button>
+          ${t ? `<button data-a="log" data-id="${t.id}" data-m="-5" class="focus-btn ghost">−5m</button><button data-a="log" data-id="${t.id}" data-m="5" class="focus-btn ghost">+5m</button>` : ''}
         </div>
       </div>`;
 
+  const pipActive = !!(_focusPiPWin && !_focusPiPWin.closed);
+  const titleText = t ? t.t : 'Foco livre';
+
   el.innerHTML = `
-    <div class="focus-content" data-phase="${phase}">
-      <button class="focus-close" data-a="closeFocus" aria-label="Fechar modo foco" title="Fechar modo foco">${ico('x')}</button>
+    <div class="focus-content${isFree ? ' is-free' : ''}" data-phase="${phase}">
+      <div class="focus-topbar-acts">
+        <button type="button" class="focus-pin${pipActive ? ' on' : ''}" data-a="focusPinPiP" aria-label="${pipActive ? 'Desafixar mini timer' : 'Fixar mini timer sempre no topo'}" title="${pipActive ? 'Desafixar mini timer' : 'Fixar timer sempre no topo'}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><rect x="11" y="10" width="8" height="6" rx="1" fill="currentColor" fill-opacity="0.25"/></svg></button>
+        <button class="focus-close" data-a="closeFocus" aria-label="Fechar modo foco" title="Fechar modo foco">${ico('x')}</button>
+      </div>
       <div class="focus-eyebrow" data-phase="${phase}">${esc(eyebrow)}</div>
       ${elsewhereHtml}
-      <h1 class="focus-title">${esc(t.t)}</h1>
+      <h1 class="focus-title">${esc(titleText)}</h1>
       ${switchHtml}
       <div class="focus-timer-wrap">
         <div class="focus-motif" aria-hidden="true">${motif()}</div>
@@ -5487,6 +5663,7 @@ function renderFocus() {
         </svg>
         <div class="focus-time" id="focusTime">${timeStr}</div>
       </div>
+      <div class="focus-mini-bar" aria-hidden="true"><div id="focusMiniBarFill" data-phase="${phase}" style="width:${Math.round(progress * 100)}%"></div></div>
       <div class="focus-phase-label" data-phase="${phase}">${esc(phaseSubtitle)}</div>
       ${spentHtml}
       ${hint ? `<div class="focus-hint" style="margin-top:6px;opacity:1;color:var(--ac);font-size:11px">${esc(hint)}</div>` : ''}
@@ -5495,4 +5672,5 @@ function renderFocus() {
       ${actionsHtml}
       ${subsHtml}
     </div>`;
+  syncFocusPiP();
 }
