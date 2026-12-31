@@ -8,10 +8,11 @@
 const VERSION = 15.11;
 /* Versão de entrega exibida em Config (independente do schema VERSION). */
 const APP_RELEASE = {
-  version: 'v208',
-  build: '2026-12-31.208',
+  version: 'v209',
+  build: '2026-12-31.209',
   date: '2026-12-31',
   changelog: [
+    'v209: corrige bugs do Modo Foco — janela fixada (PiP) agora tem círculo SVG real, subtarefas, controles de descanso e 3 layouts responsivos ao redimensionar (completo → círculo compacto → mini linear); seletor de tarefas do foco e atalhos [ / ] restritos apenas às tarefas ativas do dia; cabeçalho do dia e tira da semana redesenhados mais leves e separados no mobile e desktop (sem 0/0, sem caixas duplicadas e sem bolinhas de prioridade redundantes).',
     'v208: Modo Foco v2 — botão direto "Entrar em foco" na aba Hoje (com seletor de duração e atalho F sem precisar de tarefa), foco livre com troca rápida de tarefa mantendo o Pomodoro e gravando minutos em cada tarefa automaticamente, campo de tempo exato (min), sino de Pomodoro mais forte e claro, botão discreto "Pular descanso", janela sempre no topo via Document Picture-in-Picture ("Fixar") e layout responsivo ao redimensionar (completo → compacto → mini).',
     'v207: Onda 3 de UX/UI — abas secundárias (Clientes, Rendimento, Histórico, Prazos, Habilidades, Estatísticas, Revisão, Comandos) e Configurações mais limpas com progressive disclosure, remoção de duplicações/textos tutoriais, barras de progresso lineares, cores 100% por tokens do tema e alvos ≥44px no mobile.',
     'v206: Onda 2 de UX/UI — Pessoas, Projetos/Disciplinas, Vagas e Metas mais limpas no desktop e nativas no mobile com bottom sheet universal (#entitySheet), FAB contextual em todas as abas de gestão, remoção de textos/scores/placeholders redundantes, edição da vaga dentro da folha de follow-up e progressive disclosure nos cards e formulários.',

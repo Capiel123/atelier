@@ -64,30 +64,32 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:sp
 .nav-subitem.on{color:var(--ac);border-bottom-color:var(--ac);font-weight:600}
 .people-desktop-heading{display:none}
 
-/* --- CABEÇALHO DO DIA (v104 / v205) — 3 modos no mesmo DOM --- */
-.day-head{background:var(--surface-card,var(--s1));border:1px solid var(--bd);border-radius:var(--radius,12px);padding:10px 14px;margin:12px 0 14px;box-shadow:var(--card-shadow,none);display:flex;flex-direction:column;gap:6px}
-.day-head-row{display:flex;align-items:center;gap:8px;min-height:44px}
-.day-head-arrow{width:44px;height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;background:none;border:none;color:var(--mu);cursor:pointer;border-radius:8px;padding:0}
+/* --- CABEÇALHO DO DIA (v104 / v205 / v209) — 3 modos no mesmo DOM --- */
+.day-head{background:var(--surface-card,var(--s1));border:1px solid var(--bd);border-radius:var(--radius,12px);padding:12px 16px;margin:10px 0 12px;box-shadow:var(--card-shadow,none);display:flex;flex-direction:column;gap:10px}
+.day-head-row{display:flex;align-items:center;gap:8px;min-height:40px}
+.day-head-arrow{width:38px;height:38px;min-width:38px;display:inline-flex;align-items:center;justify-content:center;background:none;border:none;color:var(--mu);cursor:pointer;border-radius:8px;padding:0}
 .day-head-arrow:hover{color:var(--ac);background:color-mix(in srgb,var(--ac) 10%,transparent)}
 .day-head-filter-btn{display:none;position:relative;width:44px;height:44px;min-width:44px;align-items:center;justify-content:center;background:transparent;border:1px solid transparent;border-radius:var(--radius-sm,8px);color:var(--mu);padding:0;cursor:pointer;flex:none}
 .day-head-filter-btn:hover,.day-head-filter-btn.has-active{color:var(--ac);border-color:color-mix(in srgb,var(--ac) 40%,var(--bd));background:color-mix(in srgb,var(--ac) 10%,transparent)}
 .dh-filter-dot{position:absolute;top:5px;right:4px;min-width:15px;height:15px;padding:0 3px;border-radius:999px;background:var(--ac);color:var(--on-ac,var(--bg));font-size:9.5px;font-weight:700;line-height:15px;text-align:center}
 .day-head-week-pill{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;border-radius:var(--radius-sm,8px);background:color-mix(in srgb,var(--ac) 9%,var(--s2));border:1px solid color-mix(in srgb,var(--ac) 28%,var(--bd));font-size:11.5px;color:var(--tx)}
 .day-head-week-pill button{padding:3px 10px;font-size:11px;min-height:28px;background:var(--ac);color:var(--on-ac,var(--bg));border-color:var(--ac);font-weight:600}
-.day-head-cycle{flex:1;display:inline-flex;align-items:center;justify-content:flex-start;gap:8px;background:none;border:none;color:inherit;cursor:pointer;padding:0;min-height:44px;text-align:left;min-width:0}
-.day-head-cycle .th-day{font-size:17px;font-weight:700;color:var(--ac);text-transform:var(--title-transform,none);white-space:nowrap;line-height:1}
-.day-head-cycle .th-date{font-size:11px;color:var(--mu);white-space:nowrap;line-height:1}
+.day-head-cycle{flex:1;display:inline-flex;align-items:baseline;justify-content:flex-start;gap:8px;background:none;border:none;color:inherit;cursor:pointer;padding:0;min-height:38px;text-align:left;min-width:0}
+.day-head-cycle .th-day{font-size:19px;font-weight:700;color:var(--ac);text-transform:var(--title-transform,none);white-space:nowrap;line-height:1}
+.day-head-cycle .th-date{font-size:12.5px;color:var(--mu);white-space:nowrap;line-height:1}
 .day-head-cycle .th-day-min{display:none}
 .day-head-chev{display:inline-flex;color:var(--mu);margin-left:2px;transition:transform .18s;align-self:center}
 .day-head[data-mode="compact"] .day-head-chev{transform:rotate(180deg)}
-.day-head-meta{display:flex;align-items:center;justify-content:center;gap:12px;font-size:11.5px;color:var(--mu);flex:1;flex-wrap:wrap}
+.day-head-meta{display:flex;align-items:center;justify-content:flex-end;gap:10px;font-size:12px;color:var(--mu);flex:0 0 auto;flex-wrap:wrap}
 .day-head-meta b{color:var(--tx);font-variant-numeric:tabular-nums}
-.day-head .days{margin:2px 0 4px}
-.day-head-bar{margin:2px 2px 0}
-.day-head .bar{margin:0;height:10px;border-radius:6px;border:0}
+.day-head-meta:empty{display:none}
+.day-head .days{margin:0}
+.day-head-bar{margin:0 2px}
+.day-head .bar{margin:0;height:6px;border-radius:999px;border:0}
+.day-head .bar i,.day-head .bar span{display:none}
 .day-head[data-mode="compact"] .bar{height:3px;border-radius:2px}
 .day-head[data-mode="min"] .bar{height:2px;border-radius:1px}
-.day-head-extra{display:flex;flex-direction:column;gap:8px;margin-top:2px}
+.day-head-extra{display:flex;flex-direction:column;gap:8px;margin-top:4px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--bd) 70%,transparent)}
 .day-head[data-mode="min"] .day-head-meta,
 .day-head[data-mode="min"] .day-head-extra,
 .day-head[data-mode="min"] .days,
@@ -115,14 +117,20 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:sp
 .pr-ind{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
 .pr-ind .dot{width:7px;height:7px;border-radius:var(--dot-radius,50%);flex:none}
 
-/* --- SELETOR DE DIAS DA SEMANA --- */
-.days{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:12px}
-.days button{flex:1;min-width:60px;padding:6px 2px;display:flex;flex-direction:column;align-items:center;position:relative;background:var(--s1); border-radius:var(--radius-sm,8px);}
-.days button.on{border-color:var(--ac);background:color-mix(in srgb,var(--ac) 15%,var(--s1))}
-/* No brutal claro, 15% derruba o texto --mu do dia selecionado para 4,1:1. */
+/* --- SELETOR DE DIAS DA SEMANA (v209: sem caixas redundantes) --- */
+.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-bottom:8px}
+.days button{min-width:0;padding:7px 4px;display:flex;flex-direction:column;align-items:center;gap:2px;position:relative;background:transparent;border:1px solid transparent;border-radius:var(--radius-sm,10px);color:var(--mu);transition:background .15s,border-color .15s,color .15s}
+.days button:hover{background:color-mix(in srgb,var(--s2) 85%,transparent);color:var(--tx)}
+.days button.on{border-color:color-mix(in srgb,var(--ac) 65%,var(--bd));background:color-mix(in srgb,var(--ac) 13%,var(--s2));color:var(--tx)}
 [data-look="brutal"][data-mode="light"] .days button.on{background:color-mix(in srgb,var(--ac) 8%,var(--s1))}
-.days small{color:var(--mu);font-size:10px;margin-top:2px;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
-.days i{position:absolute;top:4px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.days .d-wk{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--mu)}
+.days button.on .d-wk{color:var(--ac)}
+.days .d-wk-short{display:none}
+.days .d-num{font-size:14.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--tx);line-height:1.2}
+.days small{color:var(--mu);font-size:10px;min-height:13px;line-height:13px;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.days small.all-done{color:var(--ok);font-weight:700}
+.days .d-dot{display:none}
+.days i{position:absolute;top:5px;right:6px;width:5px;height:5px;border-radius:50%;background:var(--ok)}
 
 /* --- BARRA DE TÍTULO DE TAREFAS (v115: rola com a lista) --- */
 .tasks-header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:12px 0 6px;flex-wrap:wrap;background:var(--bg);padding:6px 4px}

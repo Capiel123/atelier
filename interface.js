@@ -2273,7 +2273,14 @@ function viewWeek() {
   const energyName = (ENERGY_LEVELS.find(x => x.id === currentE) || {}).n || currentE;
   const prevDay = (day + 6) % 7;
   const nextDay = (day + 1) % 7;
-  const prInds = prCounts.map((n, i) => `<span class="pr-ind" title="${PR[i]}" style="${n===0?'opacity:.35':''}">${prMark(i)}${n}</span>`).join('');
+  const _curD = weekDateForDay(day);
+  const _curY = new Date().getFullYear();
+  const shortDayDate = _curD.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace('.', '') + (_curD.getFullYear() !== _curY ? ' ' + _curD.getFullYear() : '');
+  const metaParts = [];
+  if (totalSpent > 0 && allProg.totalWeight > 0) metaParts.push(`<span><b>${fmtMin(totalSpent)}</b> / <b class="${full?'wr':''}">${fmtMin(allProg.totalWeight)}</b></span>`);
+  else if (totalSpent > 0) metaParts.push(`<span><b>${fmtMin(totalSpent)}</b> focado</span>`);
+  else if (allProg.totalWeight > 0) metaParts.push(`<span>Est. <b class="${full?'wr':''}">${fmtMin(allProg.totalWeight)}</b></span>`);
+  const dayHeadMetaHtml = metaParts.join('');
   const _wStart = weekStart((typeof viewRefDate === 'function') ? viewRefDate() : new Date());
   const _wEnd = new Date(_wStart); _wEnd.setDate(_wEnd.getDate() + 6);
   const weekRangeLabel = fmtPtBrDate(iso(_wStart)).slice(0,5) + ' a ' + fmtPtBrDate(iso(_wEnd)) + (weekOffset === 0 ? ' · esta semana' : weekOffset < 0 ? ' · ' + (-weekOffset) + ' sem. anterior' + (-weekOffset > 1 ? 'es' : '') : ' · +' + weekOffset + ' sem.');
@@ -2283,7 +2290,15 @@ function viewWeek() {
     <button data-a="weekToday" data-testid="week-today" aria-label="Voltar para esta semana" ${weekOffset===0?'disabled':''}>Hoje</button>
     <button data-a="weekNext" data-testid="week-next" aria-label="Próxima semana">Próxima →</button>
   </nav>`;
-  const daysStrip = `<div class="days">${DAYS.map((d,i) => {const a = dayTasks(i).filter(t => inWeekScope(t)); const dNum = weekDateForDay(i).getDate(); return `<button class="${i===day?'on':''}" data-testid="day-btn" aria-label="${DAYS_FULL[i]} ${dNum}" data-a="day" data-i="${i}">${d} ${dNum}${i===todayI() && weekOffset===0?'<i></i>':''}<small>${a.filter(t=>isDoneThisWeek(t)).length}/${a.length}</small></button>`;}).join('')}</div>`;
+  const daysStrip = `<div class="days">${DAYS.map((d,i) => {
+    const a = dayTasks(i).filter(t => inWeekScope(t));
+    const dNum = weekDateForDay(i).getDate();
+    const doneN = a.filter(t => isDoneThisWeek(t)).length;
+    const pendN = a.length - doneN;
+    const countHtml = a.length ? `<small class="${pendN === 0 ? 'all-done' : ''}">${pendN === 0 ? '✓' : pendN}</small>` : `<small></small>`;
+    const dotCls = a.length ? (pendN === 0 ? 'd-dot done' : 'd-dot') : 'd-dot empty';
+    return `<button class="${i===day?'on':''}" data-testid="day-btn" aria-label="${DAYS_FULL[i]} ${dNum}" data-a="day" data-i="${i}"><span class="d-wk"><span class="d-wk-full">${d}</span><span class="d-wk-short">${d[0]}</span></span><span class="d-num">${dNum}</span><span class="${dotCls}" aria-hidden="true"></span>${countHtml}${i===todayI() && weekOffset===0?'<i></i>':''}</button>`;
+  }).join('')}</div>`;
   const weekPillHtml = weekOffset !== 0
     ? `<div class="day-head-week-pill"><span>${weekRangeLabel}</span><button type="button" data-a="weekToday">Hoje</button></div>`
     : '';
@@ -2292,19 +2307,16 @@ function viewWeek() {
       <button class="day-head-arrow day-head-arrow--prev" data-a="day" data-i="${prevDay}" aria-label="Dia anterior" title="Dia anterior">${ico('chevron-down','ico--prev')}</button>
       <button class="day-head-cycle" data-a="dayHeadCycle" aria-expanded="${dhMode !== 'min'}" aria-label="Resumo, semana e filtros do dia">
         <span class="th-day"><span class="th-day-full">${DAYS_FULL[day]}</span><span class="th-day-min">${DAYS[day]}</span></span>
-        <span class="th-date">${dayDate}</span>
+        <span class="th-date">${shortDayDate}</span>
         <span class="day-head-chev" aria-hidden="true">${ico('chevron-down')}</span>
       </button>
-      <div class="day-head-meta">
-        <span class="dh-time">Gasto <b>${fmtMin(totalSpent)}</b> / Est. <b class="${full?'wr':''}">${fmtMin(allProg.totalWeight)}</b></span>
-        <span class="pr-group" title="Prioridade (alta · média · baixa)">${prInds}</span>
-      </div>
+      <div class="day-head-meta">${dayHeadMetaHtml}</div>
       <button type="button" class="day-head-filter-btn${activeFilterCount ? ' has-active' : ''}" data-a="openWeekFilterSheet" aria-label="Filtros, semana e energia" title="Filtros, semana e energia">${ico('sliders')}${activeFilterCount ? `<span class="dh-filter-dot">${activeFilterCount}</span>` : ''}</button>
       <button class="day-head-arrow day-head-arrow--next" data-a="day" data-i="${nextDay}" aria-label="Próximo dia" title="Próximo dia">${ico('chevron-down','ico--next')}</button>
     </div>
     ${weekPillHtml}
     ${daysStrip}
-    <div class="day-head-bar${(typeof window !== 'undefined' && Date.now() < (window.__barSurgeUntil || 0)) ? ' is-surging' : ''}">${bar(allProg.pct, '', '')}</div>
+    ${total > 0 ? `<div class="day-head-bar${(typeof window !== 'undefined' && Date.now() < (window.__barSurgeUntil || 0)) ? ' is-surging' : ''}">${bar(allProg.pct, '', '')}</div>` : ''}
     <div class="day-head-extra">
       ${weekNav}
       ${quickAddHtml}
@@ -5196,21 +5208,96 @@ function isFocusOnActiveTimer() {
   return (S.timer.taskId || null) === fid;
 }
 function getFocusCandidateTasks(excludeId) {
-  const tdDay = todayI();
-  return S.tasks
-    .filter(x => !x.deletedAt && !isDone(x) && x.id !== excludeId)
-    .sort((a, b) => {
-      const ad = a.day === tdDay ? 0 : (a.day != null ? 1 : 2);
-      const bd = b.day === tdDay ? 0 : (b.day != null ? 1 : 2);
-      if (ad !== bd) return ad - bd;
-      if (a.day !== b.day && a.day != null && b.day != null) return a.day - b.day;
-      return (a.order || 0) - (b.order || 0);
-    })
-    .slice(0, 50);
+  const ref = (typeof viewRefDate === 'function' && tab === 'week') ? viewRefDate() : new Date();
+  const curTask = (focusTaskId && focusTaskId !== _FREE_ID())
+    ? S.tasks.find(x => x.id === focusTaskId)
+    : (S.timer && S.timer.taskId ? S.tasks.find(x => x.id === S.timer.taskId) : null);
+  const curDate = (curTask && typeof taskDate === 'function') ? taskDate(curTask, ref) : '';
+  let list;
+  if (curDate) {
+    list = S.tasks.filter(x => !x.deletedAt && !isDone(x) && taskDate(x, ref) === curDate);
+  } else {
+    const activeDay = tab === 'week' ? day : todayI();
+    list = dayTasks(activeDay, ref).filter(x => !x.deletedAt && !isDone(x));
+  }
+  return list
+    .filter(x => x.id !== excludeId)
+    .sort((a, b) => (a.order || 0) - (b.order || 0));
 }
 function closeFocusPiP() {
   try { if (_focusPiPWin && !_focusPiPWin.closed) _focusPiPWin.close(); } catch (e) {}
   _focusPiPWin = null;
+}
+function buildFocusPiPStyles(tokens) {
+  const { bg, s1, s2, bd, tx, mu, ac, ok, wr, onAc } = tokens;
+  return `
+    *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,sans-serif}
+    html,body{height:100%;overflow:hidden;background:${bg};color:${tx}}
+    body{padding:12px 14px;display:flex;flex-direction:column;align-items:center;gap:8px;justify-content:center}
+    .pip-shell{width:100%;max-width:420px;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;position:relative;min-height:0}
+    .pip-head{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}
+    #pipPhase{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:${ac};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #pipPhase[data-phase="rest"]{color:${ok}}
+    #pipPhase[data-paused="1"]{color:${wr}}
+    #pipTitle{width:100%;font-size:15px;font-weight:650;text-align:center;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+    #pipSwitch{width:100%;max-width:290px;background:${s1};color:${tx};border:1px solid ${bd};border-radius:8px;font-size:12px;font-weight:500;padding:6px 8px;min-height:32px;cursor:pointer;flex:none}
+    #pipSwitch:focus{outline:none;border-color:${ac}}
+    .pip-ring-wrap{position:relative;width:clamp(112px,min(46vw,38vh),176px);height:clamp(112px,min(46vw,38vh),176px);display:flex;align-items:center;justify-content:center;flex:none;margin:2px 0}
+    .pip-ring{width:100%;height:100%;display:block}
+    .pip-track{fill:none;stroke:${bd};stroke-width:12}
+    .pip-prog{fill:none;stroke:${ac};stroke-width:12;stroke-linecap:round;transition:stroke-dashoffset .3s,stroke .3s}
+    .pip-time{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:clamp(22px,min(10vw,9vh),38px);font-weight:750;font-variant-numeric:tabular-nums;color:${tx};letter-spacing:-.02em}
+    .pip-bar-track{display:none;width:100%;height:6px;background:${s2};border:1px solid ${bd};border-radius:999px;overflow:hidden;flex:none}
+    #pipBar{height:100%;width:0;background:${ac};border-radius:999px;transition:width .3s,background .3s}
+    #pipBar[data-phase="rest"]{background:${ok}}
+    #pipSub{font-size:11px;color:${mu};text-align:center;text-transform:uppercase;letter-spacing:.06em;font-weight:600;flex:none}
+    .pip-acts{width:100%;display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;flex:none}
+    button{background:${s1};color:${tx};border:1px solid ${bd};border-radius:8px;font-size:12px;font-weight:600;padding:7px 12px;cursor:pointer;min-height:32px;display:inline-flex;align-items:center;justify-content:center;gap:4px}
+    button:hover{border-color:${ac}}
+    #pipClose{width:28px;height:28px;min-height:28px;padding:0;border-radius:50%;color:${mu};flex:none}
+    #pipPlayPause,#pipRestStart{background:${ac};color:${onAc};border-color:${ac}}
+    #pipDone{color:${ok};border-color:${ok};padding:7px 10px}
+    #pipSkipRest{color:${mu};background:transparent}
+    #pipSubs{width:100%;flex:1 1 auto;min-height:0;overflow-y:auto;background:${s1};border:1px solid ${bd};border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:4px}
+    #pipSubs[hidden]{display:none !important}
+    .pip-subs-hd{font-size:10px;font-weight:700;color:${mu};letter-spacing:.08em;text-transform:uppercase;margin-bottom:2px}
+    .pip-sub{display:flex;align-items:center;gap:6px;padding:4px 4px;border-radius:6px;border-left:2px solid transparent;font-size:12px}
+    .pip-sub.run{border-left-color:${ac};background:${s2}}
+    .pip-sub input[type="checkbox"]{accent-color:${ac};width:14px;height:14px;flex:none;cursor:pointer}
+    .pip-sub span{flex:1;min-width:0;word-break:break-word;line-height:1.25}
+    .pip-sub span.done{text-decoration:line-through;opacity:.55}
+    .pip-sub .pip-sub-play{min-height:24px;width:24px;padding:0;font-size:10px;border-radius:6px;color:${mu};background:transparent}
+    .pip-sub.run .pip-sub-play{color:${ac};border-color:${ac}}
+    .pip-sub .pip-sub-play:disabled{opacity:.3;cursor:default}
+
+    /* Compact / Circle-only */
+    @media (max-height: 479px), (max-width: 299px) {
+      body{padding:10px 12px}
+      .pip-shell{gap:6px}
+      #pipSubs,#pipSub{display:none !important}
+      #pipTitle{font-size:13.5px}
+      #pipSwitch{font-size:11.5px;min-height:30px;padding:4px 8px}
+      .pip-ring-wrap{width:clamp(112px,min(42vw,38vh),164px);height:clamp(112px,min(42vw,38vh),164px)}
+      .pip-time{font-size:clamp(22px,min(9vw,9vh),34px)}
+      button{padding:6px 10px;min-height:30px;font-size:11.5px}
+    }
+
+    /* Mini / Linear bar */
+    @media (max-height: 270px), (max-width: 245px) {
+      body{padding:6px 10px}
+      .pip-shell{gap:4px;align-items:stretch;justify-content:center}
+      .pip-ring-wrap,.pip-circle,#pipSubs,#pipSub,#pipStop{display:none !important}
+      #pipClose{width:24px;height:24px;min-height:24px;font-size:11px}
+      #pipTitle{text-align:left;font-size:12px;line-height:1.15}
+      .pip-time-inline{display:block !important;font-size:26px;font-weight:750;font-variant-numeric:tabular-nums;line-height:1;text-align:left}
+      .pip-bar-track{display:block}
+      .pip-acts{justify-content:flex-start;flex-wrap:nowrap;gap:5px}
+      #pipPlayPause{flex:none;padding:4px 9px;min-height:26px;font-size:11px}
+      #pipSwitch{flex:none;min-width:0;max-width:none;min-height:26px;padding:3px 6px;font-size:11px}
+      #pipDone,#pipSkipRest{flex:none;padding:4px 7px;min-height:26px;font-size:11px}
+    }
+    .pip-time-inline{display:none}
+  `;
 }
 function syncFocusPiP() {
   if (!_focusPiPWin || _focusPiPWin.closed) { _focusPiPWin = null; return; }
@@ -5220,28 +5307,94 @@ function syncFocusPiP() {
   const isFree = !S.timer || !S.timer.taskId;
   const phase = (S.timer && S.timer.phase) || 'focus';
   const paused = !S.timer || !!S.timer.paused;
+  const restPending = !!(S.timer && phase === 'rest' && paused && (S.timer.accumulated || 0) === 0);
+  const restDone = !!(S.timer && phase === 'rest' && paused && (S.timer.accumulated || 0) > 0);
+  const restRunning = !!(S.timer && phase === 'rest' && !paused);
+  const reviewPending = !!(S.timer && phase === 'review' && paused);
   const targetMin = (S.timer && S.timer.targetMin) ? S.timer.targetMin : focusTargetMin;
   const elapsedSec = S.timer ? timerElapsedSec() : 0;
-  const hasTarget = !!(S.timer && S.timer.targetMin && phase !== 'review');
+  const hasTarget = !!(S.timer && S.timer.targetMin && !reviewPending);
   const remSec = hasTarget ? Math.max(0, targetMin * 60 - elapsedSec) : (S.timer ? elapsedSec : targetMin * 60);
-  const pct = (hasTarget && targetMin > 0) ? Math.min(100, Math.round((elapsedSec / (targetMin * 60)) * 100)) : 0;
-  const clockStr = (phase === 'rest' && paused && elapsedSec === 0) ? '✓' : fmtClock(remSec);
+  const progress = (hasTarget && !restPending && !restDone && targetMin > 0) ? Math.min(1, elapsedSec / (targetMin * 60)) : 0;
+  const pct = Math.round(progress * 100);
+  const circ = 2 * Math.PI * 100;
+  const clockStr = reviewPending ? fmtMin(S.timer.reviewMin || 0) : ((restPending || restDone) ? '✓' : fmtClock(remSec));
   const titleStr = t ? t.t : 'Foco livre';
-  const phaseLbl = phase === 'rest' ? 'DESCANSO' : (phase === 'review' ? 'CONCLUÍDO' : (paused ? 'PAUSADO' : 'FOCO'));
+  const runningSub = (t && S.timer && S.timer.subId) ? (t.subs || []).find(s => s.id === S.timer.subId) : null;
+  const phaseLbl = !S.timer ? (isFree ? 'FOCO LIVRE' : 'PRONTO') : (reviewPending ? 'BLOCO CONCLUÍDO' : (restDone ? 'DESCANSO CONCLUÍDO' : (restPending ? 'FOCO CONCLUÍDO' : (restRunning ? 'DESCANSO' : (paused ? 'PAUSADO' : (runningSub ? runningSub.t.slice(0, 26) : (isFree ? 'FOCO LIVRE' : 'FOCO')))))));
+  const cs = getComputedStyle(document.documentElement);
+  const tok = k => cs.getPropertyValue(k).trim();
+  const ringColor = !S.timer ? (tok('--bu') || '#666') : (phase === 'rest' ? (tok('--ok') || '#5a9') : (paused ? (tok('--wr') || '#ca5') : (tok('--ac') || '#d4a84b')));
+  const bankSec = focusBankSec();
+  const bankInBlock = Math.floor((bankSec % (25 * 60)) / 60);
+  const subText = restPending
+    ? `Pausa sugerida: ${S.timer.restMin || S.cfg.brk || 5}min`
+    : (reviewPending ? `${S.timer.reviewMin || 0}min · ${bankInBlock}/25 no bloco` : (S.timer && S.timer.targetMin ? `${S.timer.targetMin}min · ${bankInBlock}/25 no bloco` : `Bloco de ${targetMin}min`));
+
   const tEl = doc.getElementById('pipTime'); if (tEl) tEl.textContent = clockStr;
+  const tiEl = doc.getElementById('pipTimeInline'); if (tiEl) tiEl.textContent = clockStr;
+  const rp = doc.getElementById('pipRingProg');
+  if (rp) {
+    rp.setAttribute('stroke-dasharray', String(circ));
+    rp.style.strokeDashoffset = String(circ * (1 - progress));
+    rp.style.stroke = ringColor;
+  }
   const nEl = doc.getElementById('pipTitle'); if (nEl) { nEl.textContent = titleStr; nEl.title = titleStr; }
-  const pEl = doc.getElementById('pipPhase'); if (pEl) { pEl.textContent = phaseLbl; pEl.dataset.phase = phase; }
-  const bEl = doc.getElementById('pipBar'); if (bEl) { bEl.style.width = pct + '%'; bEl.dataset.phase = phase; }
+  const pEl = doc.getElementById('pipPhase'); if (pEl) { pEl.textContent = phaseLbl; pEl.dataset.phase = phase; pEl.dataset.paused = paused && S.timer ? '1' : '0'; }
+  const sEl = doc.getElementById('pipSub'); if (sEl) sEl.textContent = subText;
+  const bEl = doc.getElementById('pipBar'); if (bEl) { bEl.style.width = pct + '%'; bEl.dataset.phase = phase; bEl.style.background = ringColor; }
+
   const pb = doc.getElementById('pipPlayPause');
-  if (pb) pb.textContent = !S.timer ? '▶ Iniciar' : (paused ? '▶ Retomar' : '⏸ Pausar');
+  if (pb) {
+    pb.hidden = restPending || restDone || reviewPending;
+    pb.textContent = !S.timer ? '▶ Iniciar' : (paused ? '▶ Retomar' : '⏸ Pausar');
+  }
+  const doneBtn = doc.getElementById('pipDone');
+  if (doneBtn) doneBtn.hidden = !(S.timer && t && phase === 'focus');
+  const restStartBtn = doc.getElementById('pipRestStart');
+  if (restStartBtn) {
+    restStartBtn.hidden = !restPending;
+    if (restPending) restStartBtn.textContent = `☕ Pausa ${S.timer.restMin || S.cfg.brk || 5}m`;
+  }
+  const skipRestBtn = doc.getElementById('pipSkipRest');
+  if (skipRestBtn) skipRestBtn.hidden = !(restPending || restRunning);
+  const stopBtn = doc.getElementById('pipStop');
+  if (stopBtn) stopBtn.hidden = !(restPending || restDone || reviewPending);
+
   const sel = doc.getElementById('pipSwitch');
   if (sel && doc.activeElement !== sel) {
     const curVal = isFree ? _FREE_ID() : (t ? t.id : _FREE_ID());
+    const cands = getFocusCandidateTasks(null);
+    const emptyOpt = !cands.length ? `<option value="" disabled>Sem tarefas ativas hoje</option>` : '';
     const opts = [`<option value="${_FREE_ID()}"${curVal === _FREE_ID() ? ' selected' : ''}>Foco livre</option>`]
-      .concat(getFocusCandidateTasks(null).map(x => `<option value="${esc(x.id)}"${curVal === x.id ? ' selected' : ''}>${esc(x.t.slice(0, 36))}</option>`))
+      .concat(cands.map(x => `<option value="${esc(x.id)}"${curVal === x.id ? ' selected' : ''}>${esc(x.t.slice(0, 42))}</option>`))
+      .concat(emptyOpt ? [emptyOpt] : [])
       .join('');
     if (sel.dataset.sig !== opts) { sel.innerHTML = opts; sel.dataset.sig = opts; }
     sel.value = curVal;
+    sel.hidden = phase !== 'focus';
+  }
+
+  const subsBox = doc.getElementById('pipSubs');
+  if (subsBox) {
+    const subs = t ? activeSubs(t) : [];
+    if (!t || !subs.length) {
+      subsBox.hidden = true;
+      if (subsBox.dataset.sig !== '') { subsBox.innerHTML = ''; subsBox.dataset.sig = ''; }
+    } else {
+      subsBox.hidden = false;
+      const runSubId = S.timer && S.timer.taskId === t.id ? S.timer.subId : null;
+      const doneCnt = subs.filter(s => s.d).length;
+      const html = `<div class="pip-subs-hd">Subtarefas (${doneCnt}/${subs.length})</div>` + subs.map(s => {
+        const isRun = runSubId === s.id;
+        return `<div class="pip-sub${isRun ? ' run' : ''}">
+          <input type="checkbox" data-pip-sub-tog="${esc(s.id)}" ${s.d ? 'checked' : ''} aria-label="Concluir subtarefa">
+          <span class="${s.d ? 'done' : ''}">${esc(s.t)}</span>
+          <button type="button" class="pip-sub-play" data-pip-sub-play="${esc(s.id)}" title="Focar nesta subtarefa" ${(isRun || s.d) ? 'disabled' : ''}>▶</button>
+        </div>`;
+      }).join('');
+      if (subsBox.dataset.sig !== html) { subsBox.innerHTML = html; subsBox.dataset.sig = html; }
+    }
   }
 }
 async function toggleFocusPiP() {
@@ -5255,60 +5408,122 @@ async function toggleFocusPiP() {
     return;
   }
   try {
-    const pip = await window.documentPictureInPicture.requestWindow({ width: 270, height: 158 });
+    const pip = await window.documentPictureInPicture.requestWindow({ width: 340, height: 420 });
     _focusPiPWin = pip;
     const cs = getComputedStyle(document.documentElement);
     const tok = k => cs.getPropertyValue(k).trim();
     const bg = tok('--bg') || '#111';
-    const s1 = tok('--s1') || '#1a1a1f';
-    const bd = tok('--bd') || '#333';
-    const tx = tok('--tx') || '#eee';
-    const mu = tok('--mu') || '#999';
-    const ac = tok('--ac') || '#d4a84b';
-    const ok = tok('--ok') || '#5a9';
-    const onAc = tok('--on-ac') || bg;
+    const tokens = {
+      bg,
+      s1: tok('--s1') || '#1a1a1f',
+      s2: tok('--s2') || '#24222b',
+      bd: tok('--bd') || '#333',
+      tx: tok('--tx') || '#eee',
+      mu: tok('--mu') || '#999',
+      ac: tok('--ac') || '#d4a84b',
+      ok: tok('--ok') || '#5a9',
+      wr: tok('--wr') || '#ca5',
+      onAc: tok('--on-ac') || bg
+    };
     const style = pip.document.createElement('style');
-    style.textContent = `
-      *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,sans-serif}
-      body{background:${bg};color:${tx};padding:10px 12px;display:flex;flex-direction:column;gap:7px;height:100vh;justify-content:center;overflow:hidden}
-      .top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-      #pipPhase{font-size:10px;font-weight:700;letter-spacing:.12em;color:${ac}}
-      #pipPhase[data-phase="rest"]{color:${ok}}
-      #pipTime{font-size:32px;font-weight:750;font-variant-numeric:tabular-nums;line-height:1}
-      #pipTitle{font-size:12px;color:${mu};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .track{height:5px;background:${s1};border:1px solid ${bd};border-radius:999px;overflow:hidden}
-      #pipBar{height:100%;width:0;background:${ac};transition:width .35s}
-      #pipBar[data-phase="rest"]{background:${ok}}
-      .row{display:flex;gap:6px;align-items:center}
-      button,select{background:${s1};color:${tx};border:1px solid ${bd};border-radius:8px;font-size:11.5px;font-weight:600;padding:5px 8px;cursor:pointer;min-height:30px}
-      #pipPlayPause{background:${ac};color:${onAc};border-color:${ac};flex:none}
-      #pipSwitch{flex:1;min-width:0;font-weight:500}
-      #pipClose{flex:none;padding:5px 7px;color:${mu}}
-    `;
+    style.textContent = buildFocusPiPStyles(tokens);
     pip.document.head.appendChild(style);
+    const circ = (2 * Math.PI * 100).toFixed(2);
     pip.document.body.innerHTML = `
-      <div class="top"><span id="pipPhase">FOCO</span><span id="pipTime">00:00</span></div>
-      <div id="pipTitle">Foco livre</div>
-      <div class="track"><div id="pipBar"></div></div>
-      <div class="row">
-        <button id="pipPlayPause" type="button">⏸ Pausar</button>
-        <select id="pipSwitch" aria-label="Trocar tarefa"></select>
-        <button id="pipClose" type="button" title="Fechar mini timer">✕</button>
+      <div class="pip-shell">
+        <div class="pip-head">
+          <span id="pipPhase">FOCO</span>
+          <button id="pipClose" type="button" title="Fechar mini timer" aria-label="Fechar mini timer">✕</button>
+        </div>
+        <div id="pipTitle">Foco livre</div>
+        <select id="pipSwitch" aria-label="Trocar tarefa do dia"></select>
+        <div class="pip-ring-wrap">
+          <svg class="pip-ring" viewBox="0 0 240 240" aria-hidden="true">
+            <circle class="pip-track" cx="120" cy="120" r="100"></circle>
+            <circle id="pipRingProg" class="pip-prog" cx="120" cy="120" r="100" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" transform="rotate(-90 120 120)"></circle>
+          </svg>
+          <div class="pip-time" id="pipTime">00:00</div>
+        </div>
+        <div class="pip-time-inline" id="pipTimeInline">00:00</div>
+        <div class="pip-bar-track" aria-hidden="true"><div id="pipBar"></div></div>
+        <div id="pipSub"></div>
+        <div class="pip-acts">
+          <button id="pipPlayPause" type="button">⏸ Pausar</button>
+          <button id="pipRestStart" type="button" hidden>☕ Pausa</button>
+          <button id="pipDone" type="button" title="Concluir tarefa" hidden>✓</button>
+          <button id="pipSkipRest" type="button" hidden>Pular descanso</button>
+          <button id="pipStop" type="button" hidden>Encerrar</button>
+        </div>
+        <div id="pipSubs" hidden></div>
       </div>`;
-    pip.document.getElementById('pipPlayPause').addEventListener('click', () => {
+    pip.document.body.addEventListener('click', (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('button, input[data-pip-sub-tog]') : null;
+      if (!btn) return;
+      if (btn.id === 'pipClose') { closeFocusPiP(); return; }
       if (typeof audioCtx === 'function') audioCtx();
-      if (!S.timer) startTimer(focusTaskId === _FREE_ID() ? null : focusTaskId, null, focusTargetMin);
-      else if (S.timer.paused) resumeTimer();
-      else pauseTimer();
-      syncFocusPiP();
+      if (btn.id === 'pipPlayPause') {
+        if (!S.timer) startTimer(focusTaskId === _FREE_ID() ? null : focusTaskId, null, focusTargetMin);
+        else if (S.timer.paused) resumeTimer();
+        else pauseTimer();
+        syncFocusPiP();
+        return;
+      }
+      if (btn.id === 'pipDone') {
+        const curT = S.timer && S.timer.taskId ? S.tasks.find(x => x.id === S.timer.taskId) : null;
+        if (curT) completeTaskInFocus(curT);
+        syncFocusPiP();
+        return;
+      }
+      if (btn.id === 'pipRestStart') {
+        startRest(false, (S.timer && S.timer.restMin) || S.cfg.brk || 5);
+        syncFocusPiP();
+        return;
+      }
+      if (btn.id === 'pipSkipRest') {
+        advancePhase(false);
+        syncFocusPiP();
+        return;
+      }
+      if (btn.id === 'pipStop') {
+        stopTimer();
+        if (focusTaskId) renderFocus();
+        syncFocusPiP();
+        return;
+      }
+      if (btn.dataset && btn.dataset.pipSubPlay) {
+        if (S.timer && S.timer.taskId) {
+          switchTimerSub(btn.dataset.pipSubPlay);
+          if (focusTaskId) renderFocus();
+          syncFocusPiP();
+        }
+        return;
+      }
     });
-    pip.document.getElementById('pipSwitch').addEventListener('change', (ev) => {
-      const v = ev.target.value;
-      if (S.timer) switchTimerTask(v);
-      else { focusTaskId = v; if (document.getElementById('focusOverlay')) renderFocus(); }
-      syncFocusPiP();
+    pip.document.body.addEventListener('change', (ev) => {
+      const el = ev.target;
+      if (!el) return;
+      if (el.id === 'pipSwitch') {
+        const v = el.value;
+        if (!v) return;
+        if (S.timer) switchTimerTask(v);
+        else { focusTaskId = v; if (document.getElementById('focusOverlay')) renderFocus(); }
+        syncFocusPiP();
+        return;
+      }
+      if (el.dataset && el.dataset.pipSubTog) {
+        const curT = S.timer && S.timer.taskId ? S.tasks.find(x => x.id === S.timer.taskId) : null;
+        const sb = curT ? (curT.subs || []).find(s => s.id === el.dataset.pipSubTog) : null;
+        if (curT && sb) {
+          if (typeof snapshot === 'function') snapshot();
+          sb.d = !!el.checked;
+          touch(curT);
+          if (sb.d && typeof reconcileTimerSub === 'function') reconcileTimerSub(curT, sb.id);
+          save(); render();
+          if (focusTaskId) renderFocus();
+          syncFocusPiP();
+        }
+      }
     });
-    pip.document.getElementById('pipClose').addEventListener('click', () => closeFocusPiP());
     pip.addEventListener('pagehide', () => { _focusPiPWin = null; if (focusTaskId) renderFocus(); });
     syncFocusPiP();
     if (focusTaskId) renderFocus();
@@ -5495,11 +5710,12 @@ function renderFocus() {
   const firstPending = t ? (t.subs||[]).filter(s => !s.d && !s.deletedAt).sort((a,b) => (a.order||0)-(b.order||0))[0] : null;
   const switchTasks = getFocusCandidateTasks(t ? t.id : null);
   const switchHidden = !isFree && !!S.cfg.focusSwitchHidden;
-  const canSwitch = (!S.timer || timerOnThisTask) && phase === 'focus' && (switchTasks.length > 0 || !isFree);
+  const canSwitch = (!S.timer || timerOnThisTask) && phase === 'focus';
   const freeOpt = !isFree ? `<option value="${_FREE_ID()}">○ Foco livre (sem tarefa)</option>` : '';
-  const switchLabel = isFree ? '⇄ Escolher tarefa…' : '⇄ Trocar tarefa';
+  const emptyOpt = (isFree && !switchTasks.length) ? `<option value="" disabled>Sem tarefas ativas hoje</option>` : '';
+  const switchLabel = isFree ? '⇄ Escolher tarefa do dia…' : '⇄ Trocar tarefa do dia';
   const switchHtml = (canSwitch && !switchHidden)
-    ? `<div class="focus-switch-row"><select class="focus-switch" data-a="focusSwitch" aria-label="Trocar tarefa no modo foco" title="Trocar tarefa (atalhos [ e ])"><option value="">${switchLabel}</option>${freeOpt}${switchTasks.map(x => `<option value="${esc(x.id)}">${esc(x.t.slice(0, 48))}</option>`).join('')}</select>${!isFree ? `<button type="button" class="focus-switch-hide" data-a="focusSwitchToggle" aria-label="Ocultar troca de tarefa" title="Ocultar troca de tarefa">×</button>` : ''}</div>`
+    ? `<div class="focus-switch-row"><select class="focus-switch" data-a="focusSwitch" aria-label="Trocar tarefa ativa do dia" title="Trocar tarefa do dia (atalhos [ e ])"><option value="">${switchLabel}</option>${freeOpt}${switchTasks.map(x => `<option value="${esc(x.id)}">${esc(x.t.slice(0, 48))}</option>`).join('')}${emptyOpt}</select>${!isFree ? `<button type="button" class="focus-switch-hide" data-a="focusSwitchToggle" aria-label="Ocultar troca de tarefa" title="Ocultar troca de tarefa">×</button>` : ''}</div>`
     : '';
   const switchReveal = (canSwitch && switchHidden)
     ? `<button type="button" data-a="focusSwitchToggle" class="focus-btn ghost" title="Mostrar troca de tarefa">⇄ Trocar</button>`

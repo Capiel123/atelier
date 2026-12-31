@@ -2080,3 +2080,123 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .cfg-disclosure-body textarea{font-size:16px !important;min-height:44px}
 }
 
+/* =========================================================
+   v209 — CABEÇALHO DO DIA E SEMANA LEVES NO MOBILE (≤640px)
+   Sem "caixa dentro de caixa", tira 7 colunas estilo calendário
+   com bolinhas sutis (zero 0/0) e barra Entrar em foco separada.
+   ========================================================= */
+@media(max-width:640px){
+  .day-head{
+    background:transparent !important;
+    border:0 !important;
+    border-bottom:1px solid var(--bd) !important;
+    border-radius:0 !important;
+    box-shadow:none !important;
+    padding:2px 0 10px !important;
+    margin:0 0 10px !important;
+    gap:6px !important;
+  }
+  .day-head-row{
+    display:flex !important;
+    align-items:center !important;
+    gap:8px !important;
+    min-height:40px !important;
+  }
+  .day-head-cycle{
+    order:1 !important;
+    flex:1 1 auto !important;
+    min-width:0 !important;
+    display:inline-flex !important;
+    align-items:baseline !important;
+    gap:6px !important;
+    min-height:36px !important;
+    padding:0 !important;
+  }
+  .day-head-cycle .th-day{font-size:17px !important}
+  .day-head-cycle .th-date{font-size:12px !important}
+  .day-head-meta{
+    order:2 !important;
+    flex:0 0 auto !important;
+    font-size:11.5px !important;
+    gap:6px !important;
+    padding:0 !important;
+    white-space:nowrap !important;
+  }
+  .day-head-meta:empty{display:none !important}
+  .day-head-filter-btn{
+    order:3 !important;
+    display:inline-flex !important;
+    flex:none !important;
+    width:40px !important;
+    height:40px !important;
+    min-width:40px !important;
+    min-height:40px !important;
+  }
+  .day-head .days{
+    display:grid !important;
+    grid-template-columns:repeat(7,minmax(0,1fr)) !important;
+    gap:2px !important;
+    margin:2px 0 0 !important;
+    padding:0 !important;
+    background:transparent !important;
+    overflow:visible !important;
+  }
+  .day-head .days button{
+    min-width:0 !important;
+    min-height:54px !important;
+    padding:4px 2px !important;
+    gap:3px !important;
+    background:transparent !important;
+    border:0 !important;
+    box-shadow:none !important;
+  }
+  .day-head .days .d-wk-full{display:none !important}
+  .day-head .days .d-wk-short{display:inline !important}
+  .day-head .days .d-wk{font-size:10px !important;letter-spacing:0 !important;color:var(--mu) !important}
+  .day-head .days button.on .d-wk{color:var(--ac) !important;font-weight:700 !important}
+  .day-head .days .d-num{
+    width:30px;
+    height:30px;
+    border-radius:999px;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    font-size:13.5px !important;
+    font-weight:650;
+    color:var(--tx);
+    transition:background .15s,color .15s;
+  }
+  .day-head .days button.on .d-num{
+    background:var(--ac);
+    color:var(--on-ac,var(--bg));
+    font-weight:750;
+  }
+  .day-head .days small{display:none !important}
+  .day-head .days .d-dot{
+    display:block !important;
+    width:5px;
+    height:5px;
+    border-radius:50%;
+    background:var(--ac);
+  }
+  .day-head .days .d-dot.done{background:var(--ok)}
+  .day-head .days .d-dot.empty{background:transparent}
+  .day-head .days i{
+    top:auto !important;
+    bottom:3px !important;
+    right:auto !important;
+    left:50% !important;
+    transform:translateX(-50%);
+    width:4px !important;
+    height:4px !important;
+    opacity:.7;
+  }
+  .day-head .days button.on i{display:none !important}
+  .day-head .days button:has(.d-dot:not(.empty)) i{display:none !important}
+  .quick-focus-bar{margin:0 0 12px !important}
+  .quick-focus-bar .qf-btn,
+  .quick-focus-bar .qf-dur{min-height:44px !important}
+  .quick-focus-bar .qf-dur{font-size:16px !important;min-width:98px !important}
+}
+
+

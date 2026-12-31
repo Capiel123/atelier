@@ -2643,11 +2643,10 @@ document.addEventListener('keydown', ev => {
   }
   if ((ev.key === '[' || ev.key === ']') && focusTaskId && !isTyping && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
     ev.preventDefault();
-    const current = S.tasks.find(x => x.id === focusTaskId);
-    const list = S.tasks.filter(x => !x.deletedAt && !isDone(x) && current && x.day === current.day);
+    const list = (typeof getFocusCandidateTasks === 'function') ? getFocusCandidateTasks(null) : [];
+    if (!list.length) return;
     const at = list.findIndex(x => x.id === focusTaskId);
-    if (at < 0 || !list.length) return;
-    const next = list[(at + (ev.key === ']' ? 1 : -1) + list.length) % list.length];
+    const next = at < 0 ? (ev.key === ']' ? list[0] : list[list.length - 1]) : list[(at + (ev.key === ']' ? 1 : -1) + list.length) % list.length];
     if (!next || next.id === focusTaskId) return;
     if (S.timer && S.timer.phase !== 'focus') {toast('Conclua ou pule o descanso para trocar de tarefa', true); return;}
     if (S.timer) switchTimerTask(next.id);
