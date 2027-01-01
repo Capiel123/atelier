@@ -2199,4 +2199,25 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .quick-focus-bar .qf-dur{font-size:16px !important;min-width:98px !important}
 }
 
+/* =========================================================
+   v210 — RECORRÊNCIA MOBILE-FIRST (≤640px)
+   Alvos de toque ≥44px para presets, grade S–D, seção no
+   #taskSheet e chip no #quickAddSheet. 100% tokens do tema.
+   ========================================================= */
+@media(max-width:640px){
+  .task-sheet-repeat>summary{min-height:48px;padding:6px 0}
+  .repeat-presets{gap:6px}
+  .repeat-presets button{min-height:44px;padding:8px 12px;font-size:13px;white-space:normal}
+  .repeat-weekdays{gap:5px}
+  .repeat-day-btn{min-height:44px;font-size:13.5px}
+  .repeat-preview{font-size:12.5px}
+  .repeat-advanced>summary{min-height:44px;display:flex;align-items:center;font-size:12.5px}
+  .repeat-field input,.repeat-field select{min-height:44px;font-size:16px !important}
+  .repeat-actions{gap:6px}
+  .repeat-actions button{min-height:44px;font-size:13.5px}
+  .qa-repeat-chip{min-height:44px !important;padding:0 14px !important;font-size:13px !important}
+  .qa-repeat-box{padding:10px}
+}
+
+
 

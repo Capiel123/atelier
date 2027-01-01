@@ -72,10 +72,83 @@ function applyTaskRepeat(t, input) {
     ok: true,
     rec: res.rec,
     scheduledToday: !!res.scheduledToday,
+    scheduledDate: res.scheduledDate || curDate || '',
     created: res.created || [],
     removed: res.removed || [],
     nextDate
   };
+}
+function finalizeQuickAddWithRepeat(created) {
+  let msg = 'Tarefa adicionada';
+  if (created && typeof quickAddRepeat !== 'undefined' && quickAddRepeat) {
+    const rRes = applyTaskRepeat(created, quickAddRepeat);
+    quickAddRepeat = null;
+    quickAddRepeatOpen = false;
+    if (typeof renderQuickAddRepeatUi === 'function') renderQuickAddRepeatUi();
+    if (rRes && rRes.ok) {
+      const nextPart = (rRes.nextDate && rRes.scheduledDate && rRes.scheduledDate !== iso(new Date()) && quickAddSheetDay == null)
+        ? ' · começa em ' + fmtPtBrDate(rRes.scheduledDate)
+        : (rRes.nextDate ? ' · próxima em ' + fmtPtBrDate(rRes.nextDate) : '');
+      msg = 'Tarefa adicionada · repete ' + recurrenceShort(rRes.rec) + nextPart;
+    }
+  }
+  return msg;
+}
+function refreshRepeatPanelPreview(panel, opts) {
+  if (!panel) return;
+  const fromCustom = !!(opts && opts.fromCustom);
+  const days = [...panel.querySelectorAll('[data-repeat-day][aria-pressed="true"]')]
+    .map(b => parseInt(b.dataset.repeatDay, 10))
+    .filter(n => isFinite(n) && n >= 0 && n <= 6)
+    .sort((a, b) => a - b);
+  const ivEl = panel.querySelector('[data-repeat-interval]');
+  const freqEl = panel.querySelector('[data-repeat-freq]');
+  const untilEl = panel.querySelector('[data-repeat-until]');
+  const previewEl = panel.querySelector('[data-repeat-preview]');
+  const applyBtn = panel.querySelector('.repeat-apply');
+  let iv = ivEl ? parseInt(ivEl.value, 10) : 1;
+  if (!isFinite(iv) || iv < 1) iv = 1;
+  if (iv > 52) iv = 52;
+  const eqDays = (typeof recurrenceDaysEqual === 'function')
+    ? recurrenceDaysEqual
+    : ((a, b) => JSON.stringify(a || []) === JSON.stringify(b || []));
+  const curFreq = freqEl ? freqEl.value : 'weekly';
+  const isAll7 = days.length === 7 && iv === 1;
+  const isWk = days.length === 5 && eqDays(days, [0, 1, 2, 3, 4]) && iv === 1;
+  let effectiveFreq = curFreq;
+  if (!fromCustom) {
+    if (isAll7) effectiveFreq = 'daily';
+    else if (days.length > 0 && days.length < 7) effectiveFreq = 'weekly';
+    if (freqEl) freqEl.value = effectiveFreq;
+  }
+  const effectiveDays = (effectiveFreq === 'weekly' && days.length > 0 && days.length < 7) ? days : undefined;
+  panel.querySelectorAll('.repeat-presets button').forEach(pb => {
+    const pf = pb.dataset.freq || '';
+    const pi = parseInt(pb.dataset.interval, 10) || 1;
+    const pd = pb.dataset.days ? pb.dataset.days.split(',').map(Number) : null;
+    const on = (pd && effectiveFreq === 'weekly' && eqDays(days, pd) && iv === pi) ||
+      (!pd && pf === 'daily' && pi === 1 && effectiveFreq === 'daily' && iv === 1) ||
+      (!pd && pf === 'weekly' && pi === 1 && effectiveFreq === 'weekly' && (days.length === 1 || days.length === 0) && iv === 1) ||
+      (!pd && pf === 'weekly' && pi === 2 && effectiveFreq === 'weekly' && days.length === 0 && iv === 2) ||
+      (!pd && pf === 'monthly' && pi === 1 && effectiveFreq === 'monthly' && iv === 1);
+    pb.classList.toggle('on', !!on);
+    pb.setAttribute('aria-pressed', String(!!on));
+  });
+  if (previewEl) {
+    if (effectiveFreq === 'weekly' && !days.length && panel.dataset.daysTouched === '1') {
+      previewEl.textContent = 'Escolha ao menos 1 dia da semana';
+    } else if (typeof normRecurrence === 'function' && typeof recurrenceLabel === 'function') {
+      const rec = normRecurrence({
+        freq: effectiveFreq,
+        interval: iv,
+        days: effectiveDays,
+        until: untilEl ? String(untilEl.value || '').trim() : ''
+      });
+      previewEl.textContent = rec ? ('Repete: ' + recurrenceLabel(rec)) : 'Escolha os dias da semana';
+    }
+  }
+  if (applyBtn) applyBtn.classList.add('needs-apply');
+  if (!fromCustom && isWk && ivEl) ivEl.value = '1';
 }
 /* Dia de destino para colar no contexto atual: dia aberto na semana ou Fila. */
 function currentPasteTarget() {
@@ -389,6 +462,45 @@ document.addEventListener('click', ev => {
       }
       return;
     }
+    case 'qaToggleRepeat': {
+      quickAddRepeatOpen = !quickAddRepeatOpen;
+      if (typeof renderQuickAddRepeatUi === 'function') renderQuickAddRepeatUi();
+      return;
+    }
+    case 'qaSetRepeat': {
+      const f = btn.dataset.freq || 'none';
+      if (f === 'none') {
+        quickAddRepeat = null;
+      } else {
+        const days = btn.dataset.days ? btn.dataset.days.split(',').map(Number) : undefined;
+        quickAddRepeat = (typeof normRecurrence === 'function')
+          ? normRecurrence({ freq: f, interval: parseInt(btn.dataset.interval, 10) || 1, days })
+          : { freq: f, interval: parseInt(btn.dataset.interval, 10) || 1, days };
+      }
+      quickAddRepeatOpen = false;
+      if (typeof renderQuickAddRepeatUi === 'function') renderQuickAddRepeatUi();
+      return;
+    }
+    case 'qaToggleRepeatDay': {
+      const wd = parseInt(btn.dataset.wd, 10);
+      if (!isFinite(wd) || wd < 0 || wd > 6) return;
+      const cur = (quickAddRepeat && typeof normRecurrence === 'function') ? normRecurrence(quickAddRepeat) : null;
+      const fallbackWd = quickAddSheetDay != null ? +quickAddSheetDay : (typeof todayI === 'function' ? todayI() : 0);
+      let days = [];
+      if (cur && Array.isArray(cur.days) && cur.days.length) days = cur.days.slice();
+      else if (cur && cur.freq === 'daily' && cur.interval === 1) days = [0, 1, 2, 3, 4, 5, 6];
+      else if (cur && cur.freq === 'weekly' && !cur.days) days = [fallbackWd];
+      if (days.includes(wd)) days = days.filter(x => x !== wd);
+      else days.push(wd);
+      days.sort((a, b) => a - b);
+      if (!days.length) quickAddRepeat = null;
+      else if (days.length === 7) quickAddRepeat = { freq: 'daily', interval: 1 };
+      else quickAddRepeat = (typeof normRecurrence === 'function')
+        ? normRecurrence({ freq: 'weekly', interval: 1, days })
+        : { freq: 'weekly', interval: 1, days };
+      if (typeof renderQuickAddRepeatUi === 'function') renderQuickAddRepeatUi();
+      return;
+    }
     case 'qaSheetSubmit': {
       const inp = document.getElementById('qaSheetInput');
       const raw = inp ? inp.value.trim() : '';
@@ -398,9 +510,10 @@ document.addEventListener('click', ev => {
       }
       const created = addQuick(quickAddSheetDay, raw);
       if (!created) { if (undoStack.length) undoStack.pop(); return; }
+      const msg = finalizeQuickAddWithRepeat(created);
       inp.value = '';
       save(); render();
-      toast('Tarefa adicionada');
+      toast(msg);
       const next = document.getElementById('qaSheetInput');
       if (next) { try { next.focus({preventScroll: true}); } catch (e) { next.focus(); } }
       return;
@@ -470,7 +583,7 @@ document.addEventListener('click', ev => {
     case 'logoRemove': S.cfg.logo = null; save(); applyLogo(); render(); toast('Logo removida'); return;
     case 'focusDurAdd': {const v = +V('focusDurAdd'); if (!v || v < 1) return; if (!S.cfg.focusDurations) S.cfg.focusDurations = []; if (!S.cfg.focusDurations.includes(v)) S.cfg.focusDurations.push(v); S.cfg.focusDurations.sort((a,b)=>a-b); break;}
     case 'focusDurRem': {const m = +btn.dataset.m; S.cfg.focusDurations = (S.cfg.focusDurations||[]).filter(x => x !== m); if (S.cfg.defaultFocus === m) S.cfg.defaultFocus = S.cfg.focusDurations[0] || 25; break;}
-    case 'resetXp': {if (!confirm('Resetar XP de todas as habilidades e o pool? Isso não recupera níveis perdidos.')) return; S.xpPool = 0; S.cfg.xpResetAt = Date.now(); S.skills.forEach(sk => {sk.xp = 0; touch(sk);}); S.tasks.forEach(t => {t.xpClaimed = false; (t.subs||[]).forEach(sb => {sb.xpClaimed = false;});}); toast('XP zerado'); break;}
+    case 'resetXp': {if (!confirm('Resetar XP de todas as habilidades e o pool? Isso não recupera níveis perdidos.')) return; S.xpPool = 0; S.cfg.xpResetAt = Date.now(); S.skills.forEach(sk => {sk.xp = 0; touch(sk);}); S.tasks.forEach(t => {if (!t.done) t.xpClaimed = false; (t.subs||[]).forEach(sb => {if (!sb.d) sb.xpClaimed = false;});}); toast('XP zerado'); break;}
     case 'areaAdd': {
       const n = V('newAreaName'); if (!n) return;
       const color = V('newAreaColor') || '#d4a84b';
@@ -1040,14 +1153,31 @@ document.addEventListener('click', ev => {
     }
     case 'setRepeat': {
       if (!t) break;
-      const res = applyTaskRepeat(t, {freq: btn.dataset.freq, interval: parseInt(btn.dataset.interval, 10) || 1});
-      if (!res.ok) { toast('Repetição inválida', true); return; }
+      const hadDate = !!(typeof taskDate === 'function' && taskDate(t));
+      const daysRaw = btn.dataset.days || '';
+      const days = daysRaw ? daysRaw.split(',').map(Number).filter(n => isFinite(n) && n >= 0 && n <= 6) : undefined;
+      const input = {freq: btn.dataset.freq, interval: parseInt(btn.dataset.interval, 10) || 1};
+      if (days && days.length) input.days = days;
+      const res = applyTaskRepeat(t, input);
+      if (!res.ok) { if (undoStack.length) undoStack.pop(); toast('Repetição inválida', true); return; }
+      if (btn.closest && btn.closest('#taskSheet')) openEdits.delete('tsr_' + t.id);
       const n = res.created.length;
-      const prefix = res.scheduledToday ? 'Agendada para hoje · ' : '';
+      const prefix = res.scheduledToday
+        ? 'Agendada para hoje · '
+        : (!hadDate && res.scheduledDate && res.scheduledDate !== iso(new Date()) ? 'Começa em ' + fmtPtBrDate(res.scheduledDate) + ' · ' : '');
       if (n > 0) toast(prefix + 'Repete ' + recurrenceLabel(res.rec) + ' · ' + n + ' próxima' + (n > 1 ? 's' : '') + ' agendada' + (n > 1 ? 's' : '') + (res.nextDate ? ' (próxima em ' + fmtPtBrDate(res.nextDate) + ')' : ''));
       else if (res.nextDate) toast(prefix + 'Repete ' + recurrenceLabel(res.rec) + ' · próxima em ' + fmtPtBrDate(res.nextDate));
       else toast(prefix + 'Repete ' + recurrenceLabel(res.rec));
       break;
+    }
+    case 'toggleRepeatDay': {
+      const panel = btn.closest('.repeat-panel');
+      if (panel) panel.dataset.daysTouched = '1';
+      const nextOn = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(nextOn));
+      btn.classList.toggle('on', nextOn);
+      refreshRepeatPanelPreview(panel);
+      return;
     }
     case 'applyRepeat': {
       if (!t) break;
@@ -1055,13 +1185,38 @@ document.addEventListener('click', ev => {
       const q = sel => panel ? panel.querySelector(sel) : null;
       const freqEl = q('[data-repeat-freq]'), ivEl = q('[data-repeat-interval]'), untilEl = q('[data-repeat-until]');
       const until = untilEl ? String(untilEl.value || '').trim() : '';
-      if (until && !isIsoDate(until)) { toast('Data "até" inválida', true); return; }
-      const res = applyTaskRepeat(t, {freq: freqEl ? freqEl.value : 'weekly', intervalo: ivEl ? ivEl.value : 1, ate: until});
+      if (until && !isIsoDate(until)) { if (undoStack.length) undoStack.pop(); toast('Data "até" inválida', true); return; }
+      let freq = freqEl ? freqEl.value : 'weekly';
+      let iv = parseInt(ivEl ? ivEl.value : '1', 10);
+      if (!isFinite(iv) || iv < 1) iv = 1;
+      const applyInput = {freq, intervalo: iv, ate: until};
+      const hasWeekdays = !!(panel && panel.querySelector('.repeat-weekdays'));
+      if (freq === 'weekly' && hasWeekdays) {
+        const selectedDays = [...panel.querySelectorAll('[data-repeat-day][aria-pressed="true"]')]
+          .map(b => parseInt(b.dataset.repeatDay, 10))
+          .filter(n => isFinite(n) && n >= 0 && n <= 6)
+          .sort((a, b) => a - b);
+        if (!selectedDays.length) {
+          if (panel.dataset.daysTouched === '1') {
+            if (undoStack.length) undoStack.pop();
+            toast('Escolha ao menos um dia da semana', true);
+            return;
+          }
+        } else if (selectedDays.length === 7 && iv === 1) {
+          applyInput.freq = 'daily';
+          applyInput.intervalo = 1;
+        } else {
+          applyInput.days = selectedDays;
+        }
+      }
+      const res = applyTaskRepeat(t, applyInput);
       if (!res.ok) {
+        if (undoStack.length) undoStack.pop();
         const msg = res.error === 'invalid_interval' ? 'Intervalo deve ser de 1 a 52' : (res.error === 'until_before_start' ? 'A data "até" precisa ser igual ou posterior à data da tarefa' : 'Repetição inválida');
         toast(msg, true);
         return;
       }
+      if (btn.closest && btn.closest('#taskSheet')) openEdits.delete('tsr_' + t.id);
       const n = res.created.length;
       const prefix = res.scheduledToday ? 'Agendada para hoje · ' : '';
       if (n > 0) toast(prefix + 'Repete ' + recurrenceLabel(res.rec) + ' · ' + n + ' próxima' + (n > 1 ? 's' : '') + ' agendada' + (n > 1 ? 's' : '') + (res.nextDate ? ' (próxima em ' + fmtPtBrDate(res.nextDate) + ')' : ''));
@@ -1072,6 +1227,7 @@ document.addEventListener('click', ev => {
     case 'stopRepeat': {
       if (!t) break;
       const det = (typeof stopTaskRecurrenceDetails === 'function') ? stopTaskRecurrenceDetails(t) : {stopped: stopTaskRecurrence(t), removedIds: []};
+      if (btn.closest && btn.closest('#taskSheet')) openEdits.delete('tsr_' + t.id);
       toast(det.removedIds.length ? ('Repetição encerrada · ' + det.removedIds.length + ' futura' + (det.removedIds.length > 1 ? 's' : '') + ' removida' + (det.removedIds.length > 1 ? 's' : '')) : 'Repetição encerrada');
       break;
     }
@@ -2077,6 +2233,10 @@ document.addEventListener('change', ev => {
   if (el.dataset.a === 'setCustomAccent') {snapshot(); S.cfg.accentColor = el.value; applyTheme(); save(); render(); toast('Accent: ' + el.value); return;}
   if (el.id === 'autoPriorityToggle') {S.cfg.autoPriority = el.checked; save(); refreshTaskList(); return;}
   if (el.id === 'autoPriorityToggleSheet') {S.cfg.autoPriority = el.checked; save(); render(); return;}
+  if (el.matches && el.matches('[data-repeat-freq], [data-repeat-interval], [data-repeat-until]')) {
+    refreshRepeatPanelPreview(el.closest('.repeat-panel'), { fromCustom: true });
+    return;
+  }
   if (el.id === 'filterType') {filterState.type = el.value; refreshTaskList(); return;}
   if (el.id === 'filterArea') {filterState.area = el.value; refreshTaskList(); return;}
   if (el.id === 'filterProj') {filterState.proj = el.value; refreshTaskList(); return;}
@@ -2299,6 +2459,10 @@ document.addEventListener('input', ev => {
     if (masked !== ev.target.value) { const pos = ev.target.selectionStart; ev.target.value = masked; try { ev.target.setSelectionRange(pos, pos); } catch (e) {} }
     return;
   }
+  if (ev.target.matches && ev.target.matches('[data-repeat-interval]')) {
+    refreshRepeatPanelPreview(ev.target.closest('.repeat-panel'), { fromCustom: true });
+    return;
+  }
   if (ev.target.id === 'searchInput') {
     const q = ev.target.value;
     clearTimeout(searchDebounce);
@@ -2368,9 +2532,10 @@ document.addEventListener('keydown', ev => {
     const preSnap = JSON.stringify(S);
     const created = addQuick(quickAddSheetDay, raw);
     if (!created) return;
+    const msg = finalizeQuickAddWithRepeat(created);
     undoStack.push(preSnap); if (undoStack.length > 30) undoStack.shift();
     el.value = ''; save(); render();
-    toast('Tarefa adicionada');
+    toast(msg);
     const next = document.getElementById('qaSheetInput');
     if (next) next.focus();
     return;
@@ -2959,10 +3124,18 @@ function doImport(text) {
   S = loaded.state;
   if (loaded.mode === 'blocked') setSaveState('blocked');
   else {
+    let hasSyncOwner = false;
+    try { hasSyncOwner = !!localStorage.getItem('atelier_sync_owner'); } catch (e) {}
     let horizonAdded = 0;
-    try { if (typeof ensureAllRecurringHorizon === 'function') horizonAdded = ensureAllRecurringHorizon(); } catch (e) {}
-    save(); autoSnapshotWrite();
-    if (horizonAdded > 0) try { autoSnapshotWrite(); } catch (e) {}
+    if (!hasSyncOwner) {
+      try { if (typeof ensureAllRecurringHorizon === 'function') horizonAdded = ensureAllRecurringHorizon(); } catch (e) {}
+    }
+    if (horizonAdded > 0) {
+      save();
+    } else if (loaded.mode === 'fresh') {
+      save({ silentSync: true });
+    }
+    try { autoSnapshotWrite(); } catch (e) {}
   }
   applyTheme();
   lastSlot = currentEnergySlot();
@@ -3258,8 +3431,29 @@ function focusQuickAdd() {
   if (qa.scrollIntoView) qa.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
+let _lastActiveDateIso = (typeof iso === 'function') ? iso(new Date()) : '';
+let _lastTodayIdx = (typeof todayI === 'function') ? todayI() : 0;
+function checkDayRollover() {
+  if (typeof iso !== 'function' || typeof todayI !== 'function') return false;
+  const nowIso = iso(new Date());
+  if (nowIso === _lastActiveDateIso) return false;
+  const prevIdx = _lastTodayIdx;
+  const nextIdx = todayI();
+  _lastActiveDateIso = nowIso;
+  _lastTodayIdx = nextIdx;
+  if (weekOffset === 0 && day === prevIdx) day = nextIdx;
+  if (tab === 'week' && typeof requestSyncRender === 'function') requestSyncRender();
+  return true;
+}
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDayRollover(); });
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('pageshow', () => checkDayRollover());
+}
+
 setInterval(() => {if (S.timer) renderTimer();}, 500);                             // relógio do timer no topo
-setInterval(() => {const slot = currentEnergySlot(); if (slot !== lastSlot) {lastSlot = slot; if (S && S.cfg.autoPriority && tab === 'week') {if (typeof isUserEditing === 'function' && isUserEditing()) {if (typeof requestSyncRender === 'function') requestSyncRender();} else refreshTaskList();}}}, 60000); // reordena quando muda o período do dia
+setInterval(() => {checkDayRollover(); const slot = currentEnergySlot(); if (slot !== lastSlot) {lastSlot = slot; if (S && S.cfg.autoPriority && tab === 'week') {if (typeof isUserEditing === 'function' && isUserEditing()) {if (typeof requestSyncRender === 'function') requestSyncRender();} else refreshTaskList();}}}, 60000); // reordena quando muda o período do dia
 setInterval(() => {if (!S.timer || S.timer.paused) return; if (S.timer.phase === 'focus') {awardFocusPomodoros(); if (S.timer.targetMin && timerElapsedSec() / 60 >= S.timer.targetMin) advancePhase(true);} else if (S.timer.phase === 'rest' && S.timer.targetMin && timerElapsedSec() / 60 >= S.timer.targetMin) completeRest();}, 800); // foco conclui sozinho; descanso só sugere retorno
 setInterval(() => {if (focusTaskId) updateFocusTimer();}, 500);                    // anel do modo foco
 

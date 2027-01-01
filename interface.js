@@ -1297,6 +1297,8 @@ let taskSheetOpener = null;
 let quickAddSheetDay = null;
 let quickAddSheetOpen = false;
 let quickAddSheetOpener = null;
+let quickAddRepeat = null;
+let quickAddRepeatOpen = false;
 let weekFilterSheetOpen = false;
 let weekFilterSheetOpener = null;
 
@@ -1428,6 +1430,20 @@ function renderTaskSheet(preserveScroll) {
         </div>
       </div>`;
 
+  const r = (t && t.recurrence && typeof normRecurrence === 'function') ? normRecurrence(t.recurrence) : null;
+  const tDateStr = (typeof taskDate === 'function') ? taskDate(t) : '';
+  const taskDayIdx = (tDateStr && typeof isIsoDate === 'function' && isIsoDate(tDateStr))
+    ? isoWeekdayOf(parseIsoLocal(tDateStr))
+    : ((t.day != null && t.day !== '') ? +t.day : null);
+  const repeatSection = `<details class="task-sheet-repeat" data-eid="tsr_${t.id}" ${openEdits.has('tsr_' + t.id) ? 'open' : ''}>
+    <summary>
+      <span class="ts-rep-head">${ico('repeat')} <span>Repetir</span></span>
+      <span class="ts-rep-val${r ? ' is-active' : ''}">${r ? esc(recurrenceShort(r)) : 'Não repete'}</span>
+      <span class="chev" aria-hidden="true">${ico('chevron-down')}</span>
+    </summary>
+    <div class="ts-rep-body">${repeatPickerHtml(r, { mode: 'task', taskId: t.id, taskDayIdx })}</div>
+  </details>`;
+
   el.hidden = false;
   el.innerHTML = `<div class="app-sheet-panel task-sheet-panel${doneNow ? ' is-done' : ''}" role="dialog" aria-modal="true" aria-label="Detalhes da tarefa" data-sheet-task="${t.id}" style="--c:${borderColor}" tabindex="-1">
     <div class="app-sheet-grab" aria-hidden="true"></div>
@@ -1443,12 +1459,12 @@ function renderTaskSheet(preserveScroll) {
     ${primaryRow}
     ${timeBlock}
     ${schedBlock}
+    ${repeatSection}
     ${renderSubs(t)}
     ${taskDetailsHtml(t)}
     <details class="task-sheet-more" data-eid="tsm_${t.id}" ${openEdits.has('tsm_' + t.id) ? 'open' : ''}>
       <summary>Mais opções</summary>
       <div class="ts-more-body">
-        ${cardRepeatMenuHtml(t)}
         <div class="ts-more-grid">
           <button type="button" data-a="copyTask" data-id="${t.id}">${ico('copy')} Copiar</button>
           <button type="button" data-a="cp" data-id="${t.id}" data-i="q">${ico('inbox')} Duplicar na Fila</button>
@@ -1478,6 +1494,7 @@ function closeTaskSheet(skipFocus) {
   if (!skipFocus && op && op.focus && op.isConnected !== false) {
     try {op.focus({preventScroll: true});} catch (e) {try {op.focus();} catch (e2) {}}
   }
+  if (typeof flushPendingSyncRender === 'function') setTimeout(flushPendingSyncRender, 0);
 }
 
 /* 2. Bottom Sheet de Nova Tarefa Rápida (FAB mobile) */
@@ -1488,6 +1505,8 @@ function openQuickAddSheet(targetDay) {
   quickAddSheetOpener = document.activeElement;
   quickAddSheetDay = (targetDay === null || targetDay === undefined || targetDay === '') ? null : dv(targetDay);
   quickAddSheetOpen = true;
+  quickAddRepeat = null;
+  quickAddRepeatOpen = false;
   const el = document.getElementById('quickAddSheet');
   if (!el) return;
   const title = quickAddSheetDay == null ? 'Nova tarefa na Fila' : `Nova tarefa · ${DAYS_FULL[quickAddSheetDay]}`;
@@ -1508,7 +1527,9 @@ function openQuickAddSheet(targetDay) {
       <button type="button" data-a="qaToken" data-tok="~15">15m</button>
       <button type="button" data-a="qaToken" data-tok="~30">30m</button>
       <button type="button" data-a="qaToken" data-tok="~60">60m</button>
+      <button type="button" class="qa-repeat-chip" id="qaRepeatChip" data-a="qaToggleRepeat" aria-expanded="false">${ico('repeat')} <span>Repetir</span></button>
     </div>
+    <div id="qaRepeatSlot"></div>
     <details class="qa-sheet-more">
       <summary>${ico('sparkle')} Várias tarefas, atalhos ou IA</summary>
       <div class="qa-hint-line"><code>~30</code> min · <code>!a/!m/!b</code> prio · <code>#proj</code> · <code>@14:30</code></div>
@@ -1532,11 +1553,14 @@ function closeQuickAddSheet(skipFocus) {
   const el = document.getElementById('quickAddSheet');
   if (el) { el.hidden = true; el.innerHTML = ''; }
   quickAddSheetOpen = false;
+  quickAddRepeat = null;
+  quickAddRepeatOpen = false;
   syncBodySheetClass();
   const op = quickAddSheetOpener; quickAddSheetOpener = null;
   if (!skipFocus && op && op.focus && op.isConnected !== false) {
     try {op.focus({preventScroll: true});} catch (e) {try {op.focus();} catch (e2) {}}
   }
+  if (typeof flushPendingSyncRender === 'function') setTimeout(flushPendingSyncRender, 0);
 }
 
 /* 3. Bottom Sheet de Semana, Energia e Filtros (Hoje mobile) */
@@ -1619,6 +1643,7 @@ function closeWeekFilterSheet(skipFocus) {
   if (!skipFocus && op && op.focus && op.isConnected !== false) {
     try {op.focus({preventScroll: true});} catch (e) {try {op.focus();} catch (e2) {}}
   }
+  if (typeof flushPendingSyncRender === 'function') setTimeout(flushPendingSyncRender, 0);
 }
 
 /* 4. Bottom Sheet Universal de Entidades (v206 — Onda 2: Pessoas, Projetos, Vagas, Metas) */
@@ -1675,6 +1700,7 @@ function closeEntitySheet(skipFocus) {
   if (!skipFocus && op && op.focus && op.isConnected !== false) {
     try {op.focus({preventScroll: true});} catch (e) {try {op.focus();} catch (e2) {}}
   }
+  if (typeof flushPendingSyncRender === 'function') setTimeout(flushPendingSyncRender, 0);
 }
 function buildEntitySheetContent(kind, id, meta) {
   if (kind === 'newContact') {
@@ -2764,26 +2790,106 @@ function cardCopyMenuHtml(t, targetIso) {
     </div>
   </details>`;
 }
-/* Repetição com divulgação progressiva: vive dentro de "Mais ações" e só abre quando pedida. */
-function cardRepeatMenuHtml(t) {
-  const r = (t && t.recurrence && typeof normRecurrence === 'function') ? normRecurrence(t.recurrence) : null;
-  const presets = [['daily', 1, 'Diária'], ['weekly', 1, 'Semanal'], ['weekly', 2, 'Quinzenal'], ['monthly', 1, 'Mensal']];
-  return `<details class="more-sub repeat-menu">
-    <summary title="Repetição">${ico('repeat')} <span>${r ? 'Repetir · ' + esc(recurrenceShort(r)) : 'Repetir…'}</span></summary>
-    <div class="repeat-panel">
+/* v210 — seletor de repetição unificado (mobile #taskSheet, #quickAddSheet, desktop ⋮ e Fila). */
+function repeatPickerHtml(rec, opts) {
+  opts = opts || {};
+  const mode = opts.mode === 'quickadd' ? 'quickadd' : 'task';
+  const taskId = opts.taskId || '';
+  const r = (rec && typeof normRecurrence === 'function') ? normRecurrence(rec) : null;
+  const fallbackWd = (opts.taskDayIdx != null && opts.taskDayIdx >= 0 && opts.taskDayIdx <= 6)
+    ? opts.taskDayIdx
+    : (typeof todayI === 'function' ? todayI() : null);
+  let activeDays = [];
+  if (r && Array.isArray(r.days) && r.days.length) activeDays = r.days;
+  else if (r && r.freq === 'daily' && r.interval === 1) activeDays = [0, 1, 2, 3, 4, 5, 6];
+  else if (r && r.freq === 'weekly' && (!r.days || !r.days.length) && fallbackWd != null) activeDays = [fallbackWd];
+  const eqDays = (typeof recurrenceDaysEqual === 'function')
+    ? recurrenceDaysEqual
+    : ((a, b) => JSON.stringify(a || []) === JSON.stringify(b || []));
+  const isWeekdays = !!(r && r.freq === 'weekly' && r.interval === 1 && eqDays(r.days, [0, 1, 2, 3, 4]));
+  const isDaily = !!(r && r.freq === 'daily' && r.interval === 1);
+  const isWeekly = !!(r && r.freq === 'weekly' && r.interval === 1 && (!r.days || r.days.length === 1));
+  const isBiweekly = !!(r && r.freq === 'weekly' && r.interval === 2 && (!r.days || !r.days.length));
+  const isMonthly = !!(r && r.freq === 'monthly' && r.interval === 1);
+  const presets = [
+    { lbl: 'Dias úteis', freq: 'weekly', iv: 1, days: '0,1,2,3,4', on: isWeekdays },
+    { lbl: 'Todo dia', freq: 'daily', iv: 1, days: '', on: isDaily },
+    { lbl: 'Semanal', freq: 'weekly', iv: 1, days: '', on: isWeekly },
+    { lbl: 'Quinzenal', freq: 'weekly', iv: 2, days: '', on: isBiweekly },
+    { lbl: 'Mensal', freq: 'monthly', iv: 1, days: '', on: isMonthly }
+  ];
+  const wdLetters = ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'];
+  const fullNames = (typeof DAYS_FULL !== 'undefined' && Array.isArray(DAYS_FULL))
+    ? DAYS_FULL
+    : ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
+
+  if (mode === 'quickadd') {
+    const qaPresets = [{ lbl: 'Não', freq: 'none', iv: 1, days: '', on: !r }, ...presets];
+    return `<div class="qa-repeat-box" role="group" aria-label="Repetição da nova tarefa">
       <div class="repeat-presets" role="group" aria-label="Repetição rápida">
-        ${presets.map(([f, iv, lbl]) => { const on = !!(r && r.freq === f && r.interval === iv); return `<button type="button" data-a="setRepeat" data-id="${t.id}" data-freq="${f}" data-interval="${iv}" class="${on ? 'on' : ''}" aria-pressed="${on}">${lbl}</button>`; }).join('')}
+        ${qaPresets.map(p => `<button type="button" data-a="qaSetRepeat" data-freq="${p.freq}" data-interval="${p.iv}"${p.days ? ` data-days="${p.days}"` : ''} class="${p.on ? 'on' : ''}" aria-pressed="${p.on}">${p.lbl}</button>`).join('')}
       </div>
+      <div class="repeat-weekdays" role="group" aria-label="Dias da semana">
+        ${wdLetters.map((ltr, wd) => {
+          const on = activeDays.includes(wd);
+          return `<button type="button" class="repeat-day-btn${on ? ' on' : ''}" data-a="qaToggleRepeatDay" data-wd="${wd}" aria-pressed="${on}" aria-label="${esc(fullNames[wd])}" title="${esc(fullNames[wd])}">${ltr}</button>`;
+        }).join('')}
+      </div>
+      <div class="repeat-preview">${r ? esc('Repete: ' + recurrenceLabel(r)) : 'Sem repetição'}</div>
+    </div>`;
+  }
+
+  const openAdv = !!(r && (r.until || (r.interval > 1 && !(r.freq === 'weekly' && r.interval === 2 && (!r.days || !r.days.length)))));
+  return `<div class="repeat-panel" data-repeat-task="${esc(taskId)}">
+    <div class="repeat-presets" role="group" aria-label="Repetição rápida">
+      ${presets.map(p => `<button type="button" data-a="setRepeat" data-id="${esc(taskId)}" data-freq="${p.freq}" data-interval="${p.iv}"${p.days ? ` data-days="${p.days}"` : ''} class="${p.on ? 'on' : ''}" aria-pressed="${p.on}">${p.lbl}</button>`).join('')}
+    </div>
+    <div class="repeat-weekdays" role="group" aria-label="Dias da semana">
+      ${wdLetters.map((ltr, wd) => {
+        const on = activeDays.includes(wd);
+        return `<button type="button" class="repeat-day-btn${on ? ' on' : ''}" data-a="toggleRepeatDay" data-id="${esc(taskId)}" data-wd="${wd}" data-repeat-day="${wd}" aria-pressed="${on}" aria-label="${esc(fullNames[wd])}" title="${esc(fullNames[wd])}">${ltr}</button>`;
+      }).join('')}
+    </div>
+    <div class="repeat-preview" data-repeat-preview>${r ? esc('Repete: ' + recurrenceLabel(r)) : 'Escolha um atalho ou marque os dias da semana'}</div>
+    <details class="repeat-advanced"${openAdv ? ' open' : ''}>
+      <summary>Personalizar intervalo ou data fim</summary>
       <div class="repeat-custom">
         <label class="repeat-field"><span>A cada</span><span class="repeat-inline"><input type="number" min="1" max="52" inputmode="numeric" value="${r ? r.interval : 1}" data-repeat-interval aria-label="Intervalo da repetição"> <select data-repeat-freq aria-label="Frequência da repetição">${selOptions([['daily', 'dia(s)'], ['weekly', 'semana(s)'], ['monthly', 'mês(es)']], r ? r.freq : 'weekly')}</select></span></label>
         <label class="repeat-field"><span>Até (opcional)</span><input type="date" value="${esc((r && r.until) || '')}" data-repeat-until aria-label="Repetir até"></label>
-        <div class="repeat-actions">
-          <button type="button" class="repeat-apply" data-a="applyRepeat" data-id="${t.id}">Aplicar</button>
-          ${r ? `<button type="button" class="repeat-stop" data-a="stopRepeat" data-id="${t.id}">${ico('x')} Parar</button>` : ''}
-        </div>
       </div>
-      <div class="repeat-hint">Agenda as próximas ocorrências automaticamente (sem copiar histórico nem XP).</div>
+    </details>
+    <div class="repeat-actions">
+      <button type="button" class="repeat-apply" data-a="applyRepeat" data-id="${esc(taskId)}">Aplicar</button>
+      ${r ? `<button type="button" class="repeat-stop" data-a="stopRepeat" data-id="${esc(taskId)}">${ico('x')} Parar</button>` : ''}
     </div>
+    <div class="repeat-hint">Agenda as próximas ocorrências automaticamente (sem copiar histórico nem XP).</div>
+  </div>`;
+}
+function renderQuickAddRepeatUi() {
+  const chip = document.getElementById('qaRepeatChip');
+  const slot = document.getElementById('qaRepeatSlot');
+  if (chip) {
+    const label = quickAddRepeat && typeof recurrenceShort === 'function' ? recurrenceShort(quickAddRepeat) : '';
+    chip.classList.toggle('on', !!quickAddRepeat);
+    chip.setAttribute('aria-expanded', String(!!quickAddRepeatOpen));
+    const span = chip.querySelector('span');
+    if (span) span.textContent = label || 'Repetir';
+  }
+  if (slot) {
+    const dayIdx = quickAddSheetDay != null ? +quickAddSheetDay : (typeof todayI === 'function' ? todayI() : null);
+    slot.innerHTML = quickAddRepeatOpen ? repeatPickerHtml(quickAddRepeat, { mode: 'quickadd', taskDayIdx: dayIdx }) : '';
+  }
+}
+/* Repetição com divulgação progressiva: vive dentro de "Mais ações" (desktop) e na Fila. */
+function cardRepeatMenuHtml(t) {
+  const r = (t && t.recurrence && typeof normRecurrence === 'function') ? normRecurrence(t.recurrence) : null;
+  const tDateStr = (typeof taskDate === 'function') ? taskDate(t) : '';
+  const taskDayIdx = (tDateStr && typeof isIsoDate === 'function' && isIsoDate(tDateStr))
+    ? isoWeekdayOf(parseIsoLocal(tDateStr))
+    : ((t && t.day != null && t.day !== '') ? +t.day : null);
+  return `<details class="more-sub repeat-menu">
+    <summary title="Repetição">${ico('repeat')} <span>${r ? 'Repetir · ' + esc(recurrenceShort(r)) : 'Repetir…'}</span></summary>
+    ${repeatPickerHtml(r, { mode: 'task', taskId: t.id, taskDayIdx })}
   </details>`;
 }
 

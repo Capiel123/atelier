@@ -15,6 +15,9 @@
   var CURSORS_KEY = 'atelier_sync_cursors';
   var SEEDID_KEY = 'atelier_sync_seedId';
   var SETTINGS_CU_KEY = 'atelier_sync_settings_cu';
+  var RECONCILE_KEY = 'atelier_sync_last_reconcile';
+  var CURSOR_LOOKBACK_MS = 60000;
+  var FULL_RECONCILE_INTERVAL_MS = 4 * 60 * 60 * 1000;
 
   var ORDER = (window.__importer && window.__importer.ORDER
     ? window.__importer.ORDER.slice()
@@ -67,6 +70,18 @@
   /* ---------------- helpers ---------------- */
   function isoMs(ms) { return (typeof ms === 'number' && isFinite(ms)) ? new Date(ms).toISOString() : null; }
   function hashStr(s) { var h = 0x811c9dc5; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = (h * 0x01000193) >>> 0; } return h.toString(36); }
+  function canonicalJson(v) {
+    if (v === null || v === undefined || typeof v !== 'object') return JSON.stringify(v);
+    if (Array.isArray(v)) return '[' + v.map(canonicalJson).join(',') + ']';
+    var keys = Object.keys(v).sort();
+    var parts = [];
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (v[k] === undefined) continue;
+      parts.push(JSON.stringify(k) + ':' + canonicalJson(v[k]));
+    }
+    return '{' + parts.join(',') + '}';
+  }
   function tableRank(t) { var r = ORDER.indexOf(t); return r === -1 ? 999 : r; }
   function sortOps(a, b) { var r = tableRank(a.table) - tableRank(b.table); return r !== 0 ? r : a.seq - b.seq; }
   function backoffMs(attempts) {
@@ -231,66 +246,89 @@
 
       if (!items.length) { markDone(store, seen, ops); continue; }
 
-      // v95: LWW no PUSH. Um aparelho com estado velho não pode sobrescrever um
-      // remoto mais novo (ex.: tarefa concluída no PC e reaberta por um upsert
-      // pendente do celular). Só vale para tarefas; tombstone mantém prioridade.
+      // v95/v161/v179/v210: LWW + merge pré-push unificado para tarefas.
+      // Aplica exclusões e atualizações remotas mais novas no estado local (em vez
+      // de apenas descartar a op) e garante que conclusões/logs locais mesclados
+      // subam com client_updated_at estritamente maior que o remoto.
       if (table === 'tasks') {
         var remoteCu = await fetchRemoteVersions(client, user, table, items);
         if (remoteCu) {
+          var remoteRows = remoteCu.__rows;
           var kept = [];
-          items.forEach(function (it) {
-            if (!it.row || it.row.deleted_at) { kept.push(it); return; }
-            var rcu = remoteCu[it.row.id];
-            if (rcu != null && Number(rcu) > Number(it.row.client_updated_at || 0)) {
-              markDone(store, seen, [it.op]); // remoto vence: o pull já/logo traz o estado
-              return;
-            }
-            kept.push(it);
-          });
-          items = kept;
-          if (!items.length) continue;
-        }
-      }
-
-      // v161/v179: antes de subir, faz o mesmo merge do pull para a tarefa que venceu
-      // o LWW. Assim um push do celular não apaga logs/subs que o PC já tinha e a
-      // conclusão não é reaberta por edição pendente.
-      // v179: só marca `reconciled = true` quando o objeto local REALMENTE mudou
-      // (antes marcava sempre, disparando save()+render() 1,2s após qualquer edição
-      // e derrubando foco de títulos/subtarefas). Se a linha remota vier parcial
-      // (harnesses antigos), preserva os campos escalares locais no merge.
-      if (table === 'tasks' && items.length) {
-        var remoteRows = remoteCu && remoteCu.__rows;
-        if (remoteRows) {
-          items.forEach(function (it) {
-            var rr = it.row && remoteRows[it.row.id];
-            if (!rr || !it.ent) return;
-            try {
-              var mergeRow = (rr.title === undefined && it.row)
-                ? Object.assign({}, it.row, rr)
-                : rr;
-              var merged = window.__merge.mergeEntity('tasks', it.ent, mergeRow);
-              if (merged && merged.action === 'set' && merged.entity && window.__importer && window.__importer.mapOne) {
-                it.row = window.__importer.mapOne('tasks', merged.entity, user.id);
-                if (typeof S !== 'undefined' && S && Array.isArray(S.tasks)) {
-                  var li = -1;
-                  for (var si = 0; si < S.tasks.length; si++) { if (S.tasks[si].id === merged.entity.id) { li = si; break; } }
-                  if (li >= 0) {
-                    var beforeJson = JSON.stringify(S.tasks[li]);
-                    var afterJson = JSON.stringify(merged.entity);
-                    if (beforeJson !== afterJson) {
+          if (remoteRows) {
+            items.forEach(function (it) {
+              if (!it.row || it.row.deleted_at) { kept.push(it); return; }
+              var rr = remoteRows[it.row.id];
+              if (!rr || !it.ent) { kept.push(it); return; }
+              try {
+                var mergeRow = (rr.title === undefined && it.row)
+                  ? Object.assign({}, it.row, rr)
+                  : rr;
+                var merged = window.__merge.mergeEntity('tasks', it.ent, mergeRow);
+                if (merged && merged.action === 'delete') {
+                  if (typeof S !== 'undefined' && S && Array.isArray(S.tasks)) {
+                    var delLen = S.tasks.length;
+                    S.tasks = S.tasks.filter(function (x) { return x.id !== it.op.id; });
+                    if (S.tasks.length !== delLen) reconciled = true;
+                  }
+                  markDone(store, seen, [it.op]);
+                  if (seen.tasks) delete seen.tasks[it.op.id];
+                  return;
+                }
+                if (merged && merged.action === 'set' && merged.entity) {
+                  var remoteEnt = window.__merge.fromRow('tasks', mergeRow);
+                  var sameAsRemote = false;
+                  try {
+                    if (window.__importer && window.__importer.mapOne) {
+                      sameAsRemote = canonicalJson(window.__importer.mapOne('tasks', merged.entity, user.id)) ===
+                        canonicalJson(window.__importer.mapOne('tasks', remoteEnt, user.id));
+                    } else {
+                      sameAsRemote = canonicalJson(merged.entity) === canonicalJson(remoteEnt);
+                    }
+                  } catch (eqErr) { sameAsRemote = false; }
+                  var mergedHash = versionOf('tasks', S, merged.entity);
+                  var rcuNum = numVal(rr.client_updated_at, 0);
+                  if (!sameAsRemote && rcuNum > 0 && numVal(merged.entity.updatedAt, 0) <= rcuNum) {
+                    merged.entity = Object.assign({}, merged.entity, { updatedAt: Math.max(Date.now(), rcuNum + 1) });
+                    mergedHash = versionOf('tasks', S, merged.entity);
+                  }
+                  if (typeof S !== 'undefined' && S && Array.isArray(S.tasks)) {
+                    var li = -1;
+                    for (var si = 0; si < S.tasks.length; si++) { if (S.tasks[si].id === merged.entity.id) { li = si; break; } }
+                    if (li >= 0 && JSON.stringify(S.tasks[li]) !== JSON.stringify(merged.entity)) {
                       S.tasks[li] = merged.entity;
-                      it.ent = merged.entity;
-                      it.sentHash = versionOf('tasks', S, merged.entity);
                       reconciled = true;
-                      seen.tasks = seen.tasks || {};
-                      seen.tasks[merged.entity.id] = { h: it.sentHash, flushed: true };
                     }
                   }
+                  if (sameAsRemote) {
+                    seen.tasks = seen.tasks || {};
+                    seen.tasks[merged.entity.id] = { h: mergedHash, flushed: true };
+                    markDone(store, seen, [it.op]);
+                    return;
+                  }
+                  it.ent = merged.entity;
+                  it.sentHash = mergedHash;
+                  if (window.__importer && window.__importer.mapOne) {
+                    it.row = window.__importer.mapOne('tasks', merged.entity, user.id);
+                  }
                 }
+              } catch (e) {}
+              kept.push(it);
+            });
+          } else {
+            // Fallback para mocks legados sem __rows
+            items.forEach(function (it) {
+              if (!it.row || it.row.deleted_at) { kept.push(it); return; }
+              var rcu = remoteCu[it.row.id];
+              if (rcu != null && Number(rcu) > Number(it.row.client_updated_at || 0)) {
+                markDone(store, seen, [it.op]);
+                return;
               }
-            } catch (e) {}
-          });
+              kept.push(it);
+            });
+          }
+          items = kept;
+          if (!items.length) continue;
         }
       }
 
@@ -509,6 +547,7 @@
     localStorage.removeItem(SEEN_KEY);        // força re-baseline via pull inicial (merge seguro)
     localStorage.removeItem(SETTINGS_CU_KEY); // nova conta: user_settings podem aplicar
     localStorage.removeItem(SEEDID_KEY);      // reavalia o seed para a nova conta
+    localStorage.removeItem(RECONCILE_KEY);
     state.owner = newUid;
     state.hydrated = false;
     // v186: o aparelho passa a valer pela conta NOVA. O estado local era da conta
@@ -549,6 +588,7 @@
     localStorage.removeItem(SEEN_KEY);
     localStorage.removeItem(SETTINGS_CU_KEY);
     localStorage.removeItem(SEEDID_KEY);
+    localStorage.removeItem(RECONCILE_KEY);
     state.pending = 0;
     state.owner = null;
     state.hydrated = false;
@@ -571,7 +611,7 @@
       // v100: até o pull concluir, nada de push.
       state.hydrated = false;
       var prevS = (typeof S !== 'undefined') ? S : null;
-      var KEYS = [OUTBOX_KEY, SEEN_KEY, SETTINGS_CU_KEY, SEEDID_KEY, CURSORS_KEY];
+      var KEYS = [OUTBOX_KEY, SEEN_KEY, SETTINGS_CU_KEY, SEEDID_KEY, CURSORS_KEY, RECONCILE_KEY];
       var prev = {};
       KEYS.forEach(function (k) { prev[k] = localStorage.getItem(k); });
       KEYS.forEach(function (k) { localStorage.removeItem(k); });
@@ -608,6 +648,7 @@
     localStorage.removeItem(OUTBOX_KEY);
     localStorage.removeItem(SEEN_KEY);
     localStorage.removeItem(CURSORS_KEY);
+    localStorage.removeItem(RECONCILE_KEY);
     if (typeof S !== 'undefined' && S) writeJSON(SEEN_KEY, buildBaseline(S));
     state.pending = 0;
     renderSync();
@@ -716,6 +757,12 @@
   function writeCursors(c) { writeJSON(CURSORS_KEY, c); }
   function cursorFor(c, uid, table) { return (c[uid] && c[uid][table]) || null; }
   function setCursor(c, uid, table, v) { c[uid] = c[uid] || {}; c[uid][table] = v; }
+  function cursorForQuery(cursorIso) {
+    if (!cursorIso) return cursorIso;
+    var ms = Date.parse(cursorIso);
+    if (!isFinite(ms)) return cursorIso;
+    return new Date(Math.max(0, ms - CURSOR_LOOKBACK_MS)).toISOString();
+  }
 
   function isPristineSeed() {
     try {
@@ -933,15 +980,15 @@
     return { winner: winner, changed: changed, id: winner.id };
   }
 
-  // Retorna { changed: bool, id: string|null } — id da entidade afetada (ou 'settings').
-  function applyRemoteRow(table, row) {
-    if (table === 'user_settings') { return { changed: applyUserSettings(row), id: 'settings' }; }
-    if (table === 'active_timer') { return { changed: applyTimerRow(row), id: 'timer' }; }
-    if (table === 'work_logs') { var wl = applyWorkLogRow(row); return { changed: wl.changed, id: wl.id }; }
+  // Retorna { changed: bool, id: string|null, appliedHash?: string|null, needsPush?: bool } — id da entidade afetada (ou 'settings').
+  function applyRemoteRow(table, row, uid) {
+    if (table === 'user_settings') { return { changed: applyUserSettings(row), id: 'settings', appliedHash: null, needsPush: false }; }
+    if (table === 'active_timer') { return { changed: applyTimerRow(row), id: 'timer', appliedHash: null, needsPush: false }; }
+    if (table === 'work_logs') { var wl = applyWorkLogRow(row); return { changed: wl.changed, id: wl.id, appliedHash: null, needsPush: false }; }
     var key = S_KEYS[table];
-    if (!key) return { changed: false, id: null };
+    if (!key) return { changed: false, id: null, appliedHash: null, needsPush: false };
     var list = S[key];
-    if (!Array.isArray(list)) return { changed: false, id: null };
+    if (!Array.isArray(list)) return { changed: false, id: null, appliedHash: null, needsPush: false };
     var idx = -1;
     for (var i = 0; i < list.length; i++) { if (list[i].id === row.id) { idx = i; break; } }
     // v179: se houver duplicata acidental do mesmo id no array local, colapsa.
@@ -953,16 +1000,32 @@
        reset explícito (cfg.xpResetAt) — aí o zero do reset é respeitado. */
     var allowDec = (table === 'skills' && S && S.cfg && numVal(S.cfg.xpResetAt, 0) > 0 && numVal(row.client_updated_at, 0) >= numVal(S.cfg.xpResetAt, 0));
     var res = window.__merge.mergeEntity(table, local, row, allowDec ? { allowXpDecrease: true } : null);
-    if (res.action === 'delete') { if (idx >= 0) { list.splice(idx, 1); return { changed: true, id: row.id }; } return { changed: false, id: row.id }; }
+    if (res.action === 'delete') { if (idx >= 0) { list.splice(idx, 1); return { changed: true, id: row.id, appliedHash: null, needsPush: false }; } return { changed: false, id: row.id, appliedHash: null, needsPush: false }; }
     if (res.action === 'set') {
       // v92: só conta como mudança se o conteúdo realmente mudou. Sem isso, o pull
       // re-aplicava a linha de borda (cursor gte) e disparava save()+render() em loop
       // — o contador "N pend" piscava sem parar.
       var changed = !local || JSON.stringify(local) !== JSON.stringify(res.entity);
       if (idx >= 0) list[idx] = res.entity; else list.push(res.entity);
-      return { changed: changed, id: row.id };
+      var appliedHash = versionOf(table, S, res.entity);
+      var needsPush = false;
+      if (local) {
+        try {
+          var remoteOnly = window.__merge.fromRow(table, row);
+          if (window.__importer && window.__importer.mapOne && row.deleted_at == null) {
+            var cmpUid = uid || 'cmp';
+            var mMap = window.__importer.mapOne(table, res.entity, cmpUid);
+            var rMap = window.__importer.mapOne(table, remoteOnly, cmpUid);
+            if (mMap && rMap) needsPush = canonicalJson(mMap) !== canonicalJson(rMap);
+            else needsPush = canonicalJson(res.entity) !== canonicalJson(remoteOnly);
+          } else {
+            needsPush = canonicalJson(res.entity) !== canonicalJson(remoteOnly);
+          }
+        } catch (e) { needsPush = false; }
+      }
+      return { changed: changed, id: row.id, appliedHash: appliedHash, needsPush: needsPush };
     }
-    return { changed: false, id: row.id };
+    return { changed: false, id: row.id, appliedHash: local ? versionOf(table, S, local) : null, needsPush: !!local };
   }
 
   function fetchRows(client, user, table, cursor, offset) {
@@ -1002,11 +1065,13 @@
     } catch (e) { return false; }
   }
 
-  async function doPull(client, user) {
+  async function doPull(client, user, opts) {
     if (typeof S === 'undefined' || !S) return;
+    var wasHydrated = state.hydrated;
     var seen = readJSON(SEEN_KEY, null);
     var store = readJSON(OUTBOX_KEY, { seq: 0, ops: [] });
     var changedList = [];
+    var pushBackList = [];
 
     if (seen === null) {
       // primeira ativação: só com a outbox vazia (flush prévio ok)
@@ -1037,7 +1102,12 @@
         if (pristine) { S[key] = rows.filter(function (r) { return r.deleted_at == null; }).map(function (r) { return window.__merge.fromRow(table, r); }); }
         else {
           var rSet = {};
-          rows.forEach(function (r) { rSet[r.id] = 1; var x = applyRemoteRow(table, r); if (x.changed) changedList.push({ table: table, id: x.id }); });
+          rows.forEach(function (r) {
+            rSet[r.id] = 1;
+            var x = applyRemoteRow(table, r, user.id);
+            if (x.changed) changedList.push({ table: table, id: x.id, appliedHash: x.appliedHash, needsPush: !!x.needsPush });
+            if (x.needsPush) pushBackList.push({ table: table, id: x.id });
+          });
           remoteIdsByTable[table] = rSet;
         }
       }
@@ -1061,10 +1131,22 @@
             baseline[tb][ent.id] = { h: versionOf(tb, S, ent), flushed: false };
           });
         });
+        pushBackList.forEach(function (pb) {
+          if (baseline[pb.table] && baseline[pb.table][pb.id] && baseline[pb.table][pb.id].h === 'DELETED') return;
+          pushOp(nowStore, pb.table, pb.id, 'upsert');
+          k18Queued++;
+          var sk2 = S_KEYS[pb.table];
+          var curEnt = sk2 && findEntity(pb.table, S, pb.id);
+          if (curEnt) {
+            baseline[pb.table] = baseline[pb.table] || {};
+            baseline[pb.table][pb.id] = { h: versionOf(pb.table, S, curEnt), flushed: false };
+          }
+        });
         if (k18Queued > 0) writeJSON(OUTBOX_KEY, nowStore);
       }
       writeJSON(SEEN_KEY, baseline);
       writeCursors(initCursors);
+      localStorage.setItem(RECONCILE_KEY, String(Date.now()));
       if (S._seedId) localStorage.setItem(SEEDID_KEY, S._seedId);
       state.pending = readJSON(OUTBOX_KEY, { seq: 0, ops: [] }).ops.length;
       if (typeof reconcileTimerTask === 'function') reconcileTimerTask();
@@ -1073,31 +1155,42 @@
       else if (typeof render === 'function') render();
       state.lastPullAt = Date.now();
       state.hydrated = true;
+      if (!wasHydrated && typeof ensureAllRecurringHorizon === 'function') {
+        try {
+          if (ensureAllRecurringHorizon() > 0) {
+            if (typeof save === 'function') save();
+            if (typeof window !== 'undefined' && typeof window.requestSyncRender === 'function') window.requestSyncRender();
+          }
+        } catch (e) {}
+      }
       renderSync();
       if (k18Queued > 0) scheduleFlush(200);
       return;
     }
 
-    // incremental por tabela, cursor com paginação
+    // incremental por tabela, cursor com lookback de 60s e reconciliação periódica de tasks
     var cursors = readCursors();
-    var maxByTable = {};
+    var lastRec = numVal(localStorage.getItem(RECONCILE_KEY), 0);
+    var shouldReconcileTasks = !!(opts && opts.reconcileTasks) || !lastRec || (Date.now() - lastRec) >= FULL_RECONCILE_INTERVAL_MS;
     for (var t2 = 0; t2 < ORDER.length; t2++) {
       var tb = ORDER[t2];
       var cursor = cursorFor(cursors, user.id, tb);
+      var queryCursor = (tb === 'tasks' && shouldReconcileTasks) ? null : cursorForQuery(cursor);
       var maxUpd = cursor;
       // v186: pagina por offset dentro do filtro do cursor (antes, avançar o
       // cursor para o updated_at da última linha da página perdia as linhas
       // restantes com o mesmo updated_at quando a página enchia).
       for (var off2 = 0; ; off2 += 500) {
-        var page = await fetchRows(client, user, tb, cursor, off2);
+        var page = await fetchRows(client, user, tb, queryCursor, off2);
         if (!page.length) break;
         for (var pi = 0; pi < page.length; pi++) {
           var r = page[pi];
           // v92: tombstone local pendente não pode ser "ressuscitado" por um pull que
           // rodou antes do flush (o servidor ainda tem a linha viva).
           if (seen && seen[tb] && seen[tb][r.id] && seen[tb][r.id].h === 'DELETED') continue;
-          var x = applyRemoteRow(tb, r);
-          if (x.changed) changedList.push({ table: tb, id: x.id });
+          var x = applyRemoteRow(tb, r, user.id);
+          if (x.changed) changedList.push({ table: tb, id: x.id, appliedHash: x.appliedHash, needsPush: !!x.needsPush });
+          if (x.needsPush) pushBackList.push({ table: tb, id: x.id });
         }
         var last = page[page.length - 1].updated_at;
         if (last && (!maxUpd || last > maxUpd)) maxUpd = last;
@@ -1106,11 +1199,16 @@
       if (maxUpd) setCursor(cursors, user.id, tb, maxUpd);
     }
 
+    var seenNow = readJSON(SEEN_KEY, null) || {};
+    var seenChanged = false;
+    var queuedPushBack = 0;
     if (changedList.length) {
       if (typeof save === 'function' && !save({ silentSync: true })) return; // não avança cursor se falhou a gravação
-      // anti-loop: marca seen das entidades aplicadas (flushed)
-      var seenNow = readJSON(SEEN_KEY, null) || {};
+      // v210: só marca flushed:true quando a entidade atual ainda bate com o appliedHash
+      // aplicado no loop; se o usuário editou/concluiu durante um await posterior ou se
+      // o merge manteve dados locais (needsPush), mantém flushed:false e enfileira upsert.
       changedList.forEach(function (ch) {
+        seenChanged = true;
         if (ch.table === 'user_settings') {
           seenNow.user_settings = seenNow.user_settings || {};
           seenNow.user_settings.settings = { h: hashStr(JSON.stringify(window.__importer.settingsPayload(S))), flushed: true };
@@ -1122,13 +1220,40 @@
           return;
         }
         seenNow[ch.table] = seenNow[ch.table] || {};
+        if (seenNow[ch.table][ch.id] && seenNow[ch.table][ch.id].h === 'DELETED') return;
         var key = S_KEYS[ch.table];
         var e = null;
         if (key) { var arr = S[key] || []; for (var i = 0; i < arr.length; i++) if (arr[i].id === ch.id) { e = arr[i]; break; } }
-        if (e) seenNow[ch.table][ch.id] = { h: hashStr(JSON.stringify(e)), flushed: true };
-        else delete seenNow[ch.table][ch.id];
+        if (!e) { delete seenNow[ch.table][ch.id]; return; }
+        var curHash = versionOf(ch.table, S, e);
+        if (!ch.needsPush && ch.appliedHash && curHash === ch.appliedHash) {
+          seenNow[ch.table][ch.id] = { h: curHash, flushed: true };
+        } else {
+          seenNow[ch.table][ch.id] = { h: curHash, flushed: false };
+          pushBackList.push({ table: ch.table, id: ch.id });
+        }
       });
-      writeJSON(SEEN_KEY, seenNow);
+    }
+    if (pushBackList.length) {
+      var pbSeen = {};
+      var outStore = readJSON(OUTBOX_KEY, { seq: 0, ops: [] });
+      pushBackList.forEach(function (pb) {
+        var pk = pb.table + '|' + pb.id;
+        if (pbSeen[pk]) return;
+        pbSeen[pk] = 1;
+        if (seenNow[pb.table] && seenNow[pb.table][pb.id] && seenNow[pb.table][pb.id].h === 'DELETED') return;
+        var ent = findEntity(pb.table, S, pb.id);
+        if (!ent) return;
+        pushOp(outStore, pb.table, pb.id, 'upsert');
+        seenNow[pb.table] = seenNow[pb.table] || {};
+        seenNow[pb.table][pb.id] = { h: versionOf(pb.table, S, ent), flushed: false };
+        queuedPushBack++;
+        seenChanged = true;
+      });
+      if (queuedPushBack > 0) writeJSON(OUTBOX_KEY, outStore);
+    }
+    if (seenChanged) writeJSON(SEEN_KEY, seenNow);
+    if (changedList.length) {
       if (typeof applyTheme === 'function') applyTheme();
       if (typeof window !== 'undefined' && typeof window.requestSyncRender === 'function') window.requestSyncRender();
       else if (typeof render === 'function') render();
@@ -1140,10 +1265,19 @@
       } catch (e) {}
     }
     writeCursors(cursors);
+    if (shouldReconcileTasks) localStorage.setItem(RECONCILE_KEY, String(Date.now()));
     state.pending = readJSON(OUTBOX_KEY, { seq: 0, ops: [] }).ops.length;
     if (typeof reconcileTimerTask === 'function') reconcileTimerTask();
     state.lastPullAt = Date.now();
     state.hydrated = true;
+    if (!wasHydrated && typeof ensureAllRecurringHorizon === 'function') {
+      try {
+        if (ensureAllRecurringHorizon() > 0) {
+          if (typeof save === 'function') save();
+          if (typeof window !== 'undefined' && typeof window.requestSyncRender === 'function') window.requestSyncRender();
+        }
+      } catch (e) {}
+    }
     if (cleanupSeedLeftovers()) {
       if (typeof save === 'function') save({ silentSync: true });
       if (typeof window !== 'undefined' && typeof window.requestSyncRender === 'function') window.requestSyncRender();
@@ -1151,9 +1285,10 @@
       if (typeof toast === 'function') toast('Tarefa de exemplo removida');
     }
     renderSync();
+    if (queuedPushBack > 0) scheduleFlush(200);
   }
 
-  async function pullOnce() {
+  async function pullOnce(opts) {
     if (state.inFlight) return true;
     var user = authUser();
     if (!user) { setStatus('paused'); return true; }
@@ -1162,7 +1297,7 @@
     var own = resolveOwner(user);
     if (own.blocked) { setStatus('paused-account'); return true; }
     state.inFlight = true;
-    try { await doPull(client, user); return true; }
+    try { await doPull(client, user, opts); return true; }
     catch (e) { setStatus('error', String(e && e.message || e)); scheduleFlush(30000); return false; }
     finally { state.inFlight = false; }
   }
@@ -1172,7 +1307,7 @@
   async function syncCycle(force) {
     if (state.enqTimer) { clearTimeout(state.enqTimer); state.enqTimer = null; }
     if (!guardStateLoss() && readJSON(SEEN_KEY, null) !== null) enqueueAll();
-    var ok = await pullOnce();
+    var ok = await pullOnce({ reconcileTasks: !!force });
     if (ok) await flushOnce(force);
   }
 
@@ -1192,13 +1327,20 @@
   /* ---------------- agendamento e UI ---------------- */
   function scheduleEnqueue() { if (state.enqTimer) return; state.enqTimer = setTimeout(function () { state.enqTimer = null; withLock(enqueueAll); }, 80); }
   function scheduleFlush(ms) {
-    var delay = (ms == null ? 1200 : ms);
+    var delay = (ms == null ? 600 : ms);
     var target = Date.now() + delay;
     // Se já há um flush agendado para antes, mantém (debounce).
     if (state.flushTimer && state.flushAt && state.flushAt <= target) return;
     if (state.flushTimer) clearTimeout(state.flushTimer);
     state.flushAt = target;
     state.flushTimer = setTimeout(function () { state.flushTimer = null; state.flushAt = null; withLock(syncCycle); }, delay);
+  }
+  function flushOnHide() {
+    try {
+      if (state.enqTimer) { clearTimeout(state.enqTimer); state.enqTimer = null; }
+      if (!guardStateLoss() && readJSON(SEEN_KEY, null) !== null) enqueueAll();
+      if (freshPending() > 0) withLock(function () { return flushOnce(false); });
+    } catch (e) {}
   }
   function scheduleRetry() {
     var store = readJSON(OUTBOX_KEY, { seq: 0, ops: [] });
@@ -1456,10 +1598,11 @@
       guardStateLoss: guardStateLoss, state: state, fetchDeleted: fetchDeleted, recoverDeleted: recoverDeleted, cleanupSeedLeftovers: cleanupSeedLeftovers,
       buildBaseline: buildBaseline, readJSON: readJSON, writeJSON: writeJSON,
       OUTBOX_KEY: OUTBOX_KEY, SEEN_KEY: SEEN_KEY, DEVICE_KEY: DEVICE_KEY, OWNER_KEY: OWNER_KEY,
-      CURSORS_KEY: CURSORS_KEY, SEEDID_KEY: SEEDID_KEY, SETTINGS_CU_KEY: SETTINGS_CU_KEY,
+      CURSORS_KEY: CURSORS_KEY, SEEDID_KEY: SEEDID_KEY, SETTINGS_CU_KEY: SETTINGS_CU_KEY, RECONCILE_KEY: RECONCILE_KEY,
+      CURSOR_LOOKBACK_MS: CURSOR_LOOKBACK_MS, FULL_RECONCILE_INTERVAL_MS: FULL_RECONCILE_INTERVAL_MS,
       ORDER: ORDER, HAS_DELETED: HAS_DELETED, S_KEYS: S_KEYS,
       setStatus: setStatus, pillMarker: pillMarker, ERROR_MARKER_DELAY_MS: ERROR_MARKER_DELAY_MS,
-      scheduleFlush: scheduleFlush, scheduleRetry: scheduleRetry,
+      scheduleFlush: scheduleFlush, scheduleRetry: scheduleRetry, flushOnHide: flushOnHide, cursorForQuery: cursorForQuery,
       pullOnce: pullOnce, doPull: doPull, syncCycle: syncCycle, applyRemoteRow: applyRemoteRow, applyTimerRow: applyTimerRow, isPristineSeed: isPristineSeed,
       versionOf: versionOf, rowFor: rowFor, markDeleted: markDeleted, fetchRows: fetchRows, resetStateBaseline: resetStateBaseline,
       fetchRemoteVersions: fetchRemoteVersions, REMOTE_VERSION_CHUNK: REMOTE_VERSION_CHUNK,
@@ -1488,6 +1631,11 @@
   if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('online', function () { scheduleFlush(50); renderSync(); });
     window.addEventListener('offline', function () { setStatus('offline'); });
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) scheduleFlush(100); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) flushOnHide();
+      else scheduleFlush(100);
+    });
+    window.addEventListener('pagehide', flushOnHide);
+    window.addEventListener('pageshow', function (ev) { if (ev && ev.persisted) scheduleFlush(100); });
   }
 })();

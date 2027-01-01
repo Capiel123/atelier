@@ -1730,22 +1730,78 @@ function parseQuickLine(s, d) {let pr = 1, est = 0, proj = '', time = ''; s = s.
 function addQuick(d, text) {const t = parseQuickLine(text, d); if (t) S.tasks.push(t); return t;}
 function addBulk(d, text) {text.split('\n').map(x => x.trim()).filter(Boolean).forEach(l => {const t = parseQuickLine(l, d); if (t) S.tasks.push(t);});}
 
-/* --- v191: CÓPIA INDEPENDENTE, CLIPBOARD E RECORRÊNCIA SIMPLES ---
-   Regra de recorrência (task.recurrence): {freq:'daily'|'weekly'|'monthly', interval, until?, seriesId}.
-   Semântica: a regra vive na tarefa; ao CONCLUIR uma ocorrência, a próxima é
-   criada (uma só, após a última data da série, pulando datas já passadas).
-   O id da próxima é determinístico (série + data): dois aparelhos que concluam
-   a mesma série geram o mesmo id e o merge não duplica. Cópias (menu/Ctrl+C/
-   agente duplicar) nascem sem recorrência — repetição é opt-in de cada série. */
+/* --- v191/v210: CÓPIA INDEPENDENTE, CLIPBOARD E RECORRÊNCIA ---
+   Regra de recorrência (task.recurrence): {freq:'daily'|'weekly'|'monthly', interval, days?, until?, seriesId, anchorDate?, exdates?}.
+   `days`: array ordenado de inteiros 0..6 (0=Seg … 6=Dom), usado em freq='weekly'.
+   Semântica: a regra vive na tarefa; o horizonte materializa as próximas ocorrências
+   com id determinístico rec_<serie>_<data>. Cópias (menu/Ctrl+C/agente duplicar)
+   nascem sem recorrência — repetição é opt-in de cada série. */
 function cloneTaskData(obj) { return obj == null ? obj : JSON.parse(JSON.stringify(obj)); }
+const _REC_WEEKDAY_MAP = {
+  '0': 0, seg: 0, segunda: 0, 'segunda-feira': 0, mon: 0, monday: 0,
+  '1': 1, ter: 1, terca: 1, 'terca-feira': 1, tue: 1, tuesday: 1,
+  '2': 2, qua: 2, quarta: 2, 'quarta-feira': 2, wed: 2, wednesday: 2,
+  '3': 3, qui: 3, quinta: 3, 'quinta-feira': 3, thu: 3, thursday: 3,
+  '4': 4, sex: 4, sexta: 4, 'sexta-feira': 4, fri: 4, friday: 4,
+  '5': 5, sab: 5, sabado: 5, sat: 5, saturday: 5,
+  '6': 6, dom: 6, domingo: 6, sun: 6, sunday: 6
+};
+function normRecurrenceDays(raw) {
+  if (raw == null || raw === '') return [];
+  const items = Array.isArray(raw) ? raw : String(raw).split(/[,;/|\s]+/);
+  const out = new Set();
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item == null || item === '') continue;
+    if (typeof item === 'number' && Number.isInteger(item) && item >= 0 && item <= 6) {
+      out.add(item);
+      continue;
+    }
+    const k = _normWord(item);
+    if (Object.prototype.hasOwnProperty.call(_REC_WEEKDAY_MAP, k)) out.add(_REC_WEEKDAY_MAP[k]);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+function recurrenceDaysEqual(a, b) {
+  const na = normRecurrenceDays(a);
+  const nb = normRecurrenceDays(b);
+  if (na.length !== nb.length) return false;
+  for (let i = 0; i < na.length; i++) if (na[i] !== nb[i]) return false;
+  return true;
+}
+function formatRecurrenceDays(days) {
+  const d = normRecurrenceDays(days);
+  if (!d.length) return '';
+  const names = (typeof DAYS !== 'undefined' && Array.isArray(DAYS)) ? DAYS : ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+  const lbl = i => String(names[i] || '').toLowerCase();
+  if (d.length === 5 && d[0] === 0 && d[4] === 4) return 'seg–sex';
+  if (d.length === 2 && d[0] === 5 && d[1] === 6) return 'sáb–dom';
+  let contiguous = d.length >= 3;
+  for (let i = 1; i < d.length; i++) if (d[i] !== d[i - 1] + 1) { contiguous = false; break; }
+  if (contiguous) return lbl(d[0]) + '–' + lbl(d[d.length - 1]);
+  return d.map(lbl).join(', ');
+}
 function normRecurrence(rec) {
   if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return null;
-  const freq = ['daily', 'weekly', 'monthly'].includes(rec.freq) ? rec.freq : '';
+  let freq = ['daily', 'weekly', 'monthly'].includes(rec.freq) ? rec.freq : '';
   if (!freq) return null;
   let interval = parseInt(rec.interval, 10);
   if (!isFinite(interval) || interval < 1) interval = 1;
   if (interval > 52) interval = 52;
+  let days = normRecurrenceDays(rec.days);
+  if (freq === 'daily' && days.length > 0 && days.length < 7) {
+    freq = 'weekly';
+    interval = 1;
+  } else if (freq === 'daily' && days.length === 7) {
+    days = [];
+  } else if (freq === 'weekly' && days.length === 7 && interval === 1) {
+    freq = 'daily';
+    days = [];
+  } else if (freq === 'monthly') {
+    days = [];
+  }
   const out = {freq, interval};
+  if (freq === 'weekly' && days.length) out.days = days;
   if (isIsoDate(rec.until)) out.until = rec.until;
   const sid = String(rec.seriesId || '').trim();
   if (sid) out.seriesId = sid;
@@ -1760,7 +1816,21 @@ function recurrenceShort(rec) {
   rec = normRecurrence(rec); if (!rec) return '';
   const n = rec.interval;
   if (rec.freq === 'daily') return n === 1 ? 'diária' : 'a cada ' + n + ' dias';
-  if (rec.freq === 'weekly') return n === 1 ? 'semanal' : n === 2 ? 'quinzenal' : 'a cada ' + n + ' semanas';
+  if (rec.freq === 'weekly') {
+    if (rec.days && rec.days.length) {
+      if (n === 1 && recurrenceDaysEqual(rec.days, [0, 1, 2, 3, 4])) return 'seg–sex';
+      if (n === 1 && recurrenceDaysEqual(rec.days, [5, 6])) return 'sáb–dom';
+      if (n === 1 && rec.days.length === 1) {
+        const names = (typeof DAYS !== 'undefined' && Array.isArray(DAYS)) ? DAYS : ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+        return 'toda ' + String(names[rec.days[0]] || '').toLowerCase();
+      }
+      const dTxt = formatRecurrenceDays(rec.days);
+      if (n === 1) return dTxt;
+      if (n === 2) return 'quinz · ' + dTxt;
+      return 'a cada ' + n + ' sem · ' + dTxt;
+    }
+    return n === 1 ? 'semanal' : n === 2 ? 'quinzenal' : 'a cada ' + n + ' semanas';
+  }
   return n === 1 ? 'mensal' : 'a cada ' + n + ' meses';
 }
 function recurrenceLabel(rec) {
@@ -1768,7 +1838,22 @@ function recurrenceLabel(rec) {
   const n = rec.interval;
   let base;
   if (rec.freq === 'daily') base = n === 1 ? 'todos os dias' : 'a cada ' + n + ' dias';
-  else if (rec.freq === 'weekly') base = n === 1 ? 'toda semana' : 'a cada ' + n + ' semanas';
+  else if (rec.freq === 'weekly') {
+    if (rec.days && rec.days.length) {
+      if (n === 1 && recurrenceDaysEqual(rec.days, [0, 1, 2, 3, 4])) base = 'dias úteis (seg–sex)';
+      else if (n === 1 && recurrenceDaysEqual(rec.days, [5, 6])) base = 'fins de semana (sáb–dom)';
+      else if (n === 1 && rec.days.length === 1) {
+        const fullNames = (typeof DAYS_FULL !== 'undefined' && Array.isArray(DAYS_FULL)) ? DAYS_FULL : ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
+        const wd = rec.days[0];
+        base = (wd >= 5 ? 'todo ' : 'toda ') + String(fullNames[wd] || '').toLowerCase();
+      } else {
+        const dTxt = formatRecurrenceDays(rec.days);
+        base = n === 1 ? 'toda semana (' + dTxt + ')' : 'a cada ' + n + ' semanas (' + dTxt + ')';
+      }
+    } else {
+      base = n === 1 ? 'toda semana' : 'a cada ' + n + ' semanas';
+    }
+  }
   else base = n === 1 ? 'todo mês' : 'a cada ' + n + ' meses';
   if (rec.until) base += ' · até ' + fmtPtBrDate(rec.until);
   return base;
@@ -1778,7 +1863,16 @@ function recurNextDate(fromIso, rec) {
   const d = parseIsoLocal(fromIso); if (!d) return '';
   const n = rec.interval;
   if (rec.freq === 'daily') d.setDate(d.getDate() + n);
-  else if (rec.freq === 'weekly') d.setDate(d.getDate() + 7 * n);
+  else if (rec.freq === 'weekly') {
+    if (Array.isArray(rec.days) && rec.days.length) {
+      const curWd = isoWeekdayOf(d);
+      const nextWd = rec.days.find(wd => wd > curWd);
+      if (nextWd !== undefined) d.setDate(d.getDate() + (nextWd - curWd));
+      else d.setDate(d.getDate() + (7 * n - curWd + rec.days[0]));
+    } else {
+      d.setDate(d.getDate() + 7 * n);
+    }
+  }
   else if (rec.freq === 'monthly') {
     const day = d.getDate();
     d.setDate(1); d.setMonth(d.getMonth() + n);
@@ -1787,17 +1881,34 @@ function recurNextDate(fromIso, rec) {
   } else return '';
   return iso(d);
 }
+function recurFirstValidDate(fromIso, rec) {
+  rec = normRecurrence(rec);
+  if (!rec || !isIsoDate(fromIso)) return fromIso || '';
+  if (rec.freq === 'weekly' && Array.isArray(rec.days) && rec.days.length) {
+    const d = parseIsoLocal(fromIso);
+    if (d && !rec.days.includes(isoWeekdayOf(d))) {
+      return recurNextDate(fromIso, {...rec, interval: 1});
+    }
+  }
+  return fromIso;
+}
 /* Traduz termos livres (PT/EN) para a regra canônica. Aceita:
-   freq/frequencia: diario|diária|daily|semanal|weekly|quinzenal|mensal|monthly
-   intervalo/interval: 1..52 · ate/until/fim: ISO, dd/mm/aaaa, +Nd, +Nm, hoje/amanha */
+   freq/frequencia: diario|diária|daily|dias uteis|weekdays|fim de semana|weekend|semanal|weekly|quinzenal|mensal|monthly
+   days/dias/diasSemana/weekdays: [0..6] ou nomes (seg..dom) · intervalo/interval: 1..52 · ate/until/fim: ISO, dd/mm/aaaa, +Nd, +Nm, hoje/amanha */
 function _normWord(v) { return String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim(); }
 function recurrenceFromInput(a) {
   if (!a) return {ok: false, error: 'missing_rule'};
   if (typeof a === 'string') a = {freq: a};
+  const rawDays = a.days != null ? a.days : (a.dias != null ? a.dias : (a.diasSemana != null ? a.diasSemana : (a.weekdays != null ? a.weekdays : null)));
+  let days = normRecurrenceDays(rawDays);
   const raw = _normWord(a.freq != null ? a.freq : (a.frequencia != null ? a.frequencia : (a.recurrence != null ? a.recurrence : a.rec)));
-  if (!raw || ['none', 'off', 'nunca', 'nao', 'parar'].includes(raw)) return {ok: false, error: 'invalid_freq'};
+  if (raw && ['none', 'off', 'nunca', 'nao', 'parar'].includes(raw)) return {ok: false, error: 'invalid_freq'};
   let freq = '', interval = null;
-  if (['diario', 'diaria', 'daily', 'dia', 'dias', 'todo dia', 'todos os dias'].includes(raw)) freq = 'daily';
+  if (['dias uteis', 'dia util', 'uteis', 'seg-sex', 'seg a sex', 'seg–sex', 'weekdays', 'weekday', 'workdays'].includes(raw)) {
+    freq = 'weekly'; interval = 1; if (!days.length) days = [0, 1, 2, 3, 4];
+  } else if (['fim de semana', 'fins de semana', 'finais de semana', 'sab-dom', 'sab–dom', 'weekend', 'weekends'].includes(raw)) {
+    freq = 'weekly'; interval = 1; if (!days.length) days = [5, 6];
+  } else if (['diario', 'diaria', 'daily', 'dia', 'dias', 'todo dia', 'todos os dias'].includes(raw)) freq = 'daily';
   else if (['semanal', 'weekly', 'semana', 'semanas', 'toda semana'].includes(raw)) freq = 'weekly';
   else if (['quinzenal', 'quinzena', '2sem', '2 semanas', 'a cada 2 semanas'].includes(raw)) { freq = 'weekly'; interval = 2; }
   else if (['mensal', 'monthly', 'mes', 'meses', 'todo mes'].includes(raw)) freq = 'monthly';
@@ -1805,7 +1916,9 @@ function recurrenceFromInput(a) {
   else if (['trimestral'].includes(raw)) { freq = 'monthly'; interval = 3; }
   else if (['semestral'].includes(raw)) { freq = 'monthly'; interval = 6; }
   else if (['anual', 'anualmente', 'yearly'].includes(raw)) { freq = 'monthly'; interval = 12; }
-  else {
+  else if ((!raw || raw === 'custom' || raw === 'personalizado') && days.length > 0) {
+    freq = 'weekly'; interval = 1;
+  } else if (raw) {
     // "a cada N dias/semanas/meses"
     const m = raw.match(/(\d+)\s*(dias?|semanas?|meses?|mês|dia|semana|mes)/);
     if (m) {
@@ -1820,6 +1933,16 @@ function recurrenceFromInput(a) {
     interval = parseInt(iv, 10);
     if (!isFinite(interval) || interval < 1 || interval > 52) return {ok: false, error: 'invalid_interval'};
   } else if (!interval) interval = 1;
+  if (freq === 'daily' && days.length > 0 && days.length < 7) {
+    freq = 'weekly';
+  } else if (freq === 'daily' && days.length === 7) {
+    days = [];
+  } else if (freq === 'weekly' && days.length === 7 && interval === 1) {
+    freq = 'daily';
+    days = [];
+  } else if (freq === 'monthly') {
+    days = [];
+  }
   let until = a.until != null ? a.until : (a.ate != null ? a.ate : (a.fim != null ? a.fim : ''));
   until = String(until || '').trim();
   if (until) {
@@ -1840,7 +1963,9 @@ function recurrenceFromInput(a) {
     if (!isoU) return {ok: false, error: 'invalid_until'};
     until = isoU;
   }
-  return {ok: true, freq, interval, until: until || ''};
+  const res = {ok: true, freq, interval, until: until || ''};
+  if (freq === 'weekly' && days.length) res.days = days;
+  return res;
 }
 
 function nextOrderForDate(isoStr) {
@@ -1850,7 +1975,14 @@ function nextOrderForDate(isoStr) {
 function recurrenceHorizonCount(rec) {
   rec = normRecurrence(rec); if (!rec) return 0;
   if (rec.freq === 'daily') return rec.interval === 1 ? 14 : 8;
-  if (rec.freq === 'weekly') return rec.interval === 1 ? 8 : 6;
+  if (rec.freq === 'weekly') {
+    if (rec.days && rec.days.length) {
+      return rec.interval === 1
+        ? Math.max(8, Math.min(14, rec.days.length * 2 + 2))
+        : Math.max(6, Math.min(10, rec.days.length * 2));
+    }
+    return rec.interval === 1 ? 8 : 6;
+  }
   return 6;
 }
 function isAutoUntouchedOccurrence(x, anchorDate) {
@@ -2010,8 +2142,10 @@ function clearSeriesExdate(t) {
 function setTaskRecurrence(t, rule) {
   if (!t) return {ok: false, error: 'not_found'};
   rule = rule || {};
-  const freq = String(rule.freq || rule.frequencia || '').toLowerCase();
-  if (!['daily', 'weekly', 'monthly'].includes(freq)) return {ok: false, error: 'invalid_freq'};
+  const rawFreq = String(rule.freq || rule.frequencia || '').toLowerCase();
+  const rawDays = rule.days != null ? rule.days : (rule.dias != null ? rule.dias : null);
+  const normDays = normRecurrenceDays(rawDays);
+  if (!['daily', 'weekly', 'monthly'].includes(rawFreq)) return {ok: false, error: 'invalid_freq'};
   let interval = parseInt(rule.interval != null ? rule.interval : (rule.intervalo != null ? rule.intervalo : 1), 10);
   if (!isFinite(interval) || interval < 1 || interval > 52) return {ok: false, error: 'invalid_interval'};
   let until = rule.until || rule.ate || '';
@@ -2022,13 +2156,32 @@ function setTaskRecurrence(t, rule) {
       until = p;
     }
   }
+  const previewRec = normRecurrence({freq: rawFreq, interval, days: normDays, until});
+  if (!previewRec) return {ok: false, error: 'invalid_freq'};
   let scheduledToday = false;
-  if (!taskDate(t)) { setTaskDate(t, iso(new Date())); t.order = nextOrderForDate(iso(new Date())); scheduledToday = true; }
-  const start = taskDate(t);
+  let scheduledDate = taskDate(t);
+  const todayIso = iso(new Date());
+  if (!scheduledDate) {
+    const firstDate = recurFirstValidDate(todayIso, previewRec);
+    setTaskDate(t, firstDate);
+    t.order = nextOrderForDate(firstDate);
+    scheduledDate = firstDate;
+    scheduledToday = (firstDate === todayIso);
+  }
+  const start = scheduledDate;
   if (until && until < start) return {ok: false, error: 'until_before_start'};
   const prevRec = normRecurrence(t.recurrence);
-  const sid = (prevRec && prevRec.seriesId) || t.id;
-  const sameCadence = !!(prevRec && prevRec.freq === freq && prevRec.interval === interval);
+  const sid = (prevRec && prevRec.seriesId)
+    ? prevRec.seriesId
+    : (String(t.id || '').startsWith('rec_')
+      ? ((typeof uid === 'function') ? uid() : ('s_' + Date.now().toString(36)))
+      : t.id);
+  const sameCadence = !!(
+    prevRec &&
+    prevRec.freq === previewRec.freq &&
+    prevRec.interval === previewRec.interval &&
+    recurrenceDaysEqual(prevRec.days, previewRec.days)
+  );
   let exdates = [];
   if (sameCadence) {
     const exSet = new Set();
@@ -2040,18 +2193,19 @@ function setTaskRecurrence(t, rule) {
     });
     exdates = [...exSet].sort().slice(-60);
   }
-  const rec = normRecurrence({freq, interval, until, seriesId: sid, anchorDate: start, exdates});
+  const rec = normRecurrence({freq: previewRec.freq, interval: previewRec.interval, days: previewRec.days, until: previewRec.until, seriesId: sid, anchorDate: start, exdates});
   if (!rec) return {ok: false, error: 'invalid_freq'};
   t.recurrence = rec;
   touch(t);
   const validDates = new Set(seriesDatesFrom(start, rec));
   const removed = [];
+  const recJson = JSON.stringify(rec);
   (S.tasks || []).slice().forEach(x => {
-    if (!x || x === t || x.deletedAt || x.done || !x.recurrence) return;
+    if (!x || x === t || x.deletedAt || !x.recurrence) return;
     const xsid = (x.recurrence && x.recurrence.seriesId) || x.id;
     if (xsid !== sid) return;
     const xd = taskDate(x);
-    if (isAutoUntouchedOccurrence(x, start) && (!validDates.has(xd) || (until && xd > until))) {
+    if (!x.done && isAutoUntouchedOccurrence(x, start) && (!validDates.has(xd) || (until && xd > until))) {
       removed.push(x.id);
       if (typeof window !== 'undefined' && window.__sync && typeof window.__sync.markDeleted === 'function') {
         try { window.__sync.markDeleted('tasks', x.id); } catch (e) {}
@@ -2059,11 +2213,13 @@ function setTaskRecurrence(t, rule) {
       S.tasks = S.tasks.filter(y => y !== x);
       return;
     }
-    x.recurrence = cloneTaskData(rec);
-    touch(x);
+    if (JSON.stringify(x.recurrence) !== recJson) {
+      x.recurrence = cloneTaskData(rec);
+      touch(x);
+    }
   });
   const created = ensureSeriesOccurrences(t);
-  return {ok: true, rec, scheduledToday, created, removed};
+  return {ok: true, rec, scheduledToday, scheduledDate, created, removed};
 }
 function stopTaskRecurrenceDetails(t) {
   if (!t) return {stopped: 0, removedIds: []};
@@ -2083,8 +2239,10 @@ function stopTaskRecurrenceDetails(t) {
       S.tasks = S.tasks.filter(y => y !== x);
       return;
     }
-    if (x === t || (!x.done && x.recurrence && xsid === sid)) {
-      if (x.recurrence) { x.recurrence = null; touch(x); stopped++; }
+    if (x.recurrence && (x === t || xsid === sid)) {
+      x.recurrence = null;
+      touch(x);
+      stopped++;
     }
   });
   return {stopped, removedIds};

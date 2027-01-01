@@ -113,6 +113,7 @@
       var rr = normRecurrence(t.recurrence);
       if (rr) {
         out.recurrence = { freq: rr.freq, interval: rr.interval };
+        if (rr.days && rr.days.length) out.recurrence.days = rr.days.slice();
         if (rr.until) out.recurrence.until = rr.until;
         out.rec = recurrenceShort(rr);
       }
@@ -809,8 +810,11 @@
     var src = args.recorrencia != null ? args.recorrencia : (args.recurrence != null ? args.recurrence : null);
     if (src && typeof src === 'object') return src;
     var f = src != null ? src : (args.frequencia != null ? args.frequencia : (args.freq != null ? args.freq : (args.repetir != null ? args.repetir : null)));
-    if (f == null || f === '') return null;
-    return { freq: f, interval: args.intervalo != null ? args.intervalo : (args.interval != null ? args.interval : undefined), until: args.ate != null ? args.ate : (args.until != null ? args.until : (args.fim != null ? args.fim : '')) };
+    var days = args.dias != null ? args.dias : (args.days != null ? args.days : (args.diasSemana != null ? args.diasSemana : (args.weekdays != null ? args.weekdays : undefined)));
+    if ((f == null || f === '') && days === undefined) return null;
+    var out = { freq: f, interval: args.intervalo != null ? args.intervalo : (args.interval != null ? args.interval : undefined), until: args.ate != null ? args.ate : (args.until != null ? args.until : (args.fim != null ? args.fim : '')) };
+    if (days !== undefined) out.days = days;
+    return out;
   }
   function seriesSnapshot(t) {
     var s = getS(); if (!s || !t) return [];
@@ -2351,7 +2355,7 @@
       },
       textCommands: ['[ATELIER:HOJE]', '[ATELIER:SEMANA]', '[ATELIER:ATRASADAS]', '[ATELIER:FILA]', '[ATELIER:PROJETOS]', '[ATELIER:CONTATOS]', '[ATELIER:VAGAS]', '[ATELIER:VAGAS followup=vencido]', '[ATELIER:VAGAS stage=applied priority=alta]', '[ATELIER:HISTORICO dias=7]', '[ATELIER:SEMANA-HISTORICO]', '[ATELIER:AUDITORIA dias=7]', '[ATELIER:RESUMO]', '[ATELIER:TAREFA texto livre]', '[ATELIER:ADIAR id=... em=+7d]', '[ATELIER:DUPLICAR id=... para=+7d]', '[ATELIER:REPETIR id=... freq=semanal intervalo=2 ate=2027-01-31]', '[ATELIER:PARARREPETICAO id=...]', '[ATELIER:METAS]', '[ATELIER:METAS status=concluidas]', '[ATELIER:METAS acao=lacunas]', '[ATELIER:RELATORIO-METAS escopo=ativas]', '[ATELIER:RESUMO-METAS]'],
       duplicateTargets: 'duplicarTarefa aceita data/date/para/destino/dia: YYYY-MM-DD, dd/mm/aaaa, hoje, amanha, +Nd, +Ns, +Nm, proximaSemana, segunda..domingo (próxima ocorrência) ou fila. A cópia nasce sem recorrência.',
-      recurrence: 'repetirTarefa define {freq: daily|weekly|monthly, interval: 1..52, until?} (aceita diario, semanal, quinzenal, mensal). As próximas ocorrências são agendadas automaticamente no horizonte da série (estendidas ao avançar semanas ou concluir), com ids determinísticos rec_<serie>_<data>; pararRecorrencia encerra a série e remove futuras intocadas.',
+      recurrence: 'repetirTarefa define {freq: daily|weekly|monthly, interval: 1..52, days?: [0..6], until?} (aceita diario, dias uteis/weekdays, fim de semana/weekend, semanal, quinzenal, mensal; days 0=Seg..6=Dom). As próximas ocorrências são agendadas automaticamente no horizonte da série (estendidas ao avançar semanas ou concluir), com ids determinísticos rec_<serie>_<data>; pararRecorrencia encerra a série e remove futuras intocadas.',
       rules: 'Toda escrita exige login, aceita operationId idempotente, grava auditoria (antes/depois) e pode ser desfeita. Delecao e em 2 fases: proporExclusao -> confirmarExclusao com token. Cada vaga aceita no maximo 2 follow-ups: ao bater 2/2 o proximo follow-up e limpo; vaga aplicada/prospecto sem resposta vai para ghosted (Sem resposta).',
       followUpMax: (typeof JOB_FOLLOWUP_MAX !== 'undefined') ? JOB_FOLLOWUP_MAX : 2,
       appVersion: (typeof APP_RELEASE !== 'undefined' && APP_RELEASE.version) ? APP_RELEASE.version : null,

@@ -127,7 +127,7 @@
       scheduled_date: schedFromRow(r), order: num(r.sort_order, 0),
       next: !!r.is_next, done: !!r.done, doneAt: isoMs(r.done_at),
       area: str(r.area, 'Carreira'), skills: arr(r.skills), proj: nullStr(r.project_id) || '',
-      due: nullStr(r.due_date) || '', time: nullStr(r.due_time) || '', section: str(r.section),
+      due: nullStr(r.due_date) || '', time: (nullStr(r.due_time) || '').replace(/^(\d{2}:\d{2}):00$/, '$1'), section: str(r.section),
       subs: arr(r.subs), logs: logs, xpClaimed: !!r.xp_claimed,
       type: str(r.type), color: str(r.color), labels: arr(r.labels),
       createdAt: isoMs(r.created_at) || Date.now(), updatedAt: num(r.client_updated_at, 0),
@@ -361,11 +361,30 @@
         merged.doneAt = keepDone ? doneSide.doneAt : notDoneSide.doneAt;
       }
       merged.done = keepDone;
+      if (keepDone) {
+        merged.next = false;
+        merged.xpClaimed = !!(local.xpClaimed || remote.xpClaimed);
+      }
     } else if (ld && rd) {
       merged.doneAt = Math.max(num(local.doneAt, 0), num(remote.doneAt, 0));
+      merged.next = false;
+      merged.xpClaimed = !!(local.xpClaimed || remote.xpClaimed);
     } else {
       // Os dois pendentes: preserva o marcador de reabertura mais recente.
       merged.doneAt = Math.max(num(local.doneAt, 0), num(remote.doneAt, 0)) || null;
+    }
+    if (merged.recurrence && local.recurrence && remote.recurrence) {
+      var lrec = local.recurrence, rrec = remote.recurrence, mrec = merged.recurrence;
+      var sameSid = lrec.seriesId && rrec.seriesId && lrec.seriesId === rrec.seriesId;
+      var sameCad = lrec.freq === rrec.freq && num(lrec.interval, 1) === num(rrec.interval, 1) && JSON.stringify(arr(lrec.days)) === JSON.stringify(arr(rrec.days));
+      if (sameSid && sameCad && (arr(lrec.exdates).length || arr(rrec.exdates).length)) {
+        var exMap = {};
+        arr(lrec.exdates).concat(arr(rrec.exdates)).forEach(function (d) { if (isIsoStr(d)) exMap[d] = 1; });
+        var exMerged = Object.keys(exMap).sort().slice(-60);
+        if (exMerged.length) {
+          merged.recurrence = Object.assign({}, mrec, { exdates: exMerged });
+        }
+      }
     }
     merged.logs = unionLogs(local.logs, remote.logs);
     merged.subs = unionSubs(local.subs, remote.subs, d >= 0);
