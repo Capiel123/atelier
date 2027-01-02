@@ -2209,6 +2209,28 @@ a.tag:hover{text-decoration:underline}
 .wf-filters-grid select:last-child{grid-column:1/-1}
 .wf-labels{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .wf-clear-btn{width:100%;min-height:42px;margin-top:10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:transparent;border:1px solid var(--bd);color:var(--mu)}
+/* v211 — Carga planejada (horas estimadas / capacidade diária) no #weekFilterSheet */
+.wf-load-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:4px}
+.wf-load-head .wf-label{margin-bottom:0}
+.wf-load-week{font-size:11.5px;color:var(--mu);font-variant-numeric:tabular-nums}
+.wf-load-week b{color:var(--tx);font-weight:600}
+.wf-load-summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px;margin-bottom:10px;font-size:12px;color:var(--mu)}
+.wf-load-main{font-size:15px;font-weight:700;color:var(--tx);font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.wf-load-summary.is-over .wf-load-main,.wf-load-summary.is-over .wf-load-sub{color:var(--wr)}
+.wf-load-spent{font-variant-numeric:tabular-nums;color:var(--tx)}
+.wf-load-bars{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+.wf-load-col{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 2px;background:var(--s2);border:1px solid var(--bd);border-radius:var(--radius-sm,8px);color:var(--mu);cursor:pointer;min-width:0;min-height:44px}
+.wf-load-col.is-on{border-color:var(--ac);background:color-mix(in srgb,var(--ac) 12%,var(--s2));color:var(--tx)}
+.wf-load-col.is-over .wf-load-val{color:var(--wr)}
+.wf-load-val{font-size:10px;line-height:1.1;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--tx);white-space:nowrap}
+.wf-load-col.is-empty .wf-load-val{color:var(--mu);opacity:.7}
+.wf-load-track{position:relative;width:100%;max-width:22px;height:36px;border-radius:5px;background:color-mix(in srgb,var(--bg) 55%,var(--s2));overflow:hidden}
+.wf-load-cap{position:absolute;left:0;right:0;height:1px;border-top:1px dashed color-mix(in srgb,var(--mu) 45%,transparent);pointer-events:none}
+.wf-load-fill{position:absolute;left:0;right:0;bottom:0;border-radius:5px;background:color-mix(in srgb,var(--mu) 62%,var(--bd));transition:height .18s ease}
+.wf-load-col.is-on .wf-load-fill{background:var(--ac)}
+.wf-load-col.is-over .wf-load-fill{background:var(--wr)}
+.wf-load-day{font-size:10.5px;line-height:1;font-weight:600;color:var(--mu)}
+.wf-load-col.is-on .wf-load-day{color:var(--ac)}
 
 /* =========================================================
    v206 — ONDA 2: #entitySheet (Pessoas, Projetos, Vagas, Metas)

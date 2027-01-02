@@ -1592,6 +1592,56 @@ function renderWeekFilterSheet(preserveScroll) {
   const areaOpts = getAreas().map(a => [a.id, a.n]);
   const hasFilter = !!(filterState.text || filterState.type || filterState.area || filterState.proj || (filterState.labels || []).length);
 
+  const cap = S.cfg.cap || 360;
+  const weekLoad = DAYS.map((lbl, i) => {
+    const dt = dayTasks(i).filter(t => inWeekScope(t));
+    const est = dt.reduce((a, t) => a + taskWeight(t), 0);
+    const spent = dayTasks(i).filter(t => !isDone(t) || isDoneThisWeek(t)).reduce((a, t) => a + taskMinutesThisWeek(t), 0);
+    return { i, lbl, est, spent, count: dt.length, over: est > cap };
+  });
+  const weekEstTotal = weekLoad.reduce((a, d) => a + d.est, 0);
+  const maxDayEst = Math.max(cap, ...weekLoad.map(d => d.est));
+  const curLoad = weekLoad[day] || { est: 0, spent: 0, over: false };
+  const capDiff = cap - curLoad.est;
+  const capRatio = Math.min(100, Math.round((cap / maxDayEst) * 100));
+  const fmtLoadShort = m => {
+    if (!m) return '—';
+    const h = Math.floor(m / 60), r = m % 60;
+    if (!h) return r + 'm';
+    return r ? h + 'h' + String(r).padStart(2, '0') : h + 'h';
+  };
+  const dayLoadSub = curLoad.est === 0
+    ? `Dia livre · meta ${fmtMin(cap)}`
+    : curLoad.over
+      ? `+${fmtMin(curLoad.est - cap)} acima da meta (${fmtMin(cap)})`
+      : `${fmtMin(capDiff)} livre de ${fmtMin(cap)}`;
+  const loadHtml = `<div class="wf-section wf-load">
+      <div class="wf-load-head">
+        <span class="wf-label">Carga planejada · ${esc(DAYS[day])}</span>
+        <span class="wf-load-week">Semana: <b>${fmtMin(weekEstTotal)}</b></span>
+      </div>
+      <div class="wf-load-summary${curLoad.over ? ' is-over' : ''}">
+        <b class="wf-load-main">${fmtMin(curLoad.est)}</b>
+        ${curLoad.spent > 0 ? `<span class="wf-load-spent">· ${fmtMin(curLoad.spent)} focado</span>` : ''}
+        <span class="wf-load-sub">${esc(dayLoadSub)}</span>
+      </div>
+      <div class="wf-load-bars" role="group" aria-label="Horas estimadas por dia da semana">
+        ${weekLoad.map(d => {
+          const hPct = d.est > 0 ? Math.max(10, Math.round((d.est / maxDayEst) * 100)) : 0;
+          const isCur = d.i === day;
+          const cls = 'wf-load-col' + (isCur ? ' is-on' : '') + (d.over ? ' is-over' : '') + (!d.est ? ' is-empty' : '');
+          return `<button type="button" class="${cls}" data-a="day" data-i="${d.i}" aria-label="${DAYS_FULL[d.i]}: ${fmtMin(d.est)} estimados${d.over ? ' (acima da meta)' : ''}" aria-pressed="${isCur}">
+            <span class="wf-load-val">${fmtLoadShort(d.est)}</span>
+            <span class="wf-load-track">
+              <span class="wf-load-cap" style="bottom:${capRatio}%" aria-hidden="true"></span>
+              ${hPct ? `<span class="wf-load-fill" style="height:${hPct}%"></span>` : ''}
+            </span>
+            <span class="wf-load-day">${esc(d.lbl)}</span>
+          </button>`;
+        }).join('')}
+      </div>
+    </div>`;
+
   el.hidden = false;
   el.innerHTML = `<div class="app-sheet-panel wf-sheet-panel" role="dialog" aria-modal="true" aria-label="Dia, energia e filtros" tabindex="-1">
     <div class="app-sheet-grab" aria-hidden="true"></div>
@@ -1607,6 +1657,7 @@ function renderWeekFilterSheet(preserveScroll) {
         <button type="button" data-a="weekNext">Próxima →</button>
       </div>
     </div>
+    ${loadHtml}
     <div class="wf-section">
       <div class="wf-label">Energia · ${esc(slotLabel)}</div>
       <div class="wf-energy-grid">

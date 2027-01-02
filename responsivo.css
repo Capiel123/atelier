@@ -2219,5 +2219,27 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac);box-
   .qa-repeat-box{padding:10px}
 }
 
+/* =========================================================
+   v211 — CAPTURA ACIMA DO TECLADO + CARGA PLANEJADA (≤640px)
+   Ancora #quickAddSheet no topo no mobile (como #searchModal)
+   para o teclado virtual nunca cobrir o campo de digitação.
+   ========================================================= */
+@media(max-width:640px){
+  #quickAddSheet{
+    align-items:flex-start !important;
+    padding:max(8px,env(safe-area-inset-top,0px)) 8px 8px !important;
+  }
+  #quickAddSheet .qa-sheet-panel{
+    border-radius:16px !important;
+    border-bottom:1px solid var(--bd) !important;
+    max-height:calc(100dvh - 16px - env(safe-area-inset-top,0px));
+    padding:12px 14px 14px !important;
+    margin-top:0 !important;
+  }
+  #quickAddSheet .app-sheet-grab{display:none}
+  .wf-load-bars{gap:4px}
+  .wf-load-col{min-height:44px;padding:6px 1px}
+}
+
 
 
